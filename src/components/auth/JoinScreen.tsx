@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Smartphone, KeyRound, ShieldCheck, ArrowRight, AlertCircle } from 'lucide-react';
 import { joinTeacherApp } from '../../services/authService';
 import { TeacherSession } from '../../types';
+import { AmelinaLogo } from '../common/AmelinaLogo';
+import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 
 interface JoinScreenProps {
   onJoined: (session: TeacherSession) => void;
@@ -53,8 +55,8 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({ onJoined, onSwitchToLogi
       } else {
         setError(result.error || 'Could not verify teacher account. Please check your phone number.');
       }
-    } catch (err: any) {
-      setError(err?.message || 'Connection error.');
+    } catch {
+      setError(CONNECTION_ERROR_MESSAGE);
     } finally {
       setLoading(false);
     }
@@ -65,6 +67,12 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({ onJoined, onSwitchToLogi
       <div>
         {/* iOS App Branding */}
         <div className="text-center mt-4 mb-6">
+          <div className="inline-flex items-center justify-center gap-2 mb-4">
+            <AmelinaLogo size="sm" />
+            <span className="text-base font-bold tracking-tight text-black dark:text-white">
+              Amelina
+            </span>
+          </div>
           <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-black dark:bg-white border border-[#C9A227] flex items-center justify-center text-white dark:text-black shadow-sm">
             <ShieldCheck className="w-9 h-9 stroke-[2]" />
           </div>
@@ -72,7 +80,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({ onJoined, onSwitchToLogi
             Teacher App
           </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            Teacher Attendance · First Time Setup
+            Amelina · First Time Setup
           </p>
         </div>
 

@@ -1,4 +1,4 @@
-import { gatewayRpc } from '../lib/supabase';
+import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { getStoredSession } from './authService';
 
 export type HalfLeaveStatus = 'pending' | 'applied' | 'approved' | 'rejected' | 'cancelled' | null;
@@ -32,9 +32,10 @@ export type ApplyHalfLeaveResultCode =
   | 'day_over'
   | 'nothing_left'
   | 'too_early'
-  | 'invalid';
+  | 'invalid'
+  | 'connection_error';
 
-export type CancelHalfLeaveResultCode = 'cancelled' | 'too_late' | 'none' | 'invalid';
+export type CancelHalfLeaveResultCode = 'cancelled' | 'too_late' | 'none' | 'invalid' | 'connection_error';
 
 function extractScalarText(data: unknown, fallback: string): string {
   if (typeof data === 'string') {
@@ -75,7 +76,12 @@ export async function getMyHalfLeave(): Promise<{
 
     if (error) {
       console.warn('Could not load half leave status:', error);
-      return { info: null, error: 'Could not check half leave right now. Please try again.' };
+      return {
+        info: null,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not check half leave right now. Please try again.',
+      };
     }
 
     const row = Array.isArray(data) ? data[0] : data;
@@ -108,7 +114,12 @@ export async function getMyHalfLeave(): Promise<{
     };
   } catch (err) {
     console.warn('Error loading half leave status:', err);
-    return { info: null, error: 'Could not check half leave right now. Please try again.' };
+    return {
+      info: null,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not check half leave right now. Please try again.',
+    };
   }
 }
 
@@ -132,7 +143,12 @@ export async function getMyHalfLeavePeriods(): Promise<{
 
     if (error) {
       console.warn('Could not load half leave periods:', error);
-      return { periods: [], error: 'Could not load your remaining periods. Please try again.' };
+      return {
+        periods: [],
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load your remaining periods. Please try again.',
+      };
     }
 
     const rows = (data as any[]) || [];
@@ -150,7 +166,12 @@ export async function getMyHalfLeavePeriods(): Promise<{
     return { periods };
   } catch (err) {
     console.warn('Error loading half leave periods:', err);
-    return { periods: [], error: 'Could not load your remaining periods. Please try again.' };
+    return {
+      periods: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load your remaining periods. Please try again.',
+    };
   }
 }
 
@@ -171,7 +192,7 @@ export async function applyMyHalfLeave(): Promise<ApplyHalfLeaveResultCode> {
 
     if (error) {
       console.warn('Could not apply half leave:', error);
-      return 'invalid';
+      return isConnectionError(error) ? 'connection_error' : 'invalid';
     }
 
     const result = extractScalarText(data, 'invalid');
@@ -191,7 +212,7 @@ export async function applyMyHalfLeave(): Promise<ApplyHalfLeaveResultCode> {
       : 'invalid';
   } catch (err) {
     console.warn('Error applying half leave:', err);
-    return 'invalid';
+    return isConnectionError(err) ? 'connection_error' : 'invalid';
   }
 }
 
@@ -212,7 +233,7 @@ export async function cancelMyHalfLeave(): Promise<CancelHalfLeaveResultCode> {
 
     if (error) {
       console.warn('Could not cancel half leave:', error);
-      return 'invalid';
+      return isConnectionError(error) ? 'connection_error' : 'invalid';
     }
 
     const result = extractScalarText(data, 'invalid');
@@ -222,6 +243,6 @@ export async function cancelMyHalfLeave(): Promise<CancelHalfLeaveResultCode> {
       : 'invalid';
   } catch (err) {
     console.warn('Error cancelling half leave:', err);
-    return 'invalid';
+    return isConnectionError(err) ? 'connection_error' : 'invalid';
   }
 }

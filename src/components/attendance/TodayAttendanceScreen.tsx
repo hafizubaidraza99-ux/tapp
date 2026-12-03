@@ -23,6 +23,7 @@ import {
   HalfLeavePeriodItem,
   ApplyHalfLeaveResultCode,
 } from '../../services/halfLeaveService';
+import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
 import {
   isCutoffPassed,
   formatFriendlyDate,
@@ -93,7 +94,11 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
       }
     } catch (err: any) {
       console.warn('Could not load attendance data:', err);
-      setErrorMessage('Could not load attendance status. Please check connection.');
+      setErrorMessage(
+        isConnectionError(err)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load attendance status. Please check connection.'
+      );
     } finally {
       setLoading(false);
       setInitialLoading(false);
@@ -153,6 +158,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
         return 'You have already applied for half leave today.';
       case 'too_early':
         return 'Half leave opens when school starts.';
+      case 'connection_error':
+        return CONNECTION_ERROR_MESSAGE;
       default:
         return 'Something went wrong. Please try again.';
     }
@@ -193,6 +200,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
           type: 'error',
           text: 'It is too late to cancel now. Please talk to your principal.',
         });
+      } else if (code === 'connection_error') {
+        setHalfLeaveNotice({ type: 'error', text: CONNECTION_ERROR_MESSAGE });
       } else {
         setHalfLeaveNotice({ type: 'error', text: 'Something went wrong. Please try again.' });
       }
@@ -241,7 +250,11 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
         setErrorMessage(result.error || 'Failed to save attendance.');
       }
     } catch (err: any) {
-      setErrorMessage('Could not save your attendance. Please try again.');
+      setErrorMessage(
+        isConnectionError(err)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not save your attendance. Please try again.'
+      );
     } finally {
       setSubmitting(null);
     }

@@ -120,3 +120,27 @@ export interface TeacherSession {
 }
 
 export type TabKey = 'today' | 'timetable' | 'history' | 'profile';
+
+export type StudentAttendanceStatus = 'present' | 'absent' | 'late';
+
+export interface ClassStudentRow {
+  out_class_id: string;
+  out_class_name: string;
+  out_student_id: string;
+  out_student_name: string;
+  out_roll_no: string | null;
+  out_status: StudentAttendanceStatus | null;
+}
+
+export interface ClassStudentItem {
+  studentId: string;
+  studentName: string;
+  rollNo: string | null;
+  status: StudentAttendanceStatus | null;
+}
+
+export interface ClassStudentGroup {
+  classId: string;
+  className: string;
+  students: ClassStudentItem[];
+}

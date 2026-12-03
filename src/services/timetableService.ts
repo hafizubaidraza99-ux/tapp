@@ -1,4 +1,4 @@
-import { gatewayRpc } from '../lib/supabase';
+import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { getTodayDateString, getDayOfWeekInTimezone } from '../utils/dateUtils';
 import { getStoredSession } from './authService';
 
@@ -99,7 +99,14 @@ export async function getTeacherDefaultTimetable(params: {
 
     if (rpcError) {
       console.warn('Could not query get_my_default_timetable:', rpcError.message);
-      return { periods: [], todayDate, dayName, error: "Could not load your timetable. Please try again." };
+      return {
+        periods: [],
+        todayDate,
+        dayName,
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load your timetable. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -124,7 +131,14 @@ export async function getTeacherDefaultTimetable(params: {
     return { periods: resultPeriods, todayDate, dayName };
   } catch (err: any) {
     console.warn('Error in getTeacherDefaultTimetable:', err);
-    return { periods: [], todayDate, dayName, error: err?.message || 'Failed to load timetable.' };
+    return {
+      periods: [],
+      todayDate,
+      dayName,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load your timetable. Please try again.',
+    };
   }
 }
 
@@ -155,7 +169,12 @@ export async function getTeacherArrangements(params: {
 
     if (rpcError) {
       console.warn('Could not query get_my_arrangements:', rpcError.message);
-      return { arrangements: [], error: "Could not load arrangement periods. Please try again." };
+      return {
+        arrangements: [],
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load arrangement periods. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -182,7 +201,12 @@ export async function getTeacherArrangements(params: {
     return { arrangements: resultArrangements };
   } catch (err: any) {
     console.warn('Error in getTeacherArrangements:', err);
-    return { arrangements: [], error: err?.message || 'Failed to load arrangements.' };
+    return {
+      arrangements: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load arrangement periods. Please try again.',
+    };
   }
 }
 
@@ -216,7 +240,12 @@ export async function getTeacherArrangementsByDate(params: {
 
     if (rpcError) {
       console.warn('Could not query get_my_arrangements_by_date:', rpcError.message);
-      return { arrangements: [], error: 'Could not load arrangement periods. Please try again.' };
+      return {
+        arrangements: [],
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load arrangement periods. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -244,7 +273,12 @@ export async function getTeacherArrangementsByDate(params: {
     return { arrangements: resultArrangements };
   } catch (err: any) {
     console.warn('Error in getTeacherArrangementsByDate:', err);
-    return { arrangements: [], error: 'Could not load arrangement periods. Please try again.' };
+    return {
+      arrangements: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load arrangement periods. Please try again.',
+    };
   }
 }
 
@@ -276,7 +310,13 @@ export async function getTeacherClassTimetable(params: {
 
     if (rpcError) {
       console.warn('Could not query get_my_class_timetable:', rpcError.message);
-      return { className: '', periods: [], error: "Could not load class timetable. Please try again." };
+      return {
+        className: '',
+        periods: [],
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load class timetable. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -306,7 +346,13 @@ export async function getTeacherClassTimetable(params: {
     return { className, periods: resultPeriods };
   } catch (err: any) {
     console.warn('Error in getTeacherClassTimetable:', err);
-    return { className: '', periods: [], error: err?.message || 'Failed to load class timetable.' };
+    return {
+      className: '',
+      periods: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load class timetable. Please try again.',
+    };
   }
 }
 
@@ -337,7 +383,12 @@ export async function getTeacherClassArrangements(params: {
 
     if (rpcError) {
       console.warn('Could not query get_my_class_arrangements:', rpcError.message);
-      return { arrangements: [], error: "Could not load class arrangements. Please try again." };
+      return {
+        arrangements: [],
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load class arrangements. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -367,7 +418,12 @@ export async function getTeacherClassArrangements(params: {
     return { arrangements: resultArrangements };
   } catch (err: any) {
     console.warn('Error in getTeacherClassArrangements:', err);
-    return { arrangements: [], error: err?.message || 'Failed to load class arrangements.' };
+    return {
+      arrangements: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load class arrangements. Please try again.',
+    };
   }
 }
 
@@ -396,7 +452,12 @@ export async function getClassArrangementsByDate(date: string): Promise<{
 
     if (rpcError) {
       console.warn('Could not query get_my_class_arrangements_by_date:', rpcError.message);
-      return { arrangements: [], error: 'Could not load class arrangements. Please try again.' };
+      return {
+        arrangements: [],
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load class arrangements. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -429,7 +490,12 @@ export async function getClassArrangementsByDate(date: string): Promise<{
     return { arrangements: resultArrangements };
   } catch (err: any) {
     console.warn('Error in getClassArrangementsByDate:', err);
-    return { arrangements: [], error: 'Could not load class arrangements. Please try again.' };
+    return {
+      arrangements: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load class arrangements. Please try again.',
+    };
   }
 }
 
@@ -463,7 +529,14 @@ export async function getTeacherTodayTimetable(params: {
     });
 
     if (rpcError) {
-      return { periods: [], todayDate, dayName, error: "Could not load your timetable. Please try again." };
+      return {
+        periods: [],
+        todayDate,
+        dayName,
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load your timetable. Please try again.',
+      };
     }
 
     const rows = (rpcData as any[]) || [];
@@ -507,7 +580,9 @@ export async function getTeacherTodayTimetable(params: {
       periods: [],
       todayDate,
       dayName,
-      error: err?.message || 'Failed to load timetable.',
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load your timetable. Please try again.',
     };
   }
 }
@@ -535,7 +610,12 @@ export async function getTeacherPaperDuty(): Promise<{
 
     if (rpcError) {
       console.warn('Could not query get_my_paper_duty:', rpcError.message);
-      return { duties: [], error: 'Could not load paper duty.' };
+      return {
+        duties: [],
+        error: isConnectionError(rpcError)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load paper duty.',
+      };
     }
 
     const rows = Array.isArray(rpcData) ? rpcData : [];
@@ -550,6 +630,11 @@ export async function getTeacherPaperDuty(): Promise<{
     return { duties };
   } catch (err: any) {
     console.warn('Error in getTeacherPaperDuty:', err);
-    return { duties: [], error: 'Could not load paper duty.' };
+    return {
+      duties: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load paper duty.',
+    };
   }
 }

@@ -14,6 +14,7 @@ import {
 import { TeacherSession } from '../../types';
 import { clearSession, changeTeacherPin } from '../../services/authService';
 import { requestAndRegisterPushToken, disablePushNotifications } from '../../services/pushService';
+import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
 
 interface ProfileScreenProps {
   session: TeacherSession;
@@ -136,7 +137,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout 
         }, 1500);
       }
     } catch (err: any) {
-      setPinMessage({ type: 'error', text: err?.message || 'Failed to update PIN.' });
+      setPinMessage({
+        type: 'error',
+        text: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : 'Failed to update PIN.',
+      });
     } finally {
       setPinLoading(false);
     }

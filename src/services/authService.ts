@@ -1,4 +1,4 @@
-import { gatewayRpc } from '../lib/supabase';
+import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { TeacherSession } from '../types';
 import { hashActivationCode } from '../utils/cryptoUtils';
 
@@ -57,6 +57,10 @@ export async function joinTeacherApp(params: {
       p_pin: pin,
     });
 
+    if (isConnectionError(error)) {
+      return { success: false, error: CONNECTION_ERROR_MESSAGE };
+    }
+
     if (error || !data || !Array.isArray(data) || data.length === 0) {
       // Must not reveal whether phone, code, or PIN was wrong
       return { success: false, error: UNIFIED_AUTH_ERROR };
@@ -101,7 +105,7 @@ export async function joinTeacherApp(params: {
   } catch (err: any) {
     return {
       success: false,
-      error: UNIFIED_AUTH_ERROR,
+      error: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : UNIFIED_AUTH_ERROR,
     };
   }
 }
@@ -130,6 +134,10 @@ export async function loginWithPin(phone: string, pin: string): Promise<{
       p_phone: cleanedPhone,
       p_pin: cleanedPin,
     });
+
+    if (isConnectionError(error)) {
+      return { success: false, error: CONNECTION_ERROR_MESSAGE };
+    }
 
     if (error || !data || !Array.isArray(data) || data.length === 0) {
       return { success: false, error: UNIFIED_AUTH_ERROR };
@@ -174,7 +182,7 @@ export async function loginWithPin(phone: string, pin: string): Promise<{
   } catch (err: any) {
     return {
       success: false,
-      error: UNIFIED_AUTH_ERROR,
+      error: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : UNIFIED_AUTH_ERROR,
     };
   }
 }
@@ -211,6 +219,13 @@ export async function changeTeacherPin(params: {
       p_new_pin: cleanedNewPin,
     });
 
+    if (isConnectionError(error)) {
+      return {
+        success: false,
+        error: CONNECTION_ERROR_MESSAGE,
+      };
+    }
+
     if (error || data !== true) {
       return {
         success: false,
@@ -222,7 +237,9 @@ export async function changeTeacherPin(params: {
   } catch (err: any) {
     return {
       success: false,
-      error: err?.message || 'Error updating PIN.',
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Current PIN is incorrect or could not be updated.',
     };
   }
 }
@@ -249,6 +266,10 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
       p_teacher_id: teacherId,
       p_pin: cleanedPin,
     });
+
+    if (isConnectionError(error)) {
+      return { success: false, error: CONNECTION_ERROR_MESSAGE };
+    }
 
     if (error || !data || !Array.isArray(data) || data.length === 0) {
       return { success: false, error: 'Wrong PIN.' };
@@ -306,7 +327,10 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
 
     return { success: true, session };
   } catch (err: any) {
-    return { success: false, error: 'Wrong PIN.' };
+    return {
+      success: false,
+      error: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : 'Wrong PIN.',
+    };
   }
 }
 

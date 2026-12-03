@@ -1,5 +1,11 @@
-import { gatewayRpc } from '../lib/supabase';
-import { AttendanceRecord, AttendanceStatus } from '../types';
+import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
+import {
+  AttendanceRecord,
+  AttendanceStatus,
+  ClassStudentGroup,
+  ClassStudentRow,
+  StudentAttendanceStatus,
+} from '../types';
 import { getTodayDateString } from '../utils/dateUtils';
 import { getStoredSession } from './authService';
 
@@ -41,7 +47,13 @@ export async function getTodayAttendance(params: {
 
     if (error) {
       console.warn('Could not fetch today attendance:', error);
-      return { record: null, todayDate, error: "Could not load today's attendance. Please try again." };
+      return {
+        record: null,
+        todayDate,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : "Could not load today's attendance. Please try again.",
+      };
     }
 
     const rows = (data as any[]) || [];
@@ -55,7 +67,9 @@ export async function getTodayAttendance(params: {
     return {
       record: null,
       todayDate,
-      error: "Could not load today's attendance. Please try again.",
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : "Could not load today's attendance. Please try again.",
     };
   }
 }
@@ -98,7 +112,9 @@ export async function submitTodayAttendance(params: {
       console.warn('Could not submit attendance:', error);
       return {
         success: false,
-        error: 'Could not save your attendance. Please try again.',
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not save your attendance. Please try again.',
       };
     }
 
@@ -168,7 +184,9 @@ export async function submitTodayAttendance(params: {
     console.warn('Error submitting attendance:', err);
     return {
       success: false,
-      error: 'Could not save your attendance. Please try again.',
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not save your attendance. Please try again.',
     };
   }
 }
@@ -195,7 +213,12 @@ export async function getTeacherAttendanceHistory(params: {
 
     if (error) {
       console.warn('Could not fetch attendance history:', error);
-      return { records: [], error: "Could not load your history. Please try again." };
+      return {
+        records: [],
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load your history. Please try again.',
+      };
     }
 
     const rows = (data as any[]) || [];
@@ -203,6 +226,211 @@ export async function getTeacherAttendanceHistory(params: {
 
     return { records };
   } catch (err: any) {
-    return { records: [], error: "Could not load your history. Please try again." };
+    return {
+      records: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load your history. Please try again.',
+    };
+  }
+}
+
+function extractScalarText(data: unknown): string {
+  if (typeof data === 'string') {
+    return data.trim().toLowerCase();
+  }
+  if (Array.isArray(data) && data.length > 0) {
+    const first = data[0];
+    if (typeof first === 'string') {
+      return first.trim().toLowerCase();
+    }
+    if (first && typeof first === 'object') {
+      const vals = Object.values(first);
+      if (vals.length > 0 && typeof vals[0] === 'string') {
+        return vals[0].trim().toLowerCase();
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * Fetch today's students for every class where the signed-in teacher is the head teacher
+ * using secure RPC get_my_class_students(p_teacher_id, p_pin, p_date)
+ */
+export async function getClassStudents(params: {
+  teacherId: string;
+  timezone: string;
+  pin?: string;
+}): Promise<{
+  groups: ClassStudentGroup[];
+  todayDate: string;
+  error?: string;
+}> {
+  const todayDate = getTodayDateString(params.timezone);
+  const session = getStoredSession();
+  const pin = params.pin || session?.pin || '';
+
+  if (!params.teacherId || !pin) {
+    return {
+      groups: [],
+      todayDate,
+      error: 'Your session has expired. Please sign in again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('get_my_class_students', {
+      p_teacher_id: params.teacherId,
+      p_pin: pin,
+      p_date: todayDate,
+    });
+
+    if (error) {
+      if (isConnectionError(error)) {
+        return {
+          groups: [],
+          todayDate,
+          error: CONNECTION_ERROR_MESSAGE,
+        };
+      }
+      console.warn('Could not load class students:', error);
+      return {
+        groups: [],
+        todayDate,
+      };
+    }
+
+    const rows = Array.isArray(data) ? (data as ClassStudentRow[]) : [];
+    const groupMap = new Map<string, ClassStudentGroup>();
+
+    rows.forEach((row) => {
+      if (!row || !row.out_class_id || !row.out_student_id) return;
+      let group = groupMap.get(row.out_class_id);
+      if (!group) {
+        group = {
+          classId: row.out_class_id,
+          className: row.out_class_name || 'Class',
+          students: [],
+        };
+        groupMap.set(row.out_class_id, group);
+      }
+      const rawStatus = row.out_status;
+      const status: StudentAttendanceStatus | null =
+        rawStatus === 'present' || rawStatus === 'absent' || rawStatus === 'late'
+          ? rawStatus
+          : null;
+
+      group.students.push({
+        studentId: row.out_student_id,
+        studentName: row.out_student_name || 'Student',
+        rollNo: row.out_roll_no ?? null,
+        status,
+      });
+    });
+
+    return {
+      groups: Array.from(groupMap.values()),
+      todayDate,
+    };
+  } catch (err: any) {
+    if (isConnectionError(err)) {
+      return {
+        groups: [],
+        todayDate,
+        error: CONNECTION_ERROR_MESSAGE,
+      };
+    }
+    console.warn('Error in getClassStudents:', err);
+    return {
+      groups: [],
+      todayDate,
+    };
+  }
+}
+
+/**
+ * Save student attendance marks for a class for today
+ * using secure RPC mark_my_class_attendance(p_teacher_id, p_pin, p_class_id, p_date, p_marks)
+ */
+export async function markClassAttendance(params: {
+  teacherId: string;
+  timezone: string;
+  classId: string;
+  marks: Array<{ studentId: string; status: StudentAttendanceStatus }>;
+  pin?: string;
+}): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  const todayDate = getTodayDateString(params.timezone);
+  const session = getStoredSession();
+  const pin = params.pin || session?.pin || '';
+
+  if (!params.teacherId || !pin) {
+    return {
+      success: false,
+      error: 'Your session has expired. Please sign in again.',
+    };
+  }
+
+  try {
+    const pMarks = params.marks.map((m) => ({
+      student_id: m.studentId,
+      status: m.status,
+    }));
+
+    const { data, error } = await gatewayRpc('mark_my_class_attendance', {
+      p_teacher_id: params.teacherId,
+      p_pin: pin,
+      p_class_id: params.classId,
+      p_date: todayDate,
+      p_marks: pMarks,
+    });
+
+    if (error) {
+      if (isConnectionError(error)) {
+        return { success: false, error: CONNECTION_ERROR_MESSAGE };
+      }
+      console.warn('Could not save student attendance:', error);
+      return { success: false, error: 'Something went wrong. Please try again.' };
+    }
+
+    const code = extractScalarText(data);
+    if (code.startsWith('ok:')) {
+      return { success: true };
+    }
+    if (code === 'invalid') {
+      return {
+        success: false,
+        error: 'Your session has expired. Please sign in again.',
+      };
+    }
+    if (code === 'not_today') {
+      return {
+        success: false,
+        error: 'Attendance can only be marked for today.',
+      };
+    }
+    if (code === 'not_your_class') {
+      return {
+        success: false,
+        error: 'This is not your class.',
+      };
+    }
+
+    return {
+      success: false,
+      error: 'Something went wrong. Please try again.',
+    };
+  } catch (err: any) {
+    if (isConnectionError(err)) {
+      return { success: false, error: CONNECTION_ERROR_MESSAGE };
+    }
+    console.warn('Error in markClassAttendance:', err);
+    return {
+      success: false,
+      error: 'Something went wrong. Please try again.',
+    };
   }
 }

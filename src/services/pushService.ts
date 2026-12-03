@@ -158,7 +158,7 @@ export function setupForegroundMessageHandler(): void {
         const title = payload.notification?.title || payload.data?.title;
         const body = payload.notification?.body || payload.data?.body;
         if (title || body) {
-          new Notification(title || 'Teacher Attendance', {
+          new Notification(title || 'Amelina', {
             body: body || 'You have a new update.',
             icon: '/vite.svg'
           });

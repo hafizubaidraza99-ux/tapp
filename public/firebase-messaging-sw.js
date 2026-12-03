@@ -13,7 +13,7 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload, event) => {
-  const notificationTitle = payload.notification?.title || 'Teacher Attendance';
+  const notificationTitle = payload.notification?.title || 'Amelina';
   const notificationOptions = {
     body: payload.notification?.body || 'You have a new update.',
     icon: '/vite.svg'

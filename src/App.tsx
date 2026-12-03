@@ -13,6 +13,7 @@ import { TeacherSession, TabKey } from './types';
 import { getStoredSession, getRememberedTeacher, clearRememberedTeacher, clearSession } from './services/authService';
 import { removePushTokenOnLogout, requestAndRegisterPushToken, setupForegroundMessageHandler } from './services/pushService';
 import { NotificationPromptModal } from './components/common/NotificationPromptModal';
+import { AmelinaLogo } from './components/common/AmelinaLogo';
 import { initSupabase } from './lib/supabase';
 
 // TEMPORARY PREVIEW BYPASS:
@@ -172,11 +173,11 @@ export default function App() {
     return (
       <IPhoneFrame>
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-white dark:bg-neutral-950">
-          <div className="w-12 h-12 rounded-2xl bg-black dark:bg-white border border-[#C9A227] flex items-center justify-center text-white dark:text-black animate-pulse mb-3">
-            <span className="font-bold text-lg">TA</span>
+          <div className="animate-pulse mb-3">
+            <AmelinaLogo size="lg" />
           </div>
           <p className="text-sm font-semibold text-black dark:text-white">
-            Teacher Attendance
+            Amelina
           </p>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
             Loading secure connection...
@@ -229,7 +230,7 @@ export default function App() {
       case 'profile':
         return 'Teacher Profile';
       default:
-        return 'Teacher App';
+        return 'Amelina';
     }
   };
 

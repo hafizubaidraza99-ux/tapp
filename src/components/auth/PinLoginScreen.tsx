@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Delete, ArrowRight, AlertCircle, User, School as SchoolIcon } from 'lucide-react';
 import { loginWithPinById, loginWithPin } from '../../services/authService';
 import { TeacherSession } from '../../types';
+import { AmelinaLogo } from '../common/AmelinaLogo';
+import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
 
 interface PinLoginScreenProps {
   rememberedTeacher: TeacherSession | null;
@@ -102,7 +104,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
         // Do NOT clear PIN on failure so entered digits stay on the 4th digit and remain usable
       }
     } catch (err: any) {
-      setError('Wrong PIN.');
+      setError(isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : 'Wrong PIN.');
       // Do NOT clear PIN on failure
     } finally {
       setLoading(false);
@@ -119,9 +121,19 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
   return (
     <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-neutral-950">
       <div>
+        {/* Brand Header */}
+        <div className="text-center mt-2 mb-4">
+          <div className="inline-flex items-center justify-center gap-2">
+            <AmelinaLogo size="sm" />
+            <span className="text-base font-bold tracking-tight text-black dark:text-white">
+              Amelina
+            </span>
+          </div>
+        </div>
+
         {/* Header Branding */}
         {rememberedTeacher ? (
-          <div className="text-center mt-2 mb-6">
+          <div className="text-center mb-6">
             <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-black dark:bg-white text-white dark:text-black border border-[#C9A227] flex items-center justify-center shadow-sm">
               <User className="w-8 h-8 stroke-[2]" />
             </div>
@@ -134,7 +146,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
             </div>
           </div>
         ) : (
-          <div className="text-center mt-2 mb-6">
+          <div className="text-center mb-6">
             <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-black dark:bg-white text-white dark:text-black border border-[#C9A227] flex items-center justify-center shadow-sm">
               <User className="w-8 h-8 stroke-[2]" />
             </div>
