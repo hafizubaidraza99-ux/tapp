@@ -4,14 +4,30 @@ import { Header } from './components/layout/Header';
 import { TabBar } from './components/layout/TabBar';
 import { JoinScreen } from './components/auth/JoinScreen';
 import { PinLoginScreen } from './components/auth/PinLoginScreen';
+import { RoleChoiceScreen } from './components/auth/RoleChoiceScreen';
+import { ParentJoinScreen } from './components/parent/ParentJoinScreen';
+import { ParentPinLoginScreen } from './components/parent/ParentPinLoginScreen';
+import { ParentHomeScreen } from './components/parent/ParentHomeScreen';
 import { TodayAttendanceScreen } from './components/attendance/TodayAttendanceScreen';
 import { TimetableScreen } from './components/timetable/TimetableScreen';
 import { HistoryScreen } from './components/history/HistoryScreen';
 import { ProfileScreen } from './components/profile/ProfileScreen';
 import { SupabaseMissingBanner } from './components/common/SupabaseMissingBanner';
-import { TeacherSession, TabKey } from './types';
+import { TeacherSession, ParentSession, TabKey, UserRole } from './types';
 import { getStoredSession, getRememberedTeacher, clearRememberedTeacher, clearSession } from './services/authService';
-import { removePushTokenOnLogout, requestAndRegisterPushToken, setupForegroundMessageHandler } from './services/pushService';
+import {
+  getStoredParentSession,
+  getRememberedParent,
+  clearRememberedParent,
+  clearParentSession,
+} from './services/parentService';
+import {
+  removePushTokenOnLogout,
+  requestAndRegisterPushToken,
+  setupForegroundMessageHandler,
+  registerParentPushIfGranted,
+  removeParentPushTokenOnLogout,
+} from './services/pushService';
 import { NotificationPromptModal } from './components/common/NotificationPromptModal';
 import { AmelinaLogo } from './components/common/AmelinaLogo';
 import { initSupabase } from './lib/supabase';
@@ -40,10 +56,14 @@ const PREVIEW_TEACHER_SESSION: TeacherSession = {
 };
 
 export default function App() {
+  const [role, setRole] = useState<UserRole | null>(PREVIEW_MODE ? 'teacher' : null);
   const [session, setSession] = useState<TeacherSession | null>(
     PREVIEW_MODE ? PREVIEW_TEACHER_SESSION : null
   );
   const [authMode, setAuthMode] = useState<'login' | 'join'>('login');
+  const [parentSession, setParentSession] = useState<ParentSession | null>(null);
+  const [parentAuthMode, setParentAuthMode] = useState<'login' | 'join'>('login');
+  const [isAddingChild, setIsAddingChild] = useState<boolean>(false);
   const [currentTab, setCurrentTab] = useState<TabKey>('today');
   const [supabaseReady, setSupabaseReady] = useState<boolean>(true);
   const [initializing, setInitializing] = useState<boolean>(!PREVIEW_MODE);
@@ -61,22 +81,41 @@ export default function App() {
 
         // When PREVIEW_MODE is active, bypass stored session / authMode logic
         if (PREVIEW_MODE) {
+          setRole('teacher');
           setSession(PREVIEW_TEACHER_SESSION);
           setInitializing(false);
           return;
         }
 
-        const existing = getStoredSession();
-        if (existing) {
-          setSession(existing);
-        } else {
-          const remembered = getRememberedTeacher();
-          if (remembered) {
-            setAuthMode('login');
-          } else {
-            setAuthMode('join');
-          }
+        const existingTeacher = getStoredSession();
+        if (existingTeacher) {
+          setRole('teacher');
+          setSession(existingTeacher);
+          return;
         }
+
+        const existingParent = getStoredParentSession();
+        if (existingParent) {
+          setRole('parent');
+          setParentSession(existingParent);
+          return;
+        }
+
+        const rememberedTeacher = getRememberedTeacher();
+        if (rememberedTeacher) {
+          setRole('teacher');
+          setAuthMode('login');
+          return;
+        }
+
+        const rememberedParent = getRememberedParent();
+        if (rememberedParent) {
+          setRole('parent');
+          setParentAuthMode('login');
+          return;
+        }
+
+        setRole(null);
       } catch (err) {
         console.warn('Bootstrap initialization error:', err);
       } finally {
@@ -169,14 +208,70 @@ export default function App() {
     setAuthMode('join');
   };
 
+  const handleSelectTeacherRole = () => {
+    setRole('teacher');
+    const remembered = getRememberedTeacher();
+    setAuthMode(remembered ? 'login' : 'join');
+  };
+
+  const handleSelectParentRole = () => {
+    setRole('parent');
+    const remembered = getRememberedParent();
+    setParentAuthMode(remembered ? 'login' : 'join');
+  };
+
+  const handleBackToRoleChoiceFromTeacher = () => {
+    clearRememberedTeacher();
+    setSession(null);
+    setRole(null);
+  };
+
+  const handleBackToRoleChoiceFromParent = () => {
+    clearRememberedParent();
+    setParentSession(null);
+    setIsAddingChild(false);
+    setRole(null);
+  };
+
+  const handleParentJoined = (newSession: ParentSession) => {
+    setParentSession(newSession);
+    setIsAddingChild(false);
+    void registerParentPushIfGranted(newSession.parent_id, newSession.pin);
+  };
+
+  const handleParentLoggedIn = (newSession: ParentSession) => {
+    setParentSession(newSession);
+    setIsAddingChild(false);
+    void registerParentPushIfGranted(newSession.parent_id, newSession.pin);
+  };
+
+  const handleParentSignOut = async () => {
+    const current = getStoredParentSession() || parentSession;
+    if (current?.parent_id && current?.pin) {
+      try {
+        await Promise.race([
+          removeParentPushTokenOnLogout(current.parent_id, current.pin),
+          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      } catch {
+        // Ignore any failure so sign-out is never blocked
+      }
+    }
+    clearParentSession();
+    setParentSession(null);
+    setIsAddingChild(false);
+    const remembered = getRememberedParent();
+    setParentAuthMode(remembered ? 'login' : 'join');
+  };
+
   if (initializing) {
     return (
       <IPhoneFrame>
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-white dark:bg-neutral-950">
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-white dark:bg-[#1D0410]">
           <div className="animate-pulse mb-3">
             <AmelinaLogo size="lg" />
           </div>
-          <p className="text-sm font-semibold text-black dark:text-white">
+          <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
             Amelina
           </p>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
@@ -187,7 +282,69 @@ export default function App() {
     );
   }
 
-  // If user is not authenticated and preview mode is disabled, show Join or PIN Login screen
+  // Role choice when no user is remembered or signed in
+  if (!PREVIEW_MODE && role === null) {
+    return (
+      <IPhoneFrame>
+        {!supabaseReady && (
+          <SupabaseMissingBanner
+            onRetrySuccess={() => setSupabaseReady(true)}
+          />
+        )}
+        <RoleChoiceScreen
+          onSelectTeacher={handleSelectTeacherRole}
+          onSelectParent={handleSelectParentRole}
+        />
+      </IPhoneFrame>
+    );
+  }
+
+  // Isolated Parent flow (parents can never reach teacher screens)
+  if (!PREVIEW_MODE && role === 'parent') {
+    const rememberedParent = getRememberedParent();
+    return (
+      <IPhoneFrame>
+        {!supabaseReady && (
+          <SupabaseMissingBanner
+            onRetrySuccess={() => setSupabaseReady(true)}
+          />
+        )}
+        {parentSession && isAddingChild ? (
+          <ParentJoinScreen
+            isAddingChild
+            initialPhone={parentSession.phone || rememberedParent?.phone || ''}
+            initialPin={parentSession.pin}
+            onJoined={handleParentJoined}
+            onCancelAddChild={() => setIsAddingChild(false)}
+          />
+        ) : parentSession ? (
+          <ParentHomeScreen
+            session={parentSession}
+            onSignOut={handleParentSignOut}
+            onAddAnotherChild={() => setIsAddingChild(true)}
+          />
+        ) : parentAuthMode === 'login' ? (
+          <ParentPinLoginScreen
+            rememberedParent={rememberedParent}
+            onLoggedIn={handleParentLoggedIn}
+            onSwitchToJoin={() => {
+              clearRememberedParent();
+              setParentAuthMode('join');
+            }}
+            onBackToRoleChoice={handleBackToRoleChoiceFromParent}
+          />
+        ) : (
+          <ParentJoinScreen
+            onJoined={handleParentJoined}
+            onSwitchToLogin={() => setParentAuthMode('login')}
+            onBackToRoleChoice={handleBackToRoleChoiceFromParent}
+          />
+        )}
+      </IPhoneFrame>
+    );
+  }
+
+  // If teacher user is not authenticated and preview mode is disabled, show Join or PIN Login screen
   if (!PREVIEW_MODE && !activeSession) {
     const remembered = getRememberedTeacher();
     return (
@@ -202,11 +359,13 @@ export default function App() {
             rememberedTeacher={remembered}
             onLoggedIn={handleLoggedIn}
             onSwitchToJoin={handleSwitchToJoin}
+            onBackToRoleChoice={handleBackToRoleChoiceFromTeacher}
           />
         ) : (
           <JoinScreen
             onJoined={handleJoined}
             onSwitchToLogin={() => setAuthMode('login')}
+            onBackToRoleChoice={handleBackToRoleChoiceFromTeacher}
           />
         )}
       </IPhoneFrame>

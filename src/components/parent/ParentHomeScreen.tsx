@@ -1,0 +1,1002 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  LogOut,
+  RefreshCw,
+  AlertCircle,
+  Calendar,
+  UserPlus,
+  CheckCircle2,
+  XCircle,
+  Clock3,
+  Receipt,
+  Check,
+  Bell,
+  Megaphone,
+} from 'lucide-react';
+import {
+  AnnouncementItem,
+  ChildAttendanceRow,
+  ChildFeeChallan,
+  ParentChild,
+  ParentSession,
+  StudentAttendanceStatus,
+} from '../../types';
+import {
+  getMyChildren,
+  getChildAttendance,
+  getMyChildFees,
+  parentFeeDone,
+  getParentAnnouncements,
+} from '../../services/parentService';
+import { requestAndRegisterParentPushToken } from '../../services/pushService';
+import { AmelinaLogo } from '../common/AmelinaLogo';
+import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
+import { formatAnnouncementDate } from '../../utils/dateUtils';
+
+interface ParentHomeScreenProps {
+  session: ParentSession;
+  onSignOut: () => void | Promise<void>;
+  onAddAnotherChild: () => void;
+}
+
+function getDeviceTodayDateString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatParentDate(dateStr: string): string {
+  try {
+    const [year, month, day] = dateStr.slice(0, 10).split('-').map(Number);
+    if (!year || !month || !day) return dateStr;
+    const dateObj = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'UTC',
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).formatToParts(dateObj);
+    const weekday = parts.find((p) => p.type === 'weekday')?.value || '';
+    const dayPart = parts.find((p) => p.type === 'day')?.value || '';
+    const monthPart = parts.find((p) => p.type === 'month')?.value || '';
+    const yearPart = parts.find((p) => p.type === 'year')?.value || '';
+    return weekday && dayPart && monthPart && yearPart
+      ? `${weekday}, ${dayPart} ${monthPart} ${yearPart}`
+      : dateStr;
+  } catch {
+    return dateStr;
+  }
+}
+
+function formatFeeMonth(monthStr: string): string {
+  const match = String(monthStr || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthStr;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!year || month < 1 || month > 12) return monthStr;
+  try {
+    const dateObj = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0));
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      month: 'long',
+      year: 'numeric',
+    }).format(dateObj);
+  } catch {
+    return monthStr;
+  }
+}
+
+function formatFeeAmount(amount: string | number | null | undefined): string {
+  if (amount === null || amount === undefined || String(amount).trim() === '') return '';
+  const num =
+    typeof amount === 'number' ? amount : Number(String(amount).replace(/,/g, '').trim());
+  if (Number.isNaN(num)) {
+    return `Rs. ${String(amount).trim()}`;
+  }
+  return `Rs. ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(num)}`;
+}
+
+function formatDueDate(monthStr: string, dueDay: number | string | null | undefined): string | null {
+  if (dueDay === null || dueDay === undefined || String(dueDay).trim() === '') return null;
+  const dayNum = Number(String(dueDay).trim());
+  const monthLabel = formatFeeMonth(monthStr);
+  if (Number.isNaN(dayNum) || dayNum <= 0 || !monthLabel || monthLabel === monthStr) {
+    return null;
+  }
+  return `Due date: ${dayNum} ${monthLabel}`;
+}
+
+function getStatusMeta(status: StudentAttendanceStatus): {
+  label: string;
+  dotClass: string;
+  chipClass: string;
+  textClass: string;
+  Icon: typeof CheckCircle2;
+} {
+  switch (status) {
+    case 'present':
+      return {
+        label: 'Present',
+        dotClass: 'bg-emerald-500',
+        chipClass:
+          'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70',
+        textClass: 'text-emerald-700 dark:text-emerald-400',
+        Icon: CheckCircle2,
+      };
+    case 'absent':
+      return {
+        label: 'Absent',
+        dotClass: 'bg-rose-500',
+        chipClass:
+          'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70',
+        textClass: 'text-rose-700 dark:text-rose-400',
+        Icon: XCircle,
+      };
+    case 'late':
+      return {
+        label: 'Late',
+        dotClass: 'bg-amber-500',
+        chipClass:
+          'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
+        textClass: 'text-amber-700 dark:text-amber-400',
+        Icon: Clock3,
+      };
+  }
+}
+
+export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
+  session,
+  onSignOut,
+  onAddAnotherChild,
+}) => {
+  const [children, setChildren] = useState<ParentChild[]>([]);
+  const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [schoolName, setSchoolName] = useState<string>(session.school_name || 'School');
+  const [loadingChildren, setLoadingChildren] = useState<boolean>(true);
+  const [childrenError, setChildrenError] = useState<string | null>(null);
+
+  const [attendanceRecords, setAttendanceRecords] = useState<ChildAttendanceRow[]>([]);
+  const [loadingAttendance, setLoadingAttendance] = useState<boolean>(false);
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
+
+  const [feeChallans, setFeeChallans] = useState<ChildFeeChallan[]>([]);
+  const [loadingFees, setLoadingFees] = useState<boolean>(false);
+  const [feesError, setFeesError] = useState<string | null>(null);
+  const [confirmingChallan, setConfirmingChallan] = useState<ChildFeeChallan | null>(null);
+  const [savingFeeDone, setSavingFeeDone] = useState<boolean>(false);
+  const [feeDoneError, setFeeDoneError] = useState<string | null>(null);
+
+  const [showNotifCard, setShowNotifCard] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) return false;
+      if (Notification.permission !== 'default') return false;
+      return sessionStorage.getItem('parent_app_notif_hidden') !== 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [requestingNotif, setRequestingNotif] = useState<boolean>(false);
+  const [signingOut, setSigningOut] = useState<boolean>(false);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+
+  const attendanceReqIdRef = useRef<number>(0);
+  const feesReqIdRef = useRef<number>(0);
+
+  const loadChildren = useCallback(async () => {
+    setLoadingChildren(true);
+    setChildrenError(null);
+    try {
+      const res = await getMyChildren(session.parent_id, session.pin);
+      if (res.error) {
+        setChildrenError(res.error);
+        setChildren([]);
+      } else {
+        setChildren(res.children);
+        if (res.schoolName) {
+          setSchoolName(res.schoolName);
+        }
+        setSelectedStudentId((prev) =>
+          prev && res.children.some((c) => c.student_id === prev)
+            ? prev
+            : res.children[0]?.student_id || ''
+        );
+      }
+    } catch {
+      setChildrenError(CONNECTION_ERROR_MESSAGE);
+      setChildren([]);
+    } finally {
+      setLoadingChildren(false);
+    }
+  }, [session.parent_id, session.pin]);
+
+  const loadAttendance = useCallback(
+    async (studentId: string) => {
+      const reqId = ++attendanceReqIdRef.current;
+      if (!studentId) {
+        setAttendanceRecords([]);
+        setAttendanceError(null);
+        setLoadingAttendance(false);
+        return;
+      }
+      setLoadingAttendance(true);
+      setAttendanceError(null);
+      try {
+        const res = await getChildAttendance(session.parent_id, session.pin, studentId, 60);
+        if (reqId !== attendanceReqIdRef.current) return;
+        if (res.error) {
+          setAttendanceError(res.error);
+          setAttendanceRecords([]);
+        } else {
+          setAttendanceRecords(res.records);
+        }
+      } catch {
+        if (reqId !== attendanceReqIdRef.current) return;
+        setAttendanceError(CONNECTION_ERROR_MESSAGE);
+        setAttendanceRecords([]);
+      } finally {
+        if (reqId === attendanceReqIdRef.current) {
+          setLoadingAttendance(false);
+        }
+      }
+    },
+    [session.parent_id, session.pin]
+  );
+
+  const loadFees = useCallback(
+    async (studentId: string) => {
+      const reqId = ++feesReqIdRef.current;
+      if (!studentId) {
+        setFeeChallans([]);
+        setFeesError(null);
+        setLoadingFees(false);
+        return;
+      }
+      setLoadingFees(true);
+      setFeesError(null);
+      try {
+        const res = await getMyChildFees(session, studentId);
+        if (reqId !== feesReqIdRef.current) return;
+        if (res.error) {
+          setFeesError(res.error);
+          setFeeChallans([]);
+        } else {
+          setFeeChallans(res.challans);
+        }
+      } catch {
+        if (reqId !== feesReqIdRef.current) return;
+        setFeesError(CONNECTION_ERROR_MESSAGE);
+        setFeeChallans([]);
+      } finally {
+        if (reqId === feesReqIdRef.current) {
+          setLoadingFees(false);
+        }
+      }
+    },
+    [session]
+  );
+
+  const loadAnnouncements = useCallback(async () => {
+    try {
+      const res = await getParentAnnouncements(session.parent_id, session.pin);
+      setAnnouncements(res.announcements);
+    } catch {
+      // Silent fallback: never block Parent Home on announcement failure
+    }
+  }, [session.parent_id, session.pin]);
+
+  useEffect(() => {
+    loadChildren();
+    loadAnnouncements();
+  }, [loadChildren, loadAnnouncements]);
+
+  useEffect(() => {
+    setFeeChallans([]);
+    setFeesError(null);
+    setConfirmingChallan(null);
+    setFeeDoneError(null);
+    setAttendanceRecords([]);
+    setAttendanceError(null);
+
+    if (selectedStudentId) {
+      loadAttendance(selectedStudentId);
+      loadFees(selectedStudentId);
+    }
+  }, [selectedStudentId, loadAttendance, loadFees]);
+
+  const handleSelectChild = (studentId: string) => {
+    if (studentId === selectedStudentId) return;
+    setFeeChallans([]);
+    setFeesError(null);
+    setConfirmingChallan(null);
+    setFeeDoneError(null);
+    setAttendanceRecords([]);
+    setAttendanceError(null);
+    setSelectedStudentId(studentId);
+  };
+
+  const handleConfirmFeeDone = async () => {
+    if (!confirmingChallan || savingFeeDone) return;
+    const targetChallanId = confirmingChallan.challan_id;
+
+    setSavingFeeDone(true);
+    setFeeDoneError(null);
+    try {
+      const res = await parentFeeDone(session, targetChallanId);
+      if (res.success) {
+        const nextStatus = res.status || 'parent_done';
+        setFeeChallans((prev) =>
+          prev.map((item) =>
+            item.challan_id === targetChallanId ? { ...item, status: nextStatus } : item
+          )
+        );
+        setConfirmingChallan(null);
+      } else {
+        setFeeDoneError(res.error || 'Could not save. Please try again.');
+      }
+    } catch {
+      setFeeDoneError(CONNECTION_ERROR_MESSAGE);
+    } finally {
+      setSavingFeeDone(false);
+    }
+  };
+
+  const selectedChild =
+    children.find((c) => c.student_id === selectedStudentId) || children[0] || null;
+
+  const deviceToday = getDeviceTodayDateString();
+  const newestRow = attendanceRecords[0] || null;
+  const isMarkedToday = Boolean(newestRow && newestRow.date === deviceToday);
+
+  const newestChallan = feeChallans[0] || null;
+  const olderChallans = feeChallans.slice(1);
+
+  const handleRefresh = () => {
+    void loadAnnouncements();
+    if (selectedStudentId && children.length > 0) {
+      loadAttendance(selectedStudentId);
+      loadFees(selectedStudentId);
+    } else {
+      loadChildren();
+    }
+  };
+
+  const handleAllowNotifications = async () => {
+    if (requestingNotif) return;
+    setRequestingNotif(true);
+    try {
+      const res = await requestAndRegisterParentPushToken(session.parent_id, session.pin);
+      if (res.permission === 'granted') {
+        setShowNotifCard(false);
+      } else if (res.permission === 'denied' || res.permission === 'unsupported') {
+        try {
+          sessionStorage.setItem('parent_app_notif_hidden', 'true');
+        } catch {}
+        setShowNotifCard(false);
+      }
+    } catch {
+      // Silent best-effort; never show developer errors
+    } finally {
+      setRequestingNotif(false);
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await onSignOut();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const pendingBannerName =
+    newestChallan?.student_name || selectedChild?.student_name || '';
+
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1D0410]">
+      {/* Parent Header */}
+      <div className="shrink-0 px-4 pt-3 pb-2.5 bg-white/95 dark:bg-[#1D0410]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AmelinaLogo size="sm" />
+            <div className="min-w-0">
+              <h1 className="text-base font-bold tracking-tight text-[#1D0410] dark:text-white truncate">
+                {schoolName}
+              </h1>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                Parent Portal
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSignOutClick}
+            disabled={signingOut}
+            className="min-h-[44px] px-3 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-50"
+          >
+            <LogOut className="w-3.5 h-3.5 text-rose-600" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
+        {childrenError && (
+          <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <span>{childrenError}</span>
+          </div>
+        )}
+
+        {loadingChildren ? (
+          <div className="py-12 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            Loading your children...
+          </div>
+        ) : (
+          <>
+            {/* Child Selector / Banner */}
+            {children.length === 1 && selectedChild && (
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-bold text-[#1D0410] dark:text-white truncate">
+                    {selectedChild.student_name}
+                  </h2>
+                  {selectedChild.class_name && (
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                      {selectedChild.class_name}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  disabled={loadingAttendance || loadingFees}
+                  aria-label="Refresh"
+                  className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
+                  />
+                </button>
+              </div>
+            )}
+
+            {children.length > 1 && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    Your Children
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRefresh}
+                    disabled={loadingAttendance || loadingFees}
+                    aria-label="Refresh"
+                    className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {children.map((child) => {
+                    const isSelected = selectedChild?.student_id === child.student_id;
+                    return (
+                      <button
+                        key={child.student_id}
+                        type="button"
+                        onClick={() => handleSelectChild(child.student_id)}
+                        className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-left transition-colors whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
+                            : 'bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
+                        }`}
+                      >
+                        <span>{child.student_name}</span>
+                        {child.class_name && (
+                          <span
+                            className={`ml-1.5 ${
+                              isSelected
+                                ? 'text-neutral-300 dark:text-neutral-600'
+                                : 'text-neutral-500 dark:text-neutral-400'
+                            }`}
+                          >
+                            · {child.class_name}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {children.length === 0 && !childrenError && (
+              <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  No children are linked to your account yet.
+                </p>
+              </div>
+            )}
+
+            {!selectedChild && announcements.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 px-1">
+                  <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    Announcements
+                  </h3>
+                </div>
+                <div className="space-y-2.5">
+                  {announcements.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        {item.title && (
+                          <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                            {item.title}
+                          </h4>
+                        )}
+                        {item.created_at && (
+                          <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                            {formatAnnouncementDate(item.created_at)}
+                          </span>
+                        )}
+                      </div>
+                      {item.body && (
+                        <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line">
+                          {item.body}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {showNotifCard && (
+              <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm p-4 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <p className="text-sm font-semibold text-[#1D0410] dark:text-white leading-snug">
+                    Get fee slip messages on your phone
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAllowNotifications}
+                  disabled={requestingNotif}
+                  className="w-full min-h-[44px] h-11 px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
+                >
+                  {requestingNotif ? 'Allowing...' : 'Allow notifications'}
+                </button>
+              </div>
+            )}
+
+            {selectedChild && (
+              <>
+                {/* Fee Loading Error (non-blocking; attendance unaffected) */}
+                {feesError && !loadingFees && (
+                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3 shadow-sm">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                      <span>{feesError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadFees(selectedChild.student_id)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0 whitespace-nowrap"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {/* FEE SLIP CARD (newest month's challan) */}
+                {newestChallan && (
+                  <div className="space-y-3">
+                    <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
+                      {newestChallan.status === 'pending' && (
+                        <div className="px-4 py-2.5 bg-[#1D0410] text-white border-b border-neutral-200/20 flex items-center gap-2">
+                          <Receipt className="w-4 h-4 text-[#C9A227] shrink-0" />
+                          <p className="text-xs font-semibold leading-snug">
+                            {pendingBannerName
+                              ? `Fee slip for ${pendingBannerName} has arrived. Please pay.`
+                              : "Your child's fee slip has arrived. Please pay."}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="p-4 space-y-3">
+                        {/* Slip Header: Title + Amount */}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h3 className="text-base font-bold text-[#1D0410] dark:text-white leading-snug">
+                              {newestChallan.title || 'Fee Challan'}
+                            </h3>
+                            {newestChallan.month && (
+                              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-0.5">
+                                {formatFeeMonth(newestChallan.month)}
+                              </p>
+                            )}
+                          </div>
+                          {formatFeeAmount(newestChallan.amount) && (
+                            <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
+                              {formatFeeAmount(newestChallan.amount)}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Slip Details */}
+                        <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
+                          {newestChallan.school_name && (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-neutral-500 dark:text-neutral-400">School</span>
+                              <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                {newestChallan.school_name}
+                              </span>
+                            </div>
+                          )}
+                          {newestChallan.student_name && (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-neutral-500 dark:text-neutral-400">Student</span>
+                              <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                {newestChallan.student_name}
+                              </span>
+                            </div>
+                          )}
+                          {newestChallan.class_name && (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-neutral-500 dark:text-neutral-400">Class</span>
+                              <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                {newestChallan.class_name}
+                              </span>
+                            </div>
+                          )}
+                          {newestChallan.challan_no && (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-neutral-500 dark:text-neutral-400">
+                                Slip number
+                              </span>
+                              <span className="font-mono font-semibold text-[#1D0410] dark:text-white text-right">
+                                {newestChallan.challan_no}
+                              </span>
+                            </div>
+                          )}
+                          {formatDueDate(newestChallan.month, newestChallan.due_day) && (
+                            <div className="pt-0.5 text-neutral-700 dark:text-neutral-300 font-medium">
+                              {formatDueDate(newestChallan.month, newestChallan.due_day)}
+                            </div>
+                          )}
+                          {newestChallan.payment_line && (
+                            <div className="pt-1 text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                              {newestChallan.payment_line}
+                            </div>
+                          )}
+                          {newestChallan.note && (
+                            <div className="pt-0.5 text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                              {newestChallan.note}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Status Area */}
+                        <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                          {newestChallan.status === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFeeDoneError(null);
+                                setConfirmingChallan(newestChallan);
+                              }}
+                              className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+                            >
+                              <Check className="w-4 h-4 shrink-0" />
+                              <span>Done — I have paid</span>
+                            </button>
+                          )}
+
+                          {newestChallan.status === 'parent_done' && (
+                            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 py-1">
+                              You marked Done. The school will confirm your payment.
+                            </p>
+                          )}
+
+                          {newestChallan.status === 'paid' && (
+                            <div className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-700 dark:text-emerald-400 py-1">
+                              <CheckCircle2 className="w-5 h-5 shrink-0" />
+                              <span>Paid</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Older Months */}
+                    {olderChallans.length > 0 && (
+                      <div className="space-y-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+                          Previous fee slips
+                        </h3>
+                        <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                          {olderChallans.map((challan) => (
+                            <div key={challan.challan_id} className="px-4 py-3 space-y-2.5">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
+                                    {formatFeeMonth(challan.month)}
+                                  </p>
+                                  {challan.status === 'pending' && (
+                                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                      Pending
+                                    </p>
+                                  )}
+                                  {challan.status === 'parent_done' && (
+                                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                      Waiting for school confirmation
+                                    </p>
+                                  )}
+                                  {challan.status === 'paid' && (
+                                    <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 inline-flex items-center gap-1">
+                                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Paid</span>
+                                    </p>
+                                  )}
+                                </div>
+
+                                {formatFeeAmount(challan.amount) && (
+                                  <span className="text-sm font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
+                                    {formatFeeAmount(challan.amount)}
+                                  </span>
+                                )}
+                              </div>
+
+                              {challan.status === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFeeDoneError(null);
+                                    setConfirmingChallan(challan);
+                                  }}
+                                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
+                                >
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Done — I have paid</span>
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Announcements Section (below the fee slip area) */}
+                {announcements.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2 px-1">
+                      <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                        Announcements
+                      </h3>
+                    </div>
+                    <div className="space-y-2.5">
+                      {announcements.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            {item.title && (
+                              <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                                {item.title}
+                              </h4>
+                            )}
+                            {item.created_at && (
+                              <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                                {formatAnnouncementDate(item.created_at)}
+                              </span>
+                            )}
+                          </div>
+                          {item.body && (
+                            <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line">
+                              {item.body}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {attendanceError && (
+                  <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    <span>{attendanceError}</span>
+                  </div>
+                )}
+
+                {/* Today Card */}
+                <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Today
+                    </span>
+                    <span className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
+                      {formatParentDate(deviceToday)}
+                    </span>
+                  </div>
+
+                  {loadingAttendance ? (
+                    <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400 py-1">
+                      Checking attendance...
+                    </p>
+                  ) : isMarkedToday && newestRow ? (
+                    (() => {
+                      const meta = getStatusMeta(newestRow.status);
+                      const StatusIcon = meta.Icon;
+                      return (
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <div className="flex items-center gap-2.5">
+                            <StatusIcon className={`w-6 h-6 shrink-0 ${meta.textClass}`} />
+                            <span className={`text-lg font-bold ${meta.textClass}`}>
+                              {meta.label}
+                            </span>
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap ${meta.chipClass}`}
+                          >
+                            <span className={`w-2 h-2 rounded-full ${meta.dotClass}`} />
+                            {meta.label}
+                          </span>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="space-y-1 pt-0.5">
+                      <p className="text-base font-bold text-[#1D0410] dark:text-white">
+                        Not marked yet today
+                      </p>
+                      {newestRow && (
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300">
+                          Last marked: {formatParentDate(newestRow.date)} —{' '}
+                          <span className={`font-semibold ${getStatusMeta(newestRow.status).textClass}`}>
+                            {getStatusMeta(newestRow.status).label}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Past Days List */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+                    Past days
+                  </h3>
+
+                  {loadingAttendance && attendanceRecords.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+                      Loading attendance...
+                    </div>
+                  ) : attendanceRecords.length === 0 ? (
+                    <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                      <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+                      <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        No attendance has been marked for your child yet.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                      {attendanceRecords.map((row) => {
+                        const meta = getStatusMeta(row.status);
+                        return (
+                          <div
+                            key={row.date}
+                            className="px-4 py-3 flex items-center justify-between gap-3"
+                          >
+                            <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
+                              {formatParentDate(row.date)}
+                            </p>
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 ${meta.chipClass}`}
+                            >
+                              <span className={`w-2 h-2 rounded-full ${meta.dotClass}`} />
+                              {meta.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Add Another Child Action */}
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={onAddAnotherChild}
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>Add another child</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* In-App Fee Done Confirmation Modal */}
+      {confirmingChallan && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
+            <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
+
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
+                Confirm payment
+              </h3>
+              <p className="text-sm text-neutral-700 dark:text-neutral-200 leading-relaxed">
+                You have paid the fee? The school will confirm.
+              </p>
+              {confirmingChallan.month && (
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {formatFeeMonth(confirmingChallan.month)}
+                  {formatFeeAmount(confirmingChallan.amount)
+                    ? ` · ${formatFeeAmount(confirmingChallan.amount)}`
+                    : ''}
+                </p>
+              )}
+            </div>
+
+            {feeDoneError && (
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{feeDoneError}</span>
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={savingFeeDone}
+                onClick={() => {
+                  if (savingFeeDone) return;
+                  setConfirmingChallan(null);
+                  setFeeDoneError(null);
+                }}
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingFeeDone}
+                onClick={handleConfirmFeeDone}
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50"
+              >
+                {savingFeeDone ? 'Saving...' : 'Yes, I have paid'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

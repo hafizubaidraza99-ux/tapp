@@ -100,6 +100,27 @@ export function formatVacationDate(dateStr: string, timezone: string = 'UTC'): s
   }
 }
 
+export function formatAnnouncementDate(dateInput: string, timezone?: string): string {
+  const raw = String(dateInput || '').trim();
+  if (!raw) return '';
+  try {
+    let dateObj = new Date(raw);
+    if (Number.isNaN(dateObj.getTime())) {
+      const match = raw.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!match) return raw;
+      dateObj = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0));
+    }
+    return new Intl.DateTimeFormat('en-GB', {
+      ...(timezone ? { timeZone: timezone } : {}),
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(dateObj);
+  } catch {
+    return raw;
+  }
+}
+
 /**
  * Checks if the current time in the school's timezone has passed the cutoff time.
  * @param cutoffTime string in "HH:MM" format (e.g. "08:00")

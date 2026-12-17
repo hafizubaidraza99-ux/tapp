@@ -254,8 +254,33 @@ function extractScalarText(data: unknown): string {
   return '';
 }
 
+export function formatTime12Hour(timeStr: string | null | undefined): string | null {
+  if (!timeStr) return null;
+  const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours24 = parseInt(match[1], 10);
+  const minutes = match[2];
+  if (Number.isNaN(hours24) || hours24 < 0 || hours24 > 23) return null;
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  return `${hours12}:${minutes} ${period}`;
+}
+
+export function buildMarkingWindowMessage(
+  windowStart: string | null | undefined,
+  windowEnd: string | null | undefined
+): string {
+  const startFormatted = formatTime12Hour(windowStart);
+  const endFormatted = formatTime12Hour(windowEnd);
+  if (startFormatted && endFormatted) {
+    return `Student attendance can only be marked between ${startFormatted} and ${endFormatted}.`;
+  }
+  return 'Student attendance can only be marked in the set time.';
+}
+
 /**
  * Fetch today's students for every class where the signed-in teacher is the head teacher
+ * or covering an absent head teacher's period today
  * using secure RPC get_my_class_students(p_teacher_id, p_pin, p_date)
  */
 export async function getClassStudents(params: {
@@ -265,6 +290,9 @@ export async function getClassStudents(params: {
 }): Promise<{
   groups: ClassStudentGroup[];
   todayDate: string;
+  markingOpen: boolean;
+  windowStart: string | null;
+  windowEnd: string | null;
   error?: string;
 }> {
   const todayDate = getTodayDateString(params.timezone);
@@ -275,6 +303,9 @@ export async function getClassStudents(params: {
     return {
       groups: [],
       todayDate,
+      markingOpen: true,
+      windowStart: null,
+      windowEnd: null,
       error: 'Your session has expired. Please sign in again.',
     };
   }
@@ -291,6 +322,9 @@ export async function getClassStudents(params: {
         return {
           groups: [],
           todayDate,
+          markingOpen: true,
+          windowStart: null,
+          windowEnd: null,
           error: CONNECTION_ERROR_MESSAGE,
         };
       }
@@ -298,14 +332,35 @@ export async function getClassStudents(params: {
       return {
         groups: [],
         todayDate,
+        markingOpen: true,
+        windowStart: null,
+        windowEnd: null,
       };
     }
 
     const rows = Array.isArray(data) ? (data as ClassStudentRow[]) : [];
     const groupMap = new Map<string, ClassStudentGroup>();
 
+    let markingOpen = true;
+    let foundMarkingOpen = false;
+    let windowStart: string | null = null;
+    let windowEnd: string | null = null;
+
     rows.forEach((row) => {
-      if (!row || !row.out_class_id || !row.out_student_id) return;
+      if (!row) return;
+
+      if (!foundMarkingOpen && typeof row.out_marking_open === 'boolean') {
+        markingOpen = row.out_marking_open;
+        foundMarkingOpen = true;
+      }
+      if (!windowStart && row.out_window_start) {
+        windowStart = String(row.out_window_start);
+      }
+      if (!windowEnd && row.out_window_end) {
+        windowEnd = String(row.out_window_end);
+      }
+
+      if (!row.out_class_id || !row.out_student_id) return;
       let group = groupMap.get(row.out_class_id);
       if (!group) {
         group = {
@@ -332,12 +387,18 @@ export async function getClassStudents(params: {
     return {
       groups: Array.from(groupMap.values()),
       todayDate,
+      markingOpen,
+      windowStart,
+      windowEnd,
     };
   } catch (err: any) {
     if (isConnectionError(err)) {
       return {
         groups: [],
         todayDate,
+        markingOpen: true,
+        windowStart: null,
+        windowEnd: null,
         error: CONNECTION_ERROR_MESSAGE,
       };
     }
@@ -345,6 +406,9 @@ export async function getClassStudents(params: {
     return {
       groups: [],
       todayDate,
+      markingOpen: true,
+      windowStart: null,
+      windowEnd: null,
     };
   }
 }
@@ -359,6 +423,8 @@ export async function markClassAttendance(params: {
   classId: string;
   marks: Array<{ studentId: string; status: StudentAttendanceStatus }>;
   pin?: string;
+  windowStart?: string | null;
+  windowEnd?: string | null;
 }): Promise<{
   success: boolean;
   error?: string;
@@ -416,6 +482,12 @@ export async function markClassAttendance(params: {
       return {
         success: false,
         error: 'This is not your class.',
+      };
+    }
+    if (code === 'outside_time') {
+      return {
+        success: false,
+        error: buildMarkingWindowMessage(params.windowStart, params.windowEnd),
       };
     }
 

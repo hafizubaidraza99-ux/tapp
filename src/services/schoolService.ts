@@ -12,6 +12,8 @@ export async function getSchoolDetails(schoolId: string): Promise<{
     cutoff_time: '08:00',
     vacation_start: null,
     vacation_end: null,
+    vacation_message: null,
+    vacation_attendance_required: false,
   };
 
   const defaultSchool: School = {
@@ -34,11 +36,21 @@ export async function getSchoolDetails(schoolId: string): Promise<{
     let settings = defaultSettings;
     if (settingsRes.data) {
       const raw = settingsRes.data as Partial<SchoolSettings>;
+      const rawMessage = (raw as any).vacation_message;
+      const vacationMessage =
+        typeof rawMessage === 'string' && rawMessage.trim().length > 0
+          ? rawMessage.trim()
+          : null;
+      const vacationAttendanceRequired =
+        (raw as any).vacation_attendance_required === true;
+
       settings = {
         ...defaultSettings,
         ...raw,
         vacation_start: raw.vacation_start ? String(raw.vacation_start) : null,
         vacation_end: raw.vacation_end ? String(raw.vacation_end) : null,
+        vacation_message: vacationMessage,
+        vacation_attendance_required: vacationAttendanceRequired,
       };
     }
 

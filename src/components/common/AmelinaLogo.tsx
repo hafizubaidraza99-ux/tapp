@@ -13,7 +13,7 @@ export const AmelinaLogo: React.FC<AmelinaLogoProps> = ({ size = 'sm' }) => {
 
   return (
     <div
-      className={`${boxClass} bg-black border border-[#C9A227] flex items-center justify-center shrink-0 shadow-sm`}
+      className={`${boxClass} bg-[#1D0410] border border-[#FFFFFF] flex items-center justify-center shrink-0 shadow-sm`}
       aria-hidden="true"
     >
       <svg

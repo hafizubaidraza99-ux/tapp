@@ -9,12 +9,14 @@ interface PinLoginScreenProps {
   rememberedTeacher: TeacherSession | null;
   onLoggedIn: (session: TeacherSession) => void;
   onSwitchToJoin: () => void; // "Use a different teacher"
+  onBackToRoleChoice?: () => void;
 }
 
 export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
   rememberedTeacher,
   onLoggedIn,
   onSwitchToJoin,
+  onBackToRoleChoice,
 }) => {
   const [pin, setPin] = useState('');
   const [phone, setPhone] = useState('');
@@ -119,13 +121,13 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-neutral-950">
+    <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-[#1D0410]">
       <div>
         {/* Brand Header */}
         <div className="text-center mt-2 mb-4">
           <div className="inline-flex items-center justify-center gap-2">
             <AmelinaLogo size="sm" />
-            <span className="text-base font-bold tracking-tight text-black dark:text-white">
+            <span className="text-base font-bold tracking-tight text-[#1D0410] dark:text-white">
               Amelina
             </span>
           </div>
@@ -134,10 +136,10 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
         {/* Header Branding */}
         {rememberedTeacher ? (
           <div className="text-center mb-6">
-            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-black dark:bg-white text-white dark:text-black border border-[#C9A227] flex items-center justify-center shadow-sm">
+            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] flex items-center justify-center shadow-sm">
               <User className="w-8 h-8 stroke-[2]" />
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-black dark:text-white">
+            <h2 className="text-2xl font-bold tracking-tight text-[#1D0410] dark:text-white">
               {rememberedTeacher.teacherName}
             </h2>
             <div className="flex items-center justify-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 mt-1">
@@ -147,10 +149,10 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
           </div>
         ) : (
           <div className="text-center mb-6">
-            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-black dark:bg-white text-white dark:text-black border border-[#C9A227] flex items-center justify-center shadow-sm">
+            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] flex items-center justify-center shadow-sm">
               <User className="w-8 h-8 stroke-[2]" />
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-black dark:text-white">
+            <h2 className="text-2xl font-bold tracking-tight text-[#1D0410] dark:text-white">
               Sign in with PIN
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
@@ -160,7 +162,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
         )}
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
             <span>{error}</span>
           </div>
@@ -178,7 +180,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="e.g. 03001234567"
                 disabled={isLocked}
-                className="w-full h-12 px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 text-black dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shadow-sm"
+                className="w-full h-12 px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white shadow-sm"
               />
             </div>
           )}
@@ -196,7 +198,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
                     key={index}
                     className={`w-4 h-4 rounded-full transition-all duration-200 ${
                       isFilled
-                        ? 'bg-black dark:bg-white scale-110 shadow-sm'
+                        ? 'bg-[#1D0410] dark:bg-white scale-110 shadow-sm'
                         : 'border-2 border-neutral-300 dark:border-neutral-700 bg-transparent'
                     }`}
                   />
@@ -213,7 +215,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
                 type="button"
                 onClick={() => handleKeypadPress(digit)}
                 disabled={isLocked}
-                className="h-14 rounded-2xl bg-white dark:bg-neutral-900 text-black dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-neutral-800 transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
+                className="h-14 rounded-2xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-[#1D0410] transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
               >
                 {digit}
               </button>
@@ -224,7 +226,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
               type="button"
               onClick={() => handleKeypadPress('0')}
               disabled={isLocked}
-              className="h-14 rounded-2xl bg-white dark:bg-neutral-900 text-black dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-neutral-800 transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
+              className="h-14 rounded-2xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-[#1D0410] transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
             >
               0
             </button>
@@ -232,7 +234,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
               type="button"
               onClick={handleBackspace}
               disabled={pin.length === 0 || isLocked}
-              className="h-14 rounded-2xl bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 active:scale-95 transition-all flex items-center justify-center disabled:opacity-30 min-h-[44px] min-w-[44px]"
+              className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 active:scale-95 transition-all flex items-center justify-center disabled:opacity-30 min-h-[44px] min-w-[44px]"
             >
               <Delete className="w-5 h-5 stroke-[2]" />
             </button>
@@ -241,7 +243,7 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
           <button
             type="submit"
             disabled={pin.length !== 4 || isLocked}
-            className="w-full h-12 mt-2 rounded-2xl bg-black hover:bg-neutral-900 dark:bg-white dark:hover:bg-neutral-100 active:scale-[0.98] text-white dark:text-black border border-[#C9A227] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 ios-active"
+            className="w-full h-12 mt-2 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 active:scale-[0.98] text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 ios-active"
           >
             {loading ? (
               <span>Verifying PIN...</span>
@@ -255,14 +257,23 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({
         </form>
       </div>
 
-      <div className="mt-6 text-center pt-3 border-t border-neutral-200 dark:border-neutral-800">
+      <div className="mt-6 text-center pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-col items-center">
         <button
           type="button"
           onClick={onSwitchToJoin}
-          className="text-xs font-semibold text-neutral-500 hover:text-black dark:text-neutral-400 dark:hover:text-white transition-colors min-h-[44px] inline-flex items-center"
+          className="text-xs font-semibold text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white transition-colors min-h-[44px] inline-flex items-center"
         >
           {rememberedTeacher ? 'Use a different teacher' : 'Join with activation code'}
         </button>
+        {onBackToRoleChoice && (
+          <button
+            type="button"
+            onClick={onBackToRoleChoice}
+            className="text-xs font-semibold text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white transition-colors min-h-[44px] inline-flex items-center"
+          >
+            {rememberedTeacher ? 'Not you? Back to role choice' : 'Back to role choice'}
+          </button>
+        )}
       </div>
     </div>
   );

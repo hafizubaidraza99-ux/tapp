@@ -32,6 +32,22 @@ export async function hashActivationCode(code: string): Promise<string> {
 }
 
 /**
+ * Normalizes a parent code by uppercasing and removing every non-letter/non-digit character.
+ * e.g., "xzjb-cd32" -> "XZJBCD32"
+ */
+export function normalizeParentCode(code: string): string {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Hashes a parent code as SHA-256 hex of 'act_code_v1:' + normalized parent code.
+ */
+export async function hashParentCode(code: string): Promise<string> {
+  const normalized = normalizeParentCode(code);
+  return sha256Hex(`act_code_v1:${normalized}`);
+}
+
+/**
  * Hashes a 4-digit PIN with a salt (e.g. teacherId) using SHA-256.
  * Salt prevents precomputed rainbow-table attacks against 4-digit numeric PINs.
  */

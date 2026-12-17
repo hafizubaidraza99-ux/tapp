@@ -17,6 +17,8 @@ export interface SchoolSettings {
   cutoff_time: string; // e.g. "08:00"
   vacation_start: string | null;
   vacation_end: string | null;
+  vacation_message: string | null;
+  vacation_attendance_required: boolean;
   created_at?: string;
 }
 
@@ -130,6 +132,9 @@ export interface ClassStudentRow {
   out_student_name: string;
   out_roll_no: string | null;
   out_status: StudentAttendanceStatus | null;
+  out_marking_open?: boolean | null;
+  out_window_start?: string | null;
+  out_window_end?: string | null;
 }
 
 export interface ClassStudentItem {
@@ -144,3 +149,61 @@ export interface ClassStudentGroup {
   className: string;
   students: ClassStudentItem[];
 }
+
+export type UserRole = 'teacher' | 'parent';
+
+export interface ParentSession {
+  parent_id: string;
+  school_id: string;
+  school_name: string;
+  pin: string;
+  phone?: string;
+}
+
+export interface RememberedParent {
+  parent_id: string;
+  school_id: string;
+  school_name: string;
+  phone?: string;
+}
+
+export interface ParentChild {
+  student_id: string;
+  student_name: string;
+  class_id?: string;
+  class_name: string;
+  roll_no?: string | null;
+  school_name?: string;
+}
+
+export interface ChildAttendanceRow {
+  date: string; // YYYY-MM-DD
+  status: StudentAttendanceStatus;
+}
+
+export type ParentFeeStatus = 'pending' | 'parent_done' | 'paid';
+
+export interface ChildFeeChallan {
+  challan_id: string;
+  month: string; // YYYY-MM
+  amount: string | number;
+  challan_no: string;
+  status: ParentFeeStatus;
+  due_day: number | string | null;
+  title: string;
+  note: string;
+  payment_line: string;
+  school_name: string;
+  student_name: string;
+  class_name: string;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  title: string;
+  body: string;
+  created_at: string;
+}
+
+
+

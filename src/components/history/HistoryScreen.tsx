@@ -138,14 +138,14 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
   const noReplyCount = monthRecords.filter((r) => r.status === 'no_reply').length;
 
   return (
-    <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-4 bg-white dark:bg-neutral-950">
+    <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-4 bg-white dark:bg-[#1D0410]">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">
             Attendance Log
           </span>
-          <h2 className="text-lg font-bold text-black dark:text-white">
+          <h2 className="text-lg font-bold text-[#1D0410] dark:text-white">
             History
           </h2>
         </div>
@@ -154,25 +154,25 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
           onClick={loadHistory}
           disabled={loading}
           aria-label="Refresh attendance history"
-          className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-neutral-800 transition-colors"
+          className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
       {/* Month Selector */}
-      <div className="flex items-center justify-between px-2 py-2 rounded-2xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
+      <div className="flex items-center justify-between px-2 py-2 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
         <button
           type="button"
           onClick={() => prevMonth && setSelectedMonth(prevMonth)}
           disabled={!prevMonth}
           aria-label="Previous month"
-          className="w-9 h-9 rounded-xl bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-black dark:text-white flex items-center justify-center transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-35 disabled:cursor-not-allowed"
+          className="w-9 h-9 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white flex items-center justify-center transition-colors hover:bg-neutral-50 dark:hover:bg-[#1D0410]/80 disabled:opacity-35 disabled:cursor-not-allowed"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
 
-        <span className="text-sm font-bold text-black dark:text-white tracking-tight">
+        <span className="text-sm font-bold text-[#1D0410] dark:text-white tracking-tight">
           {formatMonthYear(selectedMonth)}
         </span>
 
@@ -181,28 +181,28 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
           onClick={() => nextMonth && setSelectedMonth(nextMonth)}
           disabled={!nextMonth}
           aria-label="Next month"
-          className="w-9 h-9 rounded-xl bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-black dark:text-white flex items-center justify-center transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-35 disabled:cursor-not-allowed"
+          className="w-9 h-9 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white flex items-center justify-center transition-colors hover:bg-neutral-50 dark:hover:bg-[#1D0410]/80 disabled:opacity-35 disabled:cursor-not-allowed"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+        <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Monthly Summary Card */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-neutral-950 border border-[#C9A227] shadow-sm">
+      <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm">
         <div className="grid grid-cols-4 gap-2 text-center">
           <div>
             <span className="text-[10px] uppercase font-bold text-neutral-500 dark:text-neutral-400 inline-flex items-center justify-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
               Present
             </span>
-            <span className="text-lg font-bold text-black dark:text-white font-mono tabular-nums block mt-0.5">
+            <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums block mt-0.5">
               {presentCount}
             </span>
           </div>
@@ -211,7 +211,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />
               Late
             </span>
-            <span className="text-lg font-bold text-black dark:text-white font-mono tabular-nums block mt-0.5">
+            <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums block mt-0.5">
               {lateCount}
             </span>
           </div>
@@ -220,7 +220,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
               <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block" />
               Absent
             </span>
-            <span className="text-lg font-bold text-black dark:text-white font-mono tabular-nums block mt-0.5">
+            <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums block mt-0.5">
               {absentCount}
             </span>
           </div>
@@ -229,7 +229,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
               <span className="w-1.5 h-1.5 rounded-full bg-neutral-400 inline-block" />
               No Reply
             </span>
-            <span className="text-lg font-bold text-black dark:text-white font-mono tabular-nums block mt-0.5">
+            <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums block mt-0.5">
               {noReplyCount}
             </span>
           </div>
@@ -242,14 +242,14 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
           Loading attendance records...
         </div>
       ) : monthRecords.length === 0 ? (
-        <div className="text-center py-10 px-4 bg-white dark:bg-neutral-950 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+        <div className="text-center py-10 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
           <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
           <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
             No attendance records for this month.
           </p>
         </div>
       ) : (
-        <div className="rounded-2xl bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+        <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
           {monthRecords.map((record) => {
             const statusMeta = getStatusMeta(record.status);
             const replyTime = formatReplyTime(record.reply_at, session.schoolTimezone);
@@ -259,7 +259,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
                 className="px-4 py-3 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-black dark:text-white">
+                  <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
                     {formatDayShort(record.date)}
                   </p>
                   {replyTime && (
@@ -269,7 +269,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
                   )}
                 </div>
 
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-black dark:text-white whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
                   <span className={`w-2 h-2 rounded-full ${statusMeta.dotClass}`} />
                   {statusMeta.label}
                 </span>
