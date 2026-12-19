@@ -863,7 +863,7 @@ export async function getParentMonthlyReport(
 
 function normalizeLeaveStatus(raw: unknown): LeaveApplicationStatus {
   const val = String(raw ?? '').trim().toLowerCase();
-  if (val === 'approved') return 'approved';
+  if (val === 'approved' || val === 'auto_approved') return 'approved';
   if (val === 'rejected') return 'rejected';
   return 'pending';
 }
@@ -928,6 +928,9 @@ export async function getMyLeaveApplications(
       const id = String(item.id ?? '').trim();
       if (!id) return;
       const rawDays = Number(item.days ?? 1);
+      const decidedAtRaw = item.decided_at ?? item.updated_at;
+      const status =
+        item.auto_approved === true ? 'approved' : normalizeLeaveStatus(item.status);
       applications.push({
         id,
         student_name: String(item.student_name ?? 'Student').trim() || 'Student',
@@ -935,8 +938,12 @@ export async function getMyLeaveApplications(
         to_date: String(item.to_date ?? '').trim().slice(0, 10),
         days: Number.isFinite(rawDays) && rawDays > 0 ? Math.round(rawDays) : 1,
         reason: String(item.reason ?? '').trim(),
-        status: normalizeLeaveStatus(item.status),
+        status,
         created_at: String(item.created_at ?? '').trim(),
+        decided_at:
+          typeof decidedAtRaw === 'string' && decidedAtRaw.trim().length > 0
+            ? decidedAtRaw.trim()
+            : null,
       });
     });
 

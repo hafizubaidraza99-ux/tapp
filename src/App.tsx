@@ -16,6 +16,7 @@ import { ProfileScreen } from './components/profile/ProfileScreen';
 import { SupabaseMissingBanner } from './components/common/SupabaseMissingBanner';
 import {
   AnnouncementItem,
+  ClassLeaveApplication,
   DEFAULT_SCHOOL_FUNCTIONS,
   ParentSession,
   SavedAccount,
@@ -31,7 +32,7 @@ import {
   getStoredSession,
   saveSession,
 } from './services/authService';
-import { getMyAnnouncements } from './services/teacherService';
+import { getMyAnnouncements, getClassLeaveApplications } from './services/teacherService';
 import { getCachedSchoolFunctions, getSchoolFunctions } from './services/schoolService';
 import {
   clearParentSession,
@@ -65,6 +66,8 @@ import { initSupabase } from './lib/supabase';
 import {
   hasUnseenTodayAnnouncement,
   getSeenTimestampForAnnouncements,
+  mergeNotificationsNewestFirst,
+  buildTeacherLeaveNotificationItems,
 } from './utils/dateUtils';
 
 // TEMPORARY PREVIEW BYPASS:
@@ -116,6 +119,7 @@ export default function App() {
   const [initializing, setInitializing] = useState<boolean>(!PREVIEW_MODE);
   const [showNotificationModal, setShowNotificationModal] = useState<boolean>(false);
   const [teacherAnnouncements, setTeacherAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [teacherLeaveNotifs, setTeacherLeaveNotifs] = useState<AnnouncementItem[]>([]);
   const [loadingTeacherAnnouncements, setLoadingTeacherAnnouncements] = useState<boolean>(false);
   const [showTeacherNotifications, setShowTeacherNotifications] = useState<boolean>(false);
   const [teacherNotifLastSeen, setTeacherNotifLastSeen] = useState<string | null>(null);
@@ -273,9 +277,26 @@ export default function App() {
     }
   }, [role, activeSession?.teacherId, activeSession?.pin, schoolFunctions.announcements]);
 
+  const loadTeacherLeaveNotifications = useCallback(async () => {
+    if (role !== 'teacher' || !activeSession?.teacherId || !schoolFunctions.announcements) return;
+    const pin = activeSession.pin || getStoredSession()?.pin || '';
+    if (!pin) return;
+    try {
+      const res = await getClassLeaveApplications(activeSession.teacherId, pin);
+      if (res.ok && res.is_head) {
+        setTeacherLeaveNotifs(buildTeacherLeaveNotificationItems(res.applications));
+      } else if (res.ok) {
+        setTeacherLeaveNotifs([]);
+      }
+    } catch {
+      // Silent fallback: bell still shows other notifications
+    }
+  }, [role, activeSession?.teacherId, activeSession?.pin, schoolFunctions.announcements]);
+
   useEffect(() => {
     if (role !== 'teacher' || !activeSession?.teacherId || !schoolFunctions.announcements) {
       setTeacherAnnouncements([]);
+      setTeacherLeaveNotifs([]);
       setTeacherNotifLastSeen(null);
       setShowTeacherNotifications(false);
       return;
@@ -286,15 +307,39 @@ export default function App() {
       setTeacherNotifLastSeen(null);
     }
     void loadTeacherAnnouncements();
-  }, [role, activeSession?.teacherId, teacherNotifSeenKey, schoolFunctions.announcements, loadTeacherAnnouncements]);
+    void loadTeacherLeaveNotifications();
+  }, [
+    role,
+    activeSession?.teacherId,
+    teacherNotifSeenKey,
+    schoolFunctions.announcements,
+    loadTeacherAnnouncements,
+    loadTeacherLeaveNotifications,
+  ]);
 
   const handleTeacherAnnouncementsLoaded = useCallback((items: AnnouncementItem[]) => {
     setTeacherAnnouncements(items);
   }, []);
 
+  const handleTeacherLeaveApplicationsLoaded = useCallback(
+    (isHead: boolean, apps: ClassLeaveApplication[]) => {
+      if (isHead) {
+        setTeacherLeaveNotifs(buildTeacherLeaveNotificationItems(apps));
+      } else {
+        setTeacherLeaveNotifs([]);
+      }
+    },
+    []
+  );
+
+  const mergedTeacherNotifications = mergeNotificationsNewestFirst(
+    teacherAnnouncements,
+    teacherLeaveNotifs
+  );
+
   const handleOpenTeacherNotifications = () => {
     setShowTeacherNotifications(true);
-    const seenIso = getSeenTimestampForAnnouncements(teacherAnnouncements);
+    const seenIso = getSeenTimestampForAnnouncements(mergedTeacherNotifications);
     setTeacherNotifLastSeen(seenIso);
     if (teacherNotifSeenKey) {
       try {
@@ -302,6 +347,7 @@ export default function App() {
       } catch {}
     }
     void loadTeacherAnnouncements();
+    void loadTeacherLeaveNotifications();
   };
 
   const checkAndPromptNotifications = () => {
@@ -778,7 +824,7 @@ export default function App() {
   };
 
   const teacherHasUnreadToday = hasUnseenTodayAnnouncement(
-    teacherAnnouncements,
+    mergedTeacherNotifications,
     teacherNotifLastSeen
   );
 
@@ -793,10 +839,10 @@ export default function App() {
 
       {schoolFunctions.announcements && showTeacherNotifications && (
         <NotificationsModal
-          announcements={teacherAnnouncements}
+          announcements={mergedTeacherNotifications}
           loading={loadingTeacherAnnouncements}
           onClose={() => {
-            const seenIso = getSeenTimestampForAnnouncements(teacherAnnouncements);
+            const seenIso = getSeenTimestampForAnnouncements(mergedTeacherNotifications);
             setTeacherNotifLastSeen(seenIso);
             if (teacherNotifSeenKey) {
               try {
@@ -854,6 +900,7 @@ export default function App() {
 
             <AccountAvatarButton
               name={activeSession.teacherName}
+              schoolName={activeSession.schoolName}
               role="teacher"
               onClick={() => setShowAccountsModal(true)}
             />
@@ -875,6 +922,7 @@ export default function App() {
             session={activeSession}
             schoolFunctions={schoolFunctions}
             onAnnouncementsLoaded={handleTeacherAnnouncementsLoaded}
+            onLeaveApplicationsLoaded={handleTeacherLeaveApplicationsLoaded}
           />
         )}
         {currentTab === 'timetable' && (

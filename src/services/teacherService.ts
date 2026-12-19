@@ -250,7 +250,7 @@ export async function saveStudentRemark(
 
 function normalizeLeaveStatus(raw: unknown): LeaveApplicationStatus {
   const val = String(raw ?? '').trim().toLowerCase();
-  if (val === 'approved') return 'approved';
+  if (val === 'approved' || val === 'auto_approved') return 'approved';
   if (val === 'rejected') return 'rejected';
   return 'pending';
 }
@@ -317,6 +317,10 @@ export async function getClassLeaveApplications(
         days: Number.isFinite(rawDays) && rawDays > 0 ? Math.round(rawDays) : 1,
         reason: String(item.reason ?? '').trim(),
         status: normalizeLeaveStatus(item.status),
+        created_at:
+          typeof item.created_at === 'string' && item.created_at.trim().length > 0
+            ? item.created_at.trim()
+            : null,
       });
     });
 

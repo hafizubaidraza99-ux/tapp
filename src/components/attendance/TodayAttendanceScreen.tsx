@@ -62,12 +62,14 @@ interface TodayAttendanceScreenProps {
   session: TeacherSession;
   schoolFunctions?: SchoolFunctions;
   onAnnouncementsLoaded?: (items: AnnouncementItem[]) => void;
+  onLeaveApplicationsLoaded?: (isHead: boolean, apps: ClassLeaveApplication[]) => void;
 }
 
 export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   session,
   schoolFunctions = DEFAULT_SCHOOL_FUNCTIONS,
   onAnnouncementsLoaded,
+  onLeaveApplicationsLoaded,
 }) => {
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [settings, setSettings] = useState<SchoolSettings>({
@@ -193,11 +195,12 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       const res = await getClassLeaveApplications(session.teacherId, pin);
       if (res.ok) {
         setLeaveSummary(res);
+        onLeaveApplicationsLoaded?.(res.is_head, res.applications);
       }
     } catch {
       // Silent fallback: never block Today screen if leave applications fail
     }
-  }, [session.teacherId, session.pin]);
+  }, [session.teacherId, session.pin, onLeaveApplicationsLoaded]);
 
   useEffect(() => {
     loadData();
@@ -1086,6 +1089,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             setLeaveSummary((prev) =>
               prev ? { ...prev, applications: updated } : prev
             );
+            onLeaveApplicationsLoaded?.(true, updated);
           }}
           onClose={() => {
             setShowLeaveApplications(false);

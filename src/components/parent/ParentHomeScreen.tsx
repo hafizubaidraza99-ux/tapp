@@ -33,6 +33,7 @@ import {
   parentFeeDone,
   getParentAnnouncements,
   getParentMonthlyReport,
+  getMyLeaveApplications,
 } from '../../services/parentService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
 import { AmelinaLogo } from '../common/AmelinaLogo';
@@ -45,6 +46,8 @@ import {
   isAnnouncementFromToday,
   hasUnseenTodayAnnouncement,
   getSeenTimestampForAnnouncements,
+  mergeNotificationsNewestFirst,
+  buildParentLeaveNotificationItems,
 } from '../../utils/dateUtils';
 
 interface ParentHomeScreenProps {
@@ -201,6 +204,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const [requestingNotif, setRequestingNotif] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [leaveNotifItems, setLeaveNotifItems] = useState<AnnouncementItem[]>([]);
   const [loadingAnnouncements, setLoadingAnnouncements] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const lastSeenKey = `parent_app_notif_last_seen_${session.parent_id}`;
@@ -330,6 +334,21 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     }
   }, [session.parent_id, session.pin, schoolFunctions.announcements]);
 
+  const loadLeaveNotifications = useCallback(async () => {
+    if (!schoolFunctions.announcements) {
+      setLeaveNotifItems([]);
+      return;
+    }
+    try {
+      const res = await getMyLeaveApplications(session.parent_id, session.pin);
+      if (res.ok) {
+        setLeaveNotifItems(buildParentLeaveNotificationItems(res.applications));
+      }
+    } catch {
+      // Silent fallback: bell still shows other notifications
+    }
+  }, [session.parent_id, session.pin, schoolFunctions.announcements]);
+
   const loadMonthlyReport = useCallback(async () => {
     if (!schoolFunctions.monthly_report) {
       setMonthlyReport({ month: '', children: [] });
@@ -346,8 +365,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   useEffect(() => {
     loadChildren();
     loadAnnouncements();
+    loadLeaveNotifications();
     loadMonthlyReport();
-  }, [loadChildren, loadAnnouncements, loadMonthlyReport]);
+  }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport]);
 
   useEffect(() => {
     setFeeChallans([]);
@@ -415,6 +435,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
   const handleRefresh = () => {
     void loadAnnouncements();
+    void loadLeaveNotifications();
     void loadMonthlyReport();
     if (selectedStudentId && children.length > 0) {
       loadAttendance(selectedStudentId);
@@ -460,16 +481,21 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const todayAnnouncements = announcements.filter((item) =>
     isAnnouncementFromToday(item.created_at)
   );
-  const hasUnreadToday = hasUnseenTodayAnnouncement(announcements, lastSeenIso);
+  const mergedNotifications = mergeNotificationsNewestFirst(
+    announcements,
+    leaveNotifItems
+  );
+  const hasUnreadToday = hasUnseenTodayAnnouncement(mergedNotifications, lastSeenIso);
 
   const handleOpenNotifications = () => {
     setShowNotifications(true);
-    const seenIso = getSeenTimestampForAnnouncements(announcements);
+    const seenIso = getSeenTimestampForAnnouncements(mergedNotifications);
     setLastSeenIso(seenIso);
     try {
       localStorage.setItem(lastSeenKey, seenIso);
     } catch {}
     void loadAnnouncements();
+    void loadLeaveNotifications();
   };
 
   return (
@@ -509,7 +535,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
             {onOpenAccounts && (
               <AccountAvatarButton
-                name={accountName || session.phone || 'Parent'}
+                name={children[0]?.student_name || accountName || ''}
+                schoolName={schoolName}
                 role="parent"
                 onClick={onOpenAccounts}
               />
@@ -1273,10 +1300,10 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       {/* Notifications Modal */}
       {schoolFunctions.announcements && showNotifications && (
         <NotificationsModal
-          announcements={announcements}
+          announcements={mergedNotifications}
           loading={loadingAnnouncements}
           onClose={() => {
-            const seenIso = getSeenTimestampForAnnouncements(announcements);
+            const seenIso = getSeenTimestampForAnnouncements(mergedNotifications);
             setLastSeenIso(seenIso);
             try {
               localStorage.setItem(lastSeenKey, seenIso);
@@ -1292,7 +1319,10 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           session={session}
           childrenList={children}
           initialStudentId={selectedStudentId}
-          onClose={() => setShowApplyLeave(false)}
+          onClose={() => {
+            setShowApplyLeave(false);
+            void loadLeaveNotifications();
+          }}
         />
       )}
     </div>

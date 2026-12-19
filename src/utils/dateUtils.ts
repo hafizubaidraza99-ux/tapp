@@ -1,3 +1,9 @@
+import type {
+  AnnouncementItem,
+  ClassLeaveApplication,
+  ParentLeaveApplication,
+} from '../types';
+
 /**
  * Utilities for formatting and comparing dates in a specific school's timezone.
  * Uses native Intl.DateTimeFormat to avoid external heavy dependencies.
@@ -208,6 +214,75 @@ export function getSeenTimestampForAnnouncements(
     return !Number.isNaN(t) && t > max ? t : max;
   }, 0);
   return new Date(Math.max(nowMs, latestItemMs)).toISOString();
+}
+
+export function mergeNotificationsNewestFirst(
+  ...lists: AnnouncementItem[][]
+): AnnouncementItem[] {
+  const combined = lists.flat();
+  return combined.sort((a, b) => {
+    const timeA = Date.parse(a.created_at || '');
+    const timeB = Date.parse(b.created_at || '');
+    const safeA = Number.isNaN(timeA) ? 0 : timeA;
+    const safeB = Number.isNaN(timeB) ? 0 : timeB;
+    return safeB - safeA;
+  });
+}
+
+export function buildParentLeaveNotificationItems(
+  applications: ParentLeaveApplication[]
+): AnnouncementItem[] {
+  const items: AnnouncementItem[] = [];
+  for (const app of applications) {
+    if (app.status !== 'approved' && app.status !== 'rejected') continue;
+    const eventDate =
+      (app.decided_at && app.decided_at.trim()) ||
+      (app.created_at && app.created_at.trim()) ||
+      '';
+    const childName = app.student_name || 'your child';
+
+    if (app.status === 'approved') {
+      const fromLabel = app.from_date ? formatVacationDate(app.from_date) : '';
+      const toLabel = app.to_date ? formatVacationDate(app.to_date) : '';
+      items.push({
+        id: `leave-parent-${app.id}`,
+        title: 'Leave approved',
+        body: `Leave approved for ${childName} (${fromLabel} to ${toLabel})`,
+        created_at: eventDate,
+      });
+    } else {
+      items.push({
+        id: `leave-parent-${app.id}`,
+        title: 'Leave not approved',
+        body: `Leave not approved for ${childName}. Please contact school.`,
+        created_at: eventDate,
+      });
+    }
+  }
+  return items;
+}
+
+export function buildTeacherLeaveNotificationItems(
+  applications: ClassLeaveApplication[]
+): AnnouncementItem[] {
+  const items: AnnouncementItem[] = [];
+  for (const app of applications) {
+    if (app.status !== 'pending') continue;
+    const days = Number.isFinite(app.days) && app.days > 0 ? app.days : 1;
+    const dayLabel = days === 1 ? '1 day' : `${days} days`;
+    const childName = app.student_name || 'Student';
+    const eventDate =
+      (app.created_at && app.created_at.trim()) ||
+      (app.from_date && app.from_date.trim()) ||
+      '';
+    items.push({
+      id: `leave-teacher-${app.id}`,
+      title: 'Leave application',
+      body: `Leave application: ${childName}, ${dayLabel}`,
+      created_at: eventDate,
+    });
+  }
+  return items;
 }
 
 export function getPreviousMonthStr(monthStr: string): string {

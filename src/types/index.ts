@@ -287,6 +287,7 @@ export interface ParentLeaveApplication {
   reason: string;
   status: LeaveApplicationStatus;
   created_at: string;
+  decided_at?: string | null;
 }
 
 export interface ParentLeaveApplicationsResult {
@@ -317,6 +318,7 @@ export interface ClassLeaveApplication {
   days: number;
   reason: string;
   status: LeaveApplicationStatus;
+  created_at?: string | null;
 }
 
 export interface ClassLeaveApplicationsResult {
