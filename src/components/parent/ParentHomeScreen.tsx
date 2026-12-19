@@ -12,13 +12,18 @@ import {
   Check,
   Bell,
   Megaphone,
+  FileText,
+  CalendarPlus,
 } from 'lucide-react';
 import {
   AnnouncementItem,
   ChildAttendanceRow,
   ChildFeeChallan,
+  DEFAULT_SCHOOL_FUNCTIONS,
   ParentChild,
+  ParentMonthlyReport,
   ParentSession,
+  SchoolFunctions,
   StudentAttendanceStatus,
 } from '../../types';
 import {
@@ -27,14 +32,26 @@ import {
   getMyChildFees,
   parentFeeDone,
   getParentAnnouncements,
+  getParentMonthlyReport,
 } from '../../services/parentService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
 import { AmelinaLogo } from '../common/AmelinaLogo';
+import { NotificationsModal } from '../common/NotificationsModal';
+import { AccountAvatarButton } from '../common/AccountAvatarButton';
+import { ApplyLeaveModal } from './ApplyLeaveModal';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
-import { formatAnnouncementDate } from '../../utils/dateUtils';
+import {
+  formatAnnouncementDate,
+  isAnnouncementFromToday,
+  hasUnseenTodayAnnouncement,
+  getSeenTimestampForAnnouncements,
+} from '../../utils/dateUtils';
 
 interface ParentHomeScreenProps {
   session: ParentSession;
+  schoolFunctions?: SchoolFunctions;
+  accountName?: string;
+  onOpenAccounts?: () => void;
   onSignOut: () => void | Promise<void>;
   onAddAnotherChild: () => void;
 }
@@ -149,6 +166,9 @@ function getStatusMeta(status: StudentAttendanceStatus): {
 
 export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   session,
+  schoolFunctions = DEFAULT_SCHOOL_FUNCTIONS,
+  accountName,
+  onOpenAccounts,
   onSignOut,
   onAddAnotherChild,
 }) => {
@@ -181,6 +201,21 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const [requestingNotif, setRequestingNotif] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState<boolean>(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [loadingAnnouncements, setLoadingAnnouncements] = useState<boolean>(false);
+  const [showNotifications, setShowNotifications] = useState<boolean>(false);
+  const lastSeenKey = `parent_app_notif_last_seen_${session.parent_id}`;
+  const [lastSeenIso, setLastSeenIso] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(lastSeenKey);
+    } catch {
+      return null;
+    }
+  });
+  const [monthlyReport, setMonthlyReport] = useState<ParentMonthlyReport>({
+    month: '',
+    children: [],
+  });
+  const [showApplyLeave, setShowApplyLeave] = useState<boolean>(false);
 
   const attendanceReqIdRef = useRef<number>(0);
   const feesReqIdRef = useRef<number>(0);
@@ -248,7 +283,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const loadFees = useCallback(
     async (studentId: string) => {
       const reqId = ++feesReqIdRef.current;
-      if (!studentId) {
+      if (!schoolFunctions.fees || !studentId) {
         setFeeChallans([]);
         setFeesError(null);
         setLoadingFees(false);
@@ -275,22 +310,44 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         }
       }
     },
-    [session]
+    [session, schoolFunctions.fees]
   );
 
   const loadAnnouncements = useCallback(async () => {
+    if (!schoolFunctions.announcements) {
+      setAnnouncements([]);
+      setShowNotifications(false);
+      return;
+    }
+    setLoadingAnnouncements(true);
     try {
-      const res = await getParentAnnouncements(session.parent_id, session.pin);
+      const res = await getParentAnnouncements(session.parent_id, session.pin, 30);
       setAnnouncements(res.announcements);
     } catch {
       // Silent fallback: never block Parent Home on announcement failure
+    } finally {
+      setLoadingAnnouncements(false);
     }
-  }, [session.parent_id, session.pin]);
+  }, [session.parent_id, session.pin, schoolFunctions.announcements]);
+
+  const loadMonthlyReport = useCallback(async () => {
+    if (!schoolFunctions.monthly_report) {
+      setMonthlyReport({ month: '', children: [] });
+      return;
+    }
+    try {
+      const report = await getParentMonthlyReport(session.parent_id, session.pin);
+      setMonthlyReport(report);
+    } catch {
+      // Silent fallback: hide Monthly Report card if call fails
+    }
+  }, [session.parent_id, session.pin, schoolFunctions.monthly_report]);
 
   useEffect(() => {
     loadChildren();
     loadAnnouncements();
-  }, [loadChildren, loadAnnouncements]);
+    loadMonthlyReport();
+  }, [loadChildren, loadAnnouncements, loadMonthlyReport]);
 
   useEffect(() => {
     setFeeChallans([]);
@@ -302,9 +359,11 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
     if (selectedStudentId) {
       loadAttendance(selectedStudentId);
-      loadFees(selectedStudentId);
+      if (schoolFunctions.fees) {
+        loadFees(selectedStudentId);
+      }
     }
-  }, [selectedStudentId, loadAttendance, loadFees]);
+  }, [selectedStudentId, loadAttendance, loadFees, schoolFunctions.fees]);
 
   const handleSelectChild = (studentId: string) => {
     if (studentId === selectedStudentId) return;
@@ -333,6 +392,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           )
         );
         setConfirmingChallan(null);
+        void loadMonthlyReport();
       } else {
         setFeeDoneError(res.error || 'Could not save. Please try again.');
       }
@@ -355,6 +415,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
   const handleRefresh = () => {
     void loadAnnouncements();
+    void loadMonthlyReport();
     if (selectedStudentId && children.length > 0) {
       loadAttendance(selectedStudentId);
       loadFees(selectedStudentId);
@@ -396,6 +457,21 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const pendingBannerName =
     newestChallan?.student_name || selectedChild?.student_name || '';
 
+  const todayAnnouncements = announcements.filter((item) =>
+    isAnnouncementFromToday(item.created_at)
+  );
+  const hasUnreadToday = hasUnseenTodayAnnouncement(announcements, lastSeenIso);
+
+  const handleOpenNotifications = () => {
+    setShowNotifications(true);
+    const seenIso = getSeenTimestampForAnnouncements(announcements);
+    setLastSeenIso(seenIso);
+    try {
+      localStorage.setItem(lastSeenKey, seenIso);
+    } catch {}
+    void loadAnnouncements();
+  };
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1D0410]">
       {/* Parent Header */}
@@ -413,15 +489,44 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSignOutClick}
-            disabled={signingOut}
-            className="min-h-[44px] px-3 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-50"
-          >
-            <LogOut className="w-3.5 h-3.5 text-rose-600" />
-            <span>Sign Out</span>
-          </button>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {schoolFunctions.announcements && (
+              <button
+                type="button"
+                onClick={handleOpenNotifications}
+                aria-label="Notifications"
+                className="relative w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {hasUnreadToday && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#2A0719]"
+                  />
+                )}
+              </button>
+            )}
+
+            {onOpenAccounts && (
+              <AccountAvatarButton
+                name={accountName || session.phone || 'Parent'}
+                role="parent"
+                onClick={onOpenAccounts}
+              />
+            )}
+
+            <button
+              type="button"
+              onClick={handleSignOutClick}
+              disabled={signingOut}
+              aria-label="Sign Out"
+              title="Sign Out"
+              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-50"
+            >
+              <LogOut className="w-3.5 h-3.5 text-rose-600" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -528,7 +633,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               </div>
             )}
 
-            {!selectedChild && announcements.length > 0 && (
+            {schoolFunctions.announcements && !selectedChild && todayAnnouncements.length > 0 && (
               <div className="space-y-2.5">
                 <div className="flex items-center gap-2 px-1">
                   <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
@@ -537,7 +642,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                   </h3>
                 </div>
                 <div className="space-y-2.5">
-                  {announcements.map((item) => (
+                  {todayAnnouncements.map((item) => (
                     <div
                       key={item.id}
                       className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
@@ -589,7 +694,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             {selectedChild && (
               <>
                 {/* Fee Loading Error (non-blocking; attendance unaffected) */}
-                {feesError && !loadingFees && (
+                {schoolFunctions.fees && feesError && !loadingFees && (
                   <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3 shadow-sm">
                     <div className="flex items-start gap-2 min-w-0">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
@@ -606,7 +711,13 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 )}
 
                 {/* FEE SLIP CARD (newest month's challan) */}
-                {newestChallan && (
+                {schoolFunctions.fees && newestChallan && (() => {
+                  const hasSections =
+                    Array.isArray(newestChallan.sections) && newestChallan.sections.length > 0;
+                  const hasPreviousDues = newestChallan.previous_dues > 0;
+                  const showBreakdown = hasSections || hasPreviousDues;
+
+                  return (
                   <div className="space-y-3">
                     <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
                       {newestChallan.status === 'pending' && (
@@ -621,7 +732,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                       )}
 
                       <div className="p-4 space-y-3">
-                        {/* Slip Header: Title + Amount */}
+                        {/* Slip Header: Title + Amount (single amount only when no breakdown) */}
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <h3 className="text-base font-bold text-[#1D0410] dark:text-white leading-snug">
@@ -633,12 +744,44 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                               </p>
                             )}
                           </div>
-                          {formatFeeAmount(newestChallan.amount) && (
+                          {!showBreakdown && formatFeeAmount(newestChallan.amount) && (
                             <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
                               {formatFeeAmount(newestChallan.amount)}
                             </span>
                           )}
                         </div>
+
+                        {/* Fee Sections + Previous Dues + Total Breakdown */}
+                        {showBreakdown && (
+                          <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
+                            {hasSections &&
+                              newestChallan.sections!.map((section, idx) => (
+                                <div
+                                  key={`${section.name}-${idx}`}
+                                  className="flex items-center justify-between gap-3"
+                                >
+                                  <span className="text-neutral-700 dark:text-neutral-300">
+                                    {section.name}
+                                  </span>
+                                  <span className="font-mono tabular-nums font-medium text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
+                                    {formatFeeAmount(section.amount)}
+                                  </span>
+                                </div>
+                              ))}
+                            {hasPreviousDues && (
+                              <div className="text-amber-700 dark:text-amber-300 font-medium">
+                                Previous dues: {formatFeeAmount(newestChallan.previous_dues)}
+                              </div>
+                            )}
+                            {formatFeeAmount(newestChallan.amount) && (
+                              <div className="pt-1.5 border-t border-neutral-200/80 dark:border-neutral-800/80 flex items-center justify-between gap-3">
+                                <span className="text-sm font-bold text-[#1D0410] dark:text-white">
+                                  Total: {formatFeeAmount(newestChallan.amount)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {/* Slip Details */}
                         <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
@@ -721,6 +864,12 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                               <span>Paid</span>
                             </div>
                           )}
+
+                          {newestChallan.status === 'carried_forward' && (
+                            <p className="text-xs font-semibold text-neutral-600 dark:text-neutral-300 py-1">
+                              Added to next challan
+                            </p>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -732,61 +881,174 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                           Previous fee slips
                         </h3>
                         <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
-                          {olderChallans.map((challan) => (
-                            <div key={challan.challan_id} className="px-4 py-3 space-y-2.5">
-                              <div className="flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
-                                    {formatFeeMonth(challan.month)}
-                                  </p>
-                                  {challan.status === 'pending' && (
-                                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
-                                      Pending
+                          {olderChallans.map((challan) => {
+                            const rowHasSections =
+                              Array.isArray(challan.sections) && challan.sections.length > 0;
+                            const rowHasPreviousDues = challan.previous_dues > 0;
+                            const rowShowBreakdown = rowHasSections || rowHasPreviousDues;
+
+                            return (
+                              <div key={challan.challan_id} className="px-4 py-3 space-y-2.5">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
+                                      {formatFeeMonth(challan.month)}
                                     </p>
-                                  )}
-                                  {challan.status === 'parent_done' && (
-                                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
-                                      Waiting for school confirmation
-                                    </p>
-                                  )}
-                                  {challan.status === 'paid' && (
-                                    <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 inline-flex items-center gap-1">
-                                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Paid</span>
-                                    </p>
+                                    {challan.status === 'pending' && (
+                                      <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                        Pending
+                                      </p>
+                                    )}
+                                    {challan.status === 'parent_done' && (
+                                      <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                        Waiting for school confirmation
+                                      </p>
+                                    )}
+                                    {challan.status === 'paid' && (
+                                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 inline-flex items-center gap-1">
+                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                        <span>Paid</span>
+                                      </p>
+                                    )}
+                                    {challan.status === 'carried_forward' && (
+                                      <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 mt-0.5">
+                                        Added to next challan
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  {!rowShowBreakdown && formatFeeAmount(challan.amount) && (
+                                    <span className="text-sm font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
+                                      {formatFeeAmount(challan.amount)}
+                                    </span>
                                   )}
                                 </div>
 
-                                {formatFeeAmount(challan.amount) && (
-                                  <span className="text-sm font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
-                                    {formatFeeAmount(challan.amount)}
-                                  </span>
+                                {rowShowBreakdown && (
+                                  <div className="space-y-1 text-xs pt-1 border-t border-neutral-200/70 dark:border-neutral-800/70">
+                                    {rowHasSections &&
+                                      challan.sections!.map((section, idx) => (
+                                        <div
+                                          key={`${section.name}-${idx}`}
+                                          className="flex items-center justify-between gap-3"
+                                        >
+                                          <span className="text-neutral-700 dark:text-neutral-300">
+                                            {section.name}
+                                          </span>
+                                          <span className="font-mono tabular-nums font-medium text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
+                                            {formatFeeAmount(section.amount)}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    {rowHasPreviousDues && (
+                                      <div className="text-amber-700 dark:text-amber-300 font-medium">
+                                        Previous dues: {formatFeeAmount(challan.previous_dues)}
+                                      </div>
+                                    )}
+                                    {formatFeeAmount(challan.amount) && (
+                                      <div className="pt-1 font-bold text-[#1D0410] dark:text-white">
+                                        Total: {formatFeeAmount(challan.amount)}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {challan.status === 'pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFeeDoneError(null);
+                                      setConfirmingChallan(challan);
+                                    }}
+                                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
+                                  >
+                                    <Check className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Done — I have paid</span>
+                                  </button>
                                 )}
                               </div>
-
-                              {challan.status === 'pending' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setFeeDoneError(null);
-                                    setConfirmingChallan(challan);
-                                  }}
-                                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
-                                >
-                                  <Check className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Done — I have paid</span>
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
                   </div>
+                  );
+                })()}
+
+                {/* Monthly Report Card (below the fee slip card) */}
+                {schoolFunctions.monthly_report && monthlyReport.children.length > 0 && (
+                  <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
+                    <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-[#C9A227] shrink-0" />
+                      <h3 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                        {monthlyReport.month
+                          ? `Monthly Report — ${formatFeeMonth(monthlyReport.month)}`
+                          : 'Monthly Report'}
+                      </h3>
+                    </div>
+
+                    <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {monthlyReport.children.map((child) => {
+                        const formattedAmount = formatFeeAmount(child.fee_amount);
+                        return (
+                          <div key={child.student_id} className="px-4 py-3 space-y-1">
+                            <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                              {child.student_name}
+                              {child.class_name && (
+                                <span className="font-medium text-neutral-500 dark:text-neutral-400">
+                                  {' '}
+                                  · {child.class_name}
+                                </span>
+                              )}
+                            </p>
+
+                            <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                              Present {child.present_days} days · Absent {child.absent_days} · Late{' '}
+                              {child.late_days}
+                            </p>
+
+                            {child.fee_status === 'paid' && (
+                              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 pt-0.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  Fee: Paid{formattedAmount ? ` (${formattedAmount})` : ''}
+                                </span>
+                              </p>
+                            )}
+
+                            {child.fee_status === 'pending' && (
+                              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 pt-0.5">
+                                Fee: Pending{formattedAmount ? ` (${formattedAmount})` : ''}
+                              </p>
+                            )}
+
+                            {child.fee_status === 'parent_done' && (
+                              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 pt-0.5">
+                                Fee: Waiting confirmation
+                              </p>
+                            )}
+
+                            {child.fee_status === null && (
+                              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 pt-0.5">
+                                Fee: No challan
+                              </p>
+                            )}
+
+                            {child.remark && child.remark.trim().length > 0 && (
+                              <p className="text-xs italic text-neutral-600 dark:text-neutral-300 pt-1 leading-relaxed whitespace-pre-line">
+                                Teacher&apos;s remark: {child.remark}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
 
-                {/* Announcements Section (below the fee slip area) */}
-                {announcements.length > 0 && (
+                {/* Announcements Section (below the fee slip area, today only) */}
+                {schoolFunctions.announcements && todayAnnouncements.length > 0 && (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2 px-1">
                       <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
@@ -795,7 +1057,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                       </h3>
                     </div>
                     <div className="space-y-2.5">
-                      {announcements.map((item) => (
+                      {todayAnnouncements.map((item) => (
                         <div
                           key={item.id}
                           className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
@@ -927,8 +1189,19 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               </>
             )}
 
-            {/* Add Another Child Action */}
-            <div className="pt-2">
+            {/* Apply Leave & Add Another Child Actions */}
+            <div className="pt-2 space-y-2.5">
+              {children.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowApplyLeave(true)}
+                  className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+                >
+                  <CalendarPlus className="w-4 h-4 text-[#C9A227] shrink-0" />
+                  <span>Apply Leave</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onAddAnotherChild}
@@ -996,6 +1269,31 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Notifications Modal */}
+      {schoolFunctions.announcements && showNotifications && (
+        <NotificationsModal
+          announcements={announcements}
+          loading={loadingAnnouncements}
+          onClose={() => {
+            const seenIso = getSeenTimestampForAnnouncements(announcements);
+            setLastSeenIso(seenIso);
+            try {
+              localStorage.setItem(lastSeenKey, seenIso);
+            } catch {}
+            setShowNotifications(false);
+          }}
+        />
+      )}
+
+      {/* Apply Leave Modal */}
+      {showApplyLeave && (
+        <ApplyLeaveModal
+          session={session}
+          childrenList={children}
+          initialStudentId={selectedStudentId}
+          onClose={() => setShowApplyLeave(false)}
+        />
       )}
     </div>
   );

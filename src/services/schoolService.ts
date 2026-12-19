@@ -1,5 +1,12 @@
-import { gatewayGetSchoolSettings } from '../lib/supabase';
-import { School, SchoolSettings } from '../types';
+import { gatewayGetSchoolSettings, gatewayRpc } from '../lib/supabase';
+import {
+  DEFAULT_SCHOOL_FUNCTIONS,
+  School,
+  SchoolFunctions,
+  SchoolSettings,
+} from '../types';
+
+const SCHOOL_FUNCTIONS_CACHE_PREFIX = 'amelina_school_functions_';
 
 export async function getSchoolDetails(schoolId: string): Promise<{
   school: School | null;
@@ -69,5 +76,75 @@ export async function getSchoolDetails(schoolId: string): Promise<{
       school: defaultSchool,
       settings: defaultSettings,
     };
+  }
+}
+
+function normalizeSchoolFunctionsRow(raw: unknown): SchoolFunctions | null {
+  const row = Array.isArray(raw) ? raw[0] : raw;
+  if (!row || typeof row !== 'object') return null;
+  const obj = row as Record<string, unknown>;
+  if ('ok' in obj && obj.ok !== true) return null;
+
+  return {
+    teacher_attendance: obj.teacher_attendance !== false,
+    student_attendance: obj.student_attendance !== false,
+    fees: obj.fees !== false,
+    announcements: obj.announcements !== false,
+    absent_alert: obj.absent_alert !== false,
+    monthly_report: obj.monthly_report !== false,
+  };
+}
+
+export function getCachedSchoolFunctions(schoolId: string): SchoolFunctions {
+  if (!schoolId) return { ...DEFAULT_SCHOOL_FUNCTIONS };
+  try {
+    const raw = localStorage.getItem(`${SCHOOL_FUNCTIONS_CACHE_PREFIX}${schoolId}`);
+    if (!raw) return { ...DEFAULT_SCHOOL_FUNCTIONS };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SCHOOL_FUNCTIONS };
+    const obj = parsed as Record<string, unknown>;
+    return {
+      teacher_attendance: obj.teacher_attendance !== false,
+      student_attendance: obj.student_attendance !== false,
+      fees: obj.fees !== false,
+      announcements: obj.announcements !== false,
+      absent_alert: obj.absent_alert !== false,
+      monthly_report: obj.monthly_report !== false,
+    };
+  } catch {
+    return { ...DEFAULT_SCHOOL_FUNCTIONS };
+  }
+}
+
+export async function getSchoolFunctions(schoolId: string): Promise<SchoolFunctions> {
+  if (!schoolId) return { ...DEFAULT_SCHOOL_FUNCTIONS };
+
+  try {
+    const { data, error } = await gatewayRpc('get_school_functions', {
+      p_school_id: schoolId,
+    });
+
+    if (error || !data) {
+      return { ...DEFAULT_SCHOOL_FUNCTIONS };
+    }
+
+    const normalized = normalizeSchoolFunctionsRow(data);
+    if (!normalized) {
+      return { ...DEFAULT_SCHOOL_FUNCTIONS };
+    }
+
+    try {
+      localStorage.setItem(
+        `${SCHOOL_FUNCTIONS_CACHE_PREFIX}${schoolId}`,
+        JSON.stringify(normalized)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    return normalized;
+  } catch {
+    // Never hide features on fetch failure
+    return { ...DEFAULT_SCHOOL_FUNCTIONS };
   }
 }

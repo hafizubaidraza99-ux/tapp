@@ -1,10 +1,18 @@
 import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import {
   AnnouncementItem,
+  ApplyStudentLeaveResult,
   ChildAttendanceRow,
   ChildFeeChallan,
+  FeeChallanSection,
+  LeaveApplicationStatus,
   ParentChild,
   ParentFeeStatus,
+  ParentLeaveApplication,
+  ParentLeaveApplicationsResult,
+  ParentMonthlyReport,
+  ParentMonthlyReportChild,
+  ParentMonthlyReportFeeStatus,
   ParentSession,
   RememberedParent,
   StudentAttendanceStatus,
@@ -469,7 +477,52 @@ function normalizeFeeStatus(raw: unknown): ParentFeeStatus {
   const val = String(raw ?? '').trim().toLowerCase();
   if (val === 'paid') return 'paid';
   if (val === 'parent_done') return 'parent_done';
+  if (val === 'carried_forward') return 'carried_forward';
   return 'pending';
+}
+
+function normalizeFeeSections(raw: unknown): FeeChallanSection[] | null {
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed)) return null;
+
+  const sections: FeeChallanSection[] = [];
+  parsed.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const entry = item as Record<string, unknown>;
+    const name = String(entry.name ?? '').trim();
+    const rawAmt = entry.amount;
+    if (!name && (rawAmt === null || rawAmt === undefined || String(rawAmt).trim() === '')) {
+      return;
+    }
+    const amount =
+      typeof rawAmt === 'number' || typeof rawAmt === 'string'
+        ? rawAmt
+        : rawAmt === null || rawAmt === undefined
+          ? 0
+          : String(rawAmt);
+    sections.push({
+      name: name || 'Fee',
+      amount,
+    });
+  });
+
+  return sections.length > 0 ? sections : null;
+}
+
+function normalizePreviousDues(raw: unknown): number {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return 0;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num);
 }
 
 /**
@@ -531,6 +584,8 @@ export async function getMyChildFees(
         school_name: String(row.out_school_name ?? row.school_name ?? '').trim(),
         student_name: String(row.out_student_name ?? row.student_name ?? '').trim(),
         class_name: String(row.out_class_name ?? row.class_name ?? '').trim(),
+        sections: normalizeFeeSections(row.out_sections ?? row.sections),
+        previous_dues: normalizePreviousDues(row.out_previous_dues ?? row.previous_dues),
       });
     });
 
@@ -673,11 +728,12 @@ export async function removeParentDeviceToken(
 
 /**
  * Fetch parent announcements:
- * Calls RPC get_parent_announcements({ p_parent_id, p_pin, p_limit: 20 }).
+ * Calls RPC get_parent_announcements({ p_parent_id, p_pin, p_limit: 30 }).
  */
 export async function getParentAnnouncements(
   parentId: string,
-  pin: string
+  pin: string,
+  limit: number = 30
 ): Promise<{ announcements: AnnouncementItem[] }> {
   if (!parentId || !pin) {
     return { announcements: [] };
@@ -687,7 +743,7 @@ export async function getParentAnnouncements(
     const { data, error } = await gatewayRpc('get_parent_announcements', {
       p_parent_id: parentId,
       p_pin: pin,
-      p_limit: 20,
+      p_limit: limit,
     });
 
     if (error) {
@@ -730,6 +786,284 @@ export async function getParentAnnouncements(
     return { announcements: [] };
   }
 }
+
+function normalizeMonthlyFeeStatus(raw: unknown): ParentMonthlyReportFeeStatus {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const val = String(raw).trim().toLowerCase();
+  if (val === 'paid') return 'paid';
+  if (val === 'pending') return 'pending';
+  if (val === 'parent_done') return 'parent_done';
+  return null;
+}
+
+/**
+ * Fetch parent monthly report for all linked children:
+ * Calls RPC get_parent_monthly_report({ p_parent_id, p_pin }).
+ */
+export async function getParentMonthlyReport(
+  parentId: string,
+  pin: string
+): Promise<ParentMonthlyReport> {
+  if (!parentId || !pin) {
+    return { month: '', children: [] };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('get_parent_monthly_report', {
+      p_parent_id: parentId,
+      p_pin: pin,
+    });
+
+    if (error) {
+      console.warn('Could not load parent monthly report:', error);
+      return { month: '', children: [] };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row || row.ok !== true || !Array.isArray(row.children)) {
+      return { month: '', children: [] };
+    }
+
+    const rawMonth = String(row.month ?? '').trim().slice(0, 7);
+    const children: ParentMonthlyReportChild[] = [];
+
+    row.children.forEach((item: any) => {
+      if (!item || typeof item !== 'object') return;
+      const studentId = String(item.student_id ?? '').trim();
+      if (!studentId) return;
+
+      const presentDays = Number(item.present_days ?? 0);
+      const absentDays = Number(item.absent_days ?? 0);
+      const lateDays = Number(item.late_days ?? 0);
+      const itemMonth = String(item.month ?? rawMonth).trim().slice(0, 7);
+
+      children.push({
+        student_id: studentId,
+        student_name: String(item.student_name ?? 'Student').trim() || 'Student',
+        class_name: String(item.class_name ?? '').trim(),
+        month: itemMonth,
+        present_days: Number.isNaN(presentDays) ? 0 : presentDays,
+        absent_days: Number.isNaN(absentDays) ? 0 : absentDays,
+        late_days: Number.isNaN(lateDays) ? 0 : lateDays,
+        fee_status: normalizeMonthlyFeeStatus(item.fee_status),
+        fee_amount: item.fee_amount === '' || item.fee_amount === undefined ? null : item.fee_amount,
+        remark: typeof item.remark === 'string' && item.remark.trim().length > 0 ? item.remark.trim() : null,
+      });
+    });
+
+    return {
+      month: rawMonth || children[0]?.month || '',
+      children,
+    };
+  } catch (err) {
+    console.warn('Error loading parent monthly report:', err);
+    return { month: '', children: [] };
+  }
+}
+
+function normalizeLeaveStatus(raw: unknown): LeaveApplicationStatus {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'approved') return 'approved';
+  if (val === 'rejected') return 'rejected';
+  return 'pending';
+}
+
+/**
+ * Fetch parent leave applications and school leave rules:
+ * Calls RPC get_my_leave_applications({ p_parent_id, p_pin }).
+ */
+export async function getMyLeaveApplications(
+  parentId: string,
+  pin: string
+): Promise<ParentLeaveApplicationsResult> {
+  if (!parentId || !pin) {
+    return {
+      ok: false,
+      max_days: 0,
+      approval_required: true,
+      leave_receiver: null,
+      applications: [],
+      error: 'Please sign in again to continue.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('get_my_leave_applications', {
+      p_parent_id: parentId,
+      p_pin: pin,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        max_days: 0,
+        approval_required: true,
+        leave_receiver: null,
+        applications: [],
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load leave applications. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row || row.ok !== true) {
+      return {
+        ok: false,
+        max_days: 0,
+        approval_required: true,
+        leave_receiver: null,
+        applications: [],
+        error: 'Could not load leave applications. Please try again.',
+      };
+    }
+
+    const rawMax = Number(row.max_days ?? 0);
+    const maxDays = Number.isFinite(rawMax) && rawMax > 0 ? Math.round(rawMax) : 0;
+    const rawApps = Array.isArray(row.applications) ? row.applications : [];
+    const applications: ParentLeaveApplication[] = [];
+
+    rawApps.forEach((item: any) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.id ?? '').trim();
+      if (!id) return;
+      const rawDays = Number(item.days ?? 1);
+      applications.push({
+        id,
+        student_name: String(item.student_name ?? 'Student').trim() || 'Student',
+        from_date: String(item.from_date ?? '').trim().slice(0, 10),
+        to_date: String(item.to_date ?? '').trim().slice(0, 10),
+        days: Number.isFinite(rawDays) && rawDays > 0 ? Math.round(rawDays) : 1,
+        reason: String(item.reason ?? '').trim(),
+        status: normalizeLeaveStatus(item.status),
+        created_at: String(item.created_at ?? '').trim(),
+      });
+    });
+
+    return {
+      ok: true,
+      max_days: maxDays,
+      approval_required: row.approval_required !== false,
+      leave_receiver:
+        typeof row.leave_receiver === 'string' && row.leave_receiver.trim().length > 0
+          ? row.leave_receiver.trim()
+          : null,
+      applications,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      max_days: 0,
+      approval_required: true,
+      leave_receiver: null,
+      applications: [],
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not load leave applications. Please try again.',
+    };
+  }
+}
+
+/**
+ * Submit a student leave application:
+ * Calls RPC apply_student_leave({ p_parent_id, p_pin, p_student_id, p_from, p_to, p_reason }).
+ */
+export async function applyStudentLeave(params: {
+  parentId: string;
+  pin: string;
+  studentId: string;
+  fromDate: string;
+  toDate: string;
+  reason: string;
+}): Promise<ApplyStudentLeaveResult> {
+  if (!params.parentId || !params.pin || !params.studentId) {
+    return {
+      ok: false,
+      error: 'Please select your child and try again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('apply_student_leave', {
+      p_parent_id: params.parentId,
+      p_pin: params.pin,
+      p_student_id: params.studentId,
+      p_from: params.fromDate.trim().slice(0, 10),
+      p_to: params.toDate.trim().slice(0, 10),
+      p_reason: params.reason.trim(),
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not send your application. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row) {
+      return {
+        ok: false,
+        error: 'Could not send your application. Please try again.',
+      };
+    }
+
+    if (row.ok === true) {
+      const rawDays = Number(row.days ?? 1);
+      return {
+        ok: true,
+        application_id: row.application_id ? String(row.application_id) : undefined,
+        status: normalizeLeaveStatus(row.status),
+        days: Number.isFinite(rawDays) && rawDays > 0 ? Math.round(rawDays) : 1,
+      };
+    }
+
+    const errorCode = String(row.error ?? row.reason ?? '').trim().toLowerCase();
+    const rawMax = Number(row.max_days ?? 0);
+    const maxDays = Number.isFinite(rawMax) && rawMax > 0 ? Math.round(rawMax) : undefined;
+
+    if (errorCode === 'too_many_days') {
+      return {
+        ok: false,
+        errorCode,
+        max_days: maxDays,
+        error: maxDays
+          ? `Maximum ${maxDays} days allowed.`
+          : 'Too many days selected. Please shorten the leave period.',
+      };
+    }
+    if (errorCode === 'bad_dates') {
+      return {
+        ok: false,
+        errorCode,
+        error: 'Please check the From and To dates.',
+      };
+    }
+    if (errorCode === 'not_your_child') {
+      return {
+        ok: false,
+        errorCode,
+        error: 'Please select your child and try again.',
+      };
+    }
+
+    return {
+      ok: false,
+      errorCode,
+      error: 'Could not send your application. Please try again.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not send your application. Please try again.',
+    };
+  }
+}
+
 
 
 

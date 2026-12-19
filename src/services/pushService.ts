@@ -173,6 +173,90 @@ export async function disablePushNotifications(teacherId: string, pin: string): 
 }
 
 /**
+ * Silent teacher push registration when notification permission is ALREADY granted.
+ * Never prompts for permission and never throws.
+ */
+export async function registerTeacherPushIfGranted(teacherId: string, pin: string): Promise<void> {
+  try {
+    if (!teacherId || !pin) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    const { token } = await getWebPushToken({ requestPermission: false });
+    if (!token) return;
+
+    const { error } = await gatewayRpc('register_teacher_device_token', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+      p_token: token,
+      p_platform: 'web',
+    });
+
+    if (error) {
+      console.warn('Silent teacher push registration failed:', error);
+      return;
+    }
+
+    try {
+      localStorage.setItem('teacher_app_push_token', token);
+      localStorage.setItem('teacher_app_push_registered', 'true');
+    } catch {}
+  } catch (e) {
+    console.warn('Silent teacher push registration error:', e);
+  }
+}
+
+/**
+ * Best-effort removal of a specific teacher account's push token.
+ * Clears the cached local token only when clearLocalToken is true (e.g. no other teacher accounts remain).
+ */
+export async function removeTeacherPushTokenBestEffort(
+  teacherId: string,
+  pin: string,
+  clearLocalToken: boolean = true
+): Promise<void> {
+  try {
+    if (!teacherId || !pin) return;
+
+    let token: string | null = null;
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      const res = await getWebPushToken({ requestPermission: false });
+      token = res.token;
+    }
+
+    if (!token) {
+      try {
+        token = localStorage.getItem('teacher_app_push_token');
+      } catch {}
+    }
+
+    if (token) {
+      const { error } = await gatewayRpc('remove_teacher_device_token', {
+        p_teacher_id: teacherId,
+        p_pin: pin,
+        p_token: token,
+      });
+      if (error) {
+        console.warn('Failed to remove teacher device token:', error);
+      }
+    }
+
+    if (clearLocalToken) {
+      try {
+        localStorage.removeItem('teacher_app_push_token');
+        localStorage.removeItem('teacher_app_push_registered');
+      } catch {}
+    }
+  } catch (e) {
+    console.warn('Error removing teacher push token:', e);
+  }
+}
+
+/**
  * Silent parent push registration when notification permission is ALREADY granted.
  * Never prompts for permission and never throws.
  */
@@ -232,7 +316,11 @@ export async function requestAndRegisterParentPushToken(
  * Obtains current FCM token if permission is granted (or falls back to stored token)
  * and calls removeParentDeviceToken, ignoring any failure.
  */
-export async function removeParentPushTokenOnLogout(parentId: string, pin: string): Promise<void> {
+export async function removeParentPushTokenOnLogout(
+  parentId: string,
+  pin: string,
+  clearLocalToken: boolean = true
+): Promise<void> {
   try {
     if (!parentId || !pin) return;
 
@@ -256,9 +344,11 @@ export async function removeParentPushTokenOnLogout(parentId: string, pin: strin
       await removeParentDeviceToken(parentId, pin, token);
     }
 
-    try {
-      localStorage.removeItem(PARENT_PUSH_TOKEN_STORAGE_KEY);
-    } catch {}
+    if (clearLocalToken) {
+      try {
+        localStorage.removeItem(PARENT_PUSH_TOKEN_STORAGE_KEY);
+      } catch {}
+    }
   } catch (e) {
     console.warn('Error removing parent push token on logout:', e);
   }

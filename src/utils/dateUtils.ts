@@ -121,6 +121,125 @@ export function formatAnnouncementDate(dateInput: string, timezone?: string): st
   }
 }
 
+export function isAnnouncementFromToday(dateInput: string): boolean {
+  const raw = String(dateInput || '').trim();
+  if (!raw) return false;
+  const now = new Date();
+  const todayY = now.getFullYear();
+  const todayM = now.getMonth();
+  const todayD = now.getDate();
+
+  const dateOnlyMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnlyMatch) {
+    return (
+      Number(dateOnlyMatch[1]) === todayY &&
+      Number(dateOnlyMatch[2]) - 1 === todayM &&
+      Number(dateOnlyMatch[3]) === todayD
+    );
+  }
+
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return (
+    parsed.getFullYear() === todayY &&
+    parsed.getMonth() === todayM &&
+    parsed.getDate() === todayD
+  );
+}
+
+export function formatAnnouncementDateTime(dateInput: string): string {
+  const raw = String(dateInput || '').trim();
+  if (!raw) return '';
+  try {
+    const dateOnlyMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      const dateObj = new Date(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3]),
+        12,
+        0,
+        0
+      );
+      return new Intl.DateTimeFormat('en-GB', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(dateObj);
+    }
+    const dateObj = new Date(raw);
+    if (Number.isNaN(dateObj.getTime())) return raw;
+    const datePart = new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(dateObj);
+    const timePart = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(dateObj);
+    return `${datePart}, ${timePart}`;
+  } catch {
+    return raw;
+  }
+}
+
+export function hasUnseenTodayAnnouncement(
+  announcements: Array<{ created_at: string }>,
+  lastSeenIso: string | null
+): boolean {
+  const lastSeenTime = lastSeenIso ? Date.parse(lastSeenIso) : NaN;
+  return announcements.some((item) => {
+    if (!isAnnouncementFromToday(item.created_at)) return false;
+    if (Number.isNaN(lastSeenTime)) return true;
+    const itemTime = Date.parse(item.created_at);
+    if (Number.isNaN(itemTime)) return true;
+    return itemTime > lastSeenTime;
+  });
+}
+
+export function getSeenTimestampForAnnouncements(
+  announcements: Array<{ created_at: string }>
+): string {
+  const nowMs = Date.now();
+  const latestItemMs = announcements.reduce((max, item) => {
+    const t = Date.parse(item.created_at);
+    return !Number.isNaN(t) && t > max ? t : max;
+  }, 0);
+  return new Date(Math.max(nowMs, latestItemMs)).toISOString();
+}
+
+export function getPreviousMonthStr(monthStr: string): string {
+  const match = String(monthStr || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthStr;
+  let year = Number(match[1]);
+  let month = Number(match[2]) - 1;
+  if (month < 1) {
+    month = 12;
+    year -= 1;
+  }
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+export function formatMonthYearLabel(monthStr: string): string {
+  const match = String(monthStr || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthStr;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!year || month < 1 || month > 12) return monthStr;
+  try {
+    const dateObj = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0));
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      month: 'long',
+      year: 'numeric',
+    }).format(dateObj);
+  } catch {
+    return monthStr;
+  }
+}
+
 /**
  * Checks if the current time in the school's timezone has passed the cutoff time.
  * @param cutoffTime string in "HH:MM" format (e.g. "08:00")

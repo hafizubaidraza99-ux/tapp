@@ -22,6 +22,24 @@ export interface SchoolSettings {
   created_at?: string;
 }
 
+export interface SchoolFunctions {
+  teacher_attendance: boolean;
+  student_attendance: boolean;
+  fees: boolean;
+  announcements: boolean;
+  absent_alert: boolean;
+  monthly_report: boolean;
+}
+
+export const DEFAULT_SCHOOL_FUNCTIONS: SchoolFunctions = {
+  teacher_attendance: true,
+  student_attendance: true,
+  fees: true,
+  announcements: true,
+  absent_alert: true,
+  monthly_report: true,
+};
+
 export interface Teacher {
   id: string;
   school_id: string;
@@ -181,7 +199,12 @@ export interface ChildAttendanceRow {
   status: StudentAttendanceStatus;
 }
 
-export type ParentFeeStatus = 'pending' | 'parent_done' | 'paid';
+export type ParentFeeStatus = 'pending' | 'parent_done' | 'paid' | 'carried_forward';
+
+export interface FeeChallanSection {
+  name: string;
+  amount: string | number;
+}
 
 export interface ChildFeeChallan {
   challan_id: string;
@@ -196,6 +219,8 @@ export interface ChildFeeChallan {
   school_name: string;
   student_name: string;
   class_name: string;
+  sections: FeeChallanSection[] | null;
+  previous_dues: number;
 }
 
 export interface AnnouncementItem {
@@ -204,6 +229,105 @@ export interface AnnouncementItem {
   body: string;
   created_at: string;
 }
+
+export type ParentMonthlyReportFeeStatus = 'paid' | 'pending' | 'parent_done' | null;
+
+export interface ParentMonthlyReportChild {
+  student_id: string;
+  student_name: string;
+  class_name: string;
+  month: string;
+  present_days: number;
+  absent_days: number;
+  late_days: number;
+  fee_status: ParentMonthlyReportFeeStatus;
+  fee_amount: string | number | null;
+  remark: string | null;
+}
+
+export interface ParentMonthlyReport {
+  month: string;
+  children: ParentMonthlyReportChild[];
+}
+
+export interface ClassRemarkStudent {
+  student_id: string;
+  student_name: string;
+  roll_no: string | null;
+  remark: string | null;
+}
+
+export interface ClassRemarksResult {
+  ok: boolean;
+  is_head: boolean;
+  class_name: string;
+  month: string;
+  students: ClassRemarkStudent[];
+  error?: string;
+}
+
+export interface SavedAccount {
+  role: UserRole;
+  id: string;
+  pin: string;
+  name: string;
+  schoolName: string;
+  teacherSession?: TeacherSession;
+  parentSession?: ParentSession;
+}
+
+export type LeaveApplicationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ParentLeaveApplication {
+  id: string;
+  student_name: string;
+  from_date: string;
+  to_date: string;
+  days: number;
+  reason: string;
+  status: LeaveApplicationStatus;
+  created_at: string;
+}
+
+export interface ParentLeaveApplicationsResult {
+  ok: boolean;
+  max_days: number;
+  approval_required: boolean;
+  leave_receiver: string | null;
+  applications: ParentLeaveApplication[];
+  error?: string;
+}
+
+export interface ApplyStudentLeaveResult {
+  ok: boolean;
+  application_id?: string;
+  status?: LeaveApplicationStatus;
+  days?: number;
+  errorCode?: string;
+  max_days?: number;
+  error?: string;
+}
+
+export interface ClassLeaveApplication {
+  id: string;
+  student_name: string;
+  class_name: string;
+  from_date: string;
+  to_date: string;
+  days: number;
+  reason: string;
+  status: LeaveApplicationStatus;
+}
+
+export interface ClassLeaveApplicationsResult {
+  ok: boolean;
+  is_head: boolean;
+  applications: ClassLeaveApplication[];
+  error?: string;
+}
+
+
+
 
 
 

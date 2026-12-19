@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { ArrowLeft, Bell } from 'lucide-react';
 import { IPhoneFrame } from './components/layout/IPhoneFrame';
 import { Header } from './components/layout/Header';
 import { TabBar } from './components/layout/TabBar';
@@ -13,24 +14,58 @@ import { TimetableScreen } from './components/timetable/TimetableScreen';
 import { HistoryScreen } from './components/history/HistoryScreen';
 import { ProfileScreen } from './components/profile/ProfileScreen';
 import { SupabaseMissingBanner } from './components/common/SupabaseMissingBanner';
-import { TeacherSession, ParentSession, TabKey, UserRole } from './types';
-import { getStoredSession, getRememberedTeacher, clearRememberedTeacher, clearSession } from './services/authService';
 import {
-  getStoredParentSession,
-  getRememberedParent,
-  clearRememberedParent,
+  AnnouncementItem,
+  DEFAULT_SCHOOL_FUNCTIONS,
+  ParentSession,
+  SavedAccount,
+  SchoolFunctions,
+  TabKey,
+  TeacherSession,
+  UserRole,
+} from './types';
+import {
+  clearRememberedTeacher,
+  clearSession,
+  getRememberedTeacher,
+  getStoredSession,
+  saveSession,
+} from './services/authService';
+import { getMyAnnouncements } from './services/teacherService';
+import { getCachedSchoolFunctions, getSchoolFunctions } from './services/schoolService';
+import {
   clearParentSession,
+  clearRememberedParent,
+  getRememberedParent,
+  getStoredParentSession,
 } from './services/parentService';
 import {
-  removePushTokenOnLogout,
+  activateAccount,
+  fromParentSession,
+  fromTeacherSession,
+  getAccountKey,
+  migrateAndLoadAccounts,
+  removeAccountFromStore,
+  upsertAccount,
+} from './services/accountService';
+import {
+  registerParentPushIfGranted,
+  registerTeacherPushIfGranted,
+  removeParentPushTokenOnLogout,
+  removeTeacherPushTokenBestEffort,
   requestAndRegisterPushToken,
   setupForegroundMessageHandler,
-  registerParentPushIfGranted,
-  removeParentPushTokenOnLogout,
 } from './services/pushService';
 import { NotificationPromptModal } from './components/common/NotificationPromptModal';
+import { NotificationsModal } from './components/common/NotificationsModal';
+import { AccountAvatarButton } from './components/common/AccountAvatarButton';
+import { AccountsModal } from './components/common/AccountsModal';
 import { AmelinaLogo } from './components/common/AmelinaLogo';
 import { initSupabase } from './lib/supabase';
+import {
+  hasUnseenTodayAnnouncement,
+  getSeenTimestampForAnnouncements,
+} from './utils/dateUtils';
 
 // TEMPORARY PREVIEW BYPASS:
 // Set PREVIEW_MODE = true to bypass the Join/PIN login flow and render the main
@@ -55,6 +90,14 @@ const PREVIEW_TEACHER_SESSION: TeacherSession = {
   workingDays: 'Mon-Fri',
 };
 
+type AddingAccountStep =
+  | null
+  | 'role_choice'
+  | 'teacher_join'
+  | 'teacher_login'
+  | 'parent_join'
+  | 'parent_login';
+
 export default function App() {
   const [role, setRole] = useState<UserRole | null>(PREVIEW_MODE ? 'teacher' : null);
   const [session, setSession] = useState<TeacherSession | null>(
@@ -64,15 +107,31 @@ export default function App() {
   const [parentSession, setParentSession] = useState<ParentSession | null>(null);
   const [parentAuthMode, setParentAuthMode] = useState<'login' | 'join'>('login');
   const [isAddingChild, setIsAddingChild] = useState<boolean>(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
+  const [activeAccountKey, setActiveAccountKeyState] = useState<string | null>(null);
+  const [showAccountsModal, setShowAccountsModal] = useState<boolean>(false);
+  const [addingAccount, setAddingAccount] = useState<AddingAccountStep>(null);
   const [currentTab, setCurrentTab] = useState<TabKey>('today');
   const [supabaseReady, setSupabaseReady] = useState<boolean>(true);
   const [initializing, setInitializing] = useState<boolean>(!PREVIEW_MODE);
   const [showNotificationModal, setShowNotificationModal] = useState<boolean>(false);
+  const [teacherAnnouncements, setTeacherAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [loadingTeacherAnnouncements, setLoadingTeacherAnnouncements] = useState<boolean>(false);
+  const [showTeacherNotifications, setShowTeacherNotifications] = useState<boolean>(false);
+  const [teacherNotifLastSeen, setTeacherNotifLastSeen] = useState<string | null>(null);
+  const [schoolFunctions, setSchoolFunctions] = useState<SchoolFunctions>(DEFAULT_SCHOOL_FUNCTIONS);
 
   // Effective teacher session (in preview mode, guaranteed to use the preview session)
   const activeSession = session || (PREVIEW_MODE ? PREVIEW_TEACHER_SESSION : null);
+  const activeSchoolId =
+    !PREVIEW_MODE && role === 'parent'
+      ? parentSession?.school_id || ''
+      : activeSession?.schoolId || '';
+  const teacherNotifSeenKey = activeSession
+    ? `teacher_app_notif_last_seen_${activeSession.teacherId}`
+    : '';
 
-  // HOOK 1: Initialize Supabase and check existing stored session
+  // HOOK 1: Initialize Supabase, migrate single session into multi-account store, and restore active account
   useEffect(() => {
     async function bootstrap() {
       try {
@@ -87,18 +146,33 @@ export default function App() {
           return;
         }
 
-        const existingTeacher = getStoredSession();
-        if (existingTeacher) {
-          setRole('teacher');
-          setSession(existingTeacher);
-          return;
-        }
+        const { accounts, activeAccount } = migrateAndLoadAccounts();
+        if (activeAccount) {
+          const activated = activateAccount(activeAccount);
+          setSavedAccounts(accounts);
+          setActiveAccountKeyState(getAccountKey(activeAccount.role, activeAccount.id));
 
-        const existingParent = getStoredParentSession();
-        if (existingParent) {
-          setRole('parent');
-          setParentSession(existingParent);
-          return;
+          if (activated.teacherSession) {
+            setRole('teacher');
+            setSession(activated.teacherSession);
+            setParentSession(null);
+            void registerTeacherPushIfGranted(
+              activated.teacherSession.teacherId,
+              activated.teacherSession.pin || ''
+            );
+            return;
+          }
+
+          if (activated.parentSession) {
+            setRole('parent');
+            setParentSession(activated.parentSession);
+            setSession(null);
+            void registerParentPushIfGranted(
+              activated.parentSession.parent_id,
+              activated.parentSession.pin
+            );
+            return;
+          }
         }
 
         const rememberedTeacher = getRememberedTeacher();
@@ -127,7 +201,7 @@ export default function App() {
 
   // HOOK 2: Evaluate and prompt/register notifications (must be called unconditionally before any early return)
   useEffect(() => {
-    if (!activeSession) return;
+    if (role !== 'teacher' || !activeSession) return;
 
     async function evaluateNotifications() {
       if (!activeSession) return;
@@ -150,12 +224,85 @@ export default function App() {
     }
 
     evaluateNotifications();
-  }, [activeSession?.teacherId]);
+  }, [role, activeSession?.teacherId]);
 
   // Setup foreground message handler once on mount
   useEffect(() => {
     setupForegroundMessageHandler();
   }, []);
+
+  // Fetch & cache school feature flags whenever active account or school changes
+  useEffect(() => {
+    if (!activeSchoolId) {
+      setSchoolFunctions(DEFAULT_SCHOOL_FUNCTIONS);
+      return;
+    }
+
+    let cancelled = false;
+    setSchoolFunctions(getCachedSchoolFunctions(activeSchoolId));
+
+    getSchoolFunctions(activeSchoolId)
+      .then((fns) => {
+        if (!cancelled) {
+          setSchoolFunctions(fns);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSchoolFunctions(DEFAULT_SCHOOL_FUNCTIONS);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccountKey, activeSchoolId]);
+
+  const loadTeacherAnnouncements = useCallback(async () => {
+    if (role !== 'teacher' || !activeSession?.teacherId || !schoolFunctions.announcements) return;
+    const pin = activeSession.pin || getStoredSession()?.pin || '';
+    if (!pin) return;
+    setLoadingTeacherAnnouncements(true);
+    try {
+      const res = await getMyAnnouncements(activeSession.teacherId, pin, 30);
+      setTeacherAnnouncements(res.announcements);
+    } catch {
+      // Silent fallback
+    } finally {
+      setLoadingTeacherAnnouncements(false);
+    }
+  }, [role, activeSession?.teacherId, activeSession?.pin, schoolFunctions.announcements]);
+
+  useEffect(() => {
+    if (role !== 'teacher' || !activeSession?.teacherId || !schoolFunctions.announcements) {
+      setTeacherAnnouncements([]);
+      setTeacherNotifLastSeen(null);
+      setShowTeacherNotifications(false);
+      return;
+    }
+    try {
+      setTeacherNotifLastSeen(localStorage.getItem(teacherNotifSeenKey));
+    } catch {
+      setTeacherNotifLastSeen(null);
+    }
+    void loadTeacherAnnouncements();
+  }, [role, activeSession?.teacherId, teacherNotifSeenKey, schoolFunctions.announcements, loadTeacherAnnouncements]);
+
+  const handleTeacherAnnouncementsLoaded = useCallback((items: AnnouncementItem[]) => {
+    setTeacherAnnouncements(items);
+  }, []);
+
+  const handleOpenTeacherNotifications = () => {
+    setShowTeacherNotifications(true);
+    const seenIso = getSeenTimestampForAnnouncements(teacherAnnouncements);
+    setTeacherNotifLastSeen(seenIso);
+    if (teacherNotifSeenKey) {
+      try {
+        localStorage.setItem(teacherNotifSeenKey, seenIso);
+      } catch {}
+    }
+    void loadTeacherAnnouncements();
+  };
 
   const checkAndPromptNotifications = () => {
     try {
@@ -170,16 +317,166 @@ export default function App() {
     } catch {}
   };
 
+  const commitAccountSession = (saved: SavedAccount) => {
+    const { accounts, activeAccount } = upsertAccount(saved, true);
+    const activated = activateAccount(activeAccount);
+    setSavedAccounts(accounts);
+    setActiveAccountKeyState(getAccountKey(activeAccount.role, activeAccount.id));
+    setAddingAccount(null);
+    setShowAccountsModal(false);
+    setIsAddingChild(false);
+
+    if (activated.teacherSession) {
+      setRole('teacher');
+      setSession(activated.teacherSession);
+      setParentSession(null);
+      setCurrentTab('today');
+      void registerTeacherPushIfGranted(
+        activated.teacherSession.teacherId,
+        activated.teacherSession.pin || ''
+      );
+      checkAndPromptNotifications();
+    } else if (activated.parentSession) {
+      setRole('parent');
+      setParentSession(activated.parentSession);
+      setSession(null);
+      void registerParentPushIfGranted(
+        activated.parentSession.parent_id,
+        activated.parentSession.pin
+      );
+    }
+  };
+
+  const handleSwitchAccount = (account: SavedAccount) => {
+    const key = getAccountKey(account.role, account.id);
+    if (key === activeAccountKey) {
+      setShowAccountsModal(false);
+      return;
+    }
+
+    const activated = activateAccount(account);
+    setActiveAccountKeyState(key);
+    setShowAccountsModal(false);
+    setAddingAccount(null);
+    setIsAddingChild(false);
+
+    if (activated.teacherSession) {
+      setRole('teacher');
+      setSession(activated.teacherSession);
+      setParentSession(null);
+      setCurrentTab('today');
+      void registerTeacherPushIfGranted(
+        activated.teacherSession.teacherId,
+        activated.teacherSession.pin || ''
+      );
+    } else if (activated.parentSession) {
+      setRole('parent');
+      setParentSession(activated.parentSession);
+      setSession(null);
+      void registerParentPushIfGranted(
+        activated.parentSession.parent_id,
+        activated.parentSession.pin
+      );
+    }
+  };
+
+  const handleRemoveAccount = async (account: SavedAccount) => {
+    const targetKey = getAccountKey(account.role, account.id);
+    const remaining = savedAccounts.filter(
+      (a) => getAccountKey(a.role, a.id) !== targetKey
+    );
+
+    if (account.role === 'teacher' && account.id && account.pin) {
+      const hasOtherTeacher = remaining.some((a) => a.role === 'teacher');
+      try {
+        await Promise.race([
+          removeTeacherPushTokenBestEffort(account.id, account.pin, !hasOtherTeacher),
+          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      } catch {
+        // Best-effort only; never block account removal
+      }
+    } else if (account.role === 'parent' && account.id && account.pin) {
+      const hasOtherParent = remaining.some((a) => a.role === 'parent');
+      try {
+        await Promise.race([
+          removeParentPushTokenOnLogout(account.id, account.pin, !hasOtherParent),
+          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      } catch {
+        // Best-effort only; never block account removal
+      }
+    }
+
+    const { accounts, removedWasActive, nextActive } = removeAccountFromStore(
+      account.role,
+      account.id
+    );
+    setSavedAccounts(accounts);
+
+    if (accounts.length === 0 || !nextActive) {
+      clearSession();
+      clearParentSession();
+      setActiveAccountKeyState(null);
+      setSession(null);
+      setParentSession(null);
+      setRole(null);
+      setIsAddingChild(false);
+      setAddingAccount(null);
+      setShowAccountsModal(false);
+      return;
+    }
+
+    if (removedWasActive) {
+      const activated = activateAccount(nextActive);
+      setActiveAccountKeyState(getAccountKey(nextActive.role, nextActive.id));
+      setIsAddingChild(false);
+      setAddingAccount(null);
+      setShowAccountsModal(false);
+
+      if (activated.teacherSession) {
+        setRole('teacher');
+        setSession(activated.teacherSession);
+        setParentSession(null);
+        setCurrentTab('today');
+        void registerTeacherPushIfGranted(
+          activated.teacherSession.teacherId,
+          activated.teacherSession.pin || ''
+        );
+      } else if (activated.parentSession) {
+        setRole('parent');
+        setParentSession(activated.parentSession);
+        setSession(null);
+        void registerParentPushIfGranted(
+          activated.parentSession.parent_id,
+          activated.parentSession.pin
+        );
+      }
+    }
+  };
+
+  const handleOpenAddAccount = () => {
+    setShowAccountsModal(false);
+    setAddingAccount('role_choice');
+  };
+
+  const handleTeacherPinChanged = (newPin: string) => {
+    if (!activeSession) return;
+    const updatedSession: TeacherSession = { ...activeSession, pin: newPin };
+    setSession(updatedSession);
+    if (!PREVIEW_MODE) {
+      saveSession(updatedSession);
+      const { accounts } = upsertAccount(fromTeacherSession(updatedSession), false);
+      setSavedAccounts(accounts);
+    }
+  };
+
   const handleJoined = (newSession: TeacherSession) => {
-    setSession(newSession);
-    setCurrentTab('today');
-    checkAndPromptNotifications();
+    commitAccountSession(fromTeacherSession(newSession));
   };
 
   const handleLoggedIn = (newSession: TeacherSession) => {
-    setSession(newSession);
-    setCurrentTab('today');
-    checkAndPromptNotifications();
+    commitAccountSession(fromTeacherSession(newSession));
   };
 
   const handleLogout = () => {
@@ -189,18 +486,15 @@ export default function App() {
       setCurrentTab('today');
       return;
     }
-    const current = getStoredSession();
-    if (current?.teacherId && current?.pin) {
-      removePushTokenOnLogout(current.teacherId, current.pin);
+    // Capture activeSession before clearSession() called inside ProfileScreen
+    const current = activeSession || getStoredSession();
+    if (current?.teacherId) {
+      void handleRemoveAccount(fromTeacherSession(current));
+      return;
     }
     clearSession();
     setSession(null);
-    const remembered = getRememberedTeacher();
-    if (remembered) {
-      setAuthMode('login');
-    } else {
-      setAuthMode('join');
-    }
+    setRole(null);
   };
 
   const handleSwitchToJoin = () => {
@@ -234,34 +528,23 @@ export default function App() {
   };
 
   const handleParentJoined = (newSession: ParentSession) => {
-    setParentSession(newSession);
-    setIsAddingChild(false);
-    void registerParentPushIfGranted(newSession.parent_id, newSession.pin);
+    commitAccountSession(fromParentSession(newSession));
   };
 
   const handleParentLoggedIn = (newSession: ParentSession) => {
-    setParentSession(newSession);
-    setIsAddingChild(false);
-    void registerParentPushIfGranted(newSession.parent_id, newSession.pin);
+    commitAccountSession(fromParentSession(newSession));
   };
 
   const handleParentSignOut = async () => {
-    const current = getStoredParentSession() || parentSession;
-    if (current?.parent_id && current?.pin) {
-      try {
-        await Promise.race([
-          removeParentPushTokenOnLogout(current.parent_id, current.pin),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-      } catch {
-        // Ignore any failure so sign-out is never blocked
-      }
+    const current = parentSession || getStoredParentSession();
+    if (current?.parent_id) {
+      await handleRemoveAccount(fromParentSession(current));
+      return;
     }
     clearParentSession();
     setParentSession(null);
     setIsAddingChild(false);
-    const remembered = getRememberedParent();
-    setParentAuthMode(remembered ? 'login' : 'join');
+    setRole(null);
   };
 
   if (initializing) {
@@ -278,6 +561,74 @@ export default function App() {
             Loading secure connection...
           </p>
         </div>
+      </IPhoneFrame>
+    );
+  }
+
+  // Adding another account flow (reuses existing role choice, join, and PIN login screens)
+  if (!PREVIEW_MODE && addingAccount !== null) {
+    return (
+      <IPhoneFrame>
+        <div className="shrink-0 px-4 py-2.5 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setAddingAccount(null)}
+            className="min-h-[44px] px-2 -ml-2 rounded-xl hover:bg-white/10 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to app</span>
+          </button>
+          <span className="text-xs font-semibold text-neutral-300">
+            Add account
+          </span>
+        </div>
+
+        {!supabaseReady && (
+          <SupabaseMissingBanner
+            onRetrySuccess={() => setSupabaseReady(true)}
+          />
+        )}
+
+        {addingAccount === 'role_choice' && (
+          <RoleChoiceScreen
+            onSelectTeacher={() => setAddingAccount('teacher_join')}
+            onSelectParent={() => setAddingAccount('parent_join')}
+          />
+        )}
+
+        {addingAccount === 'teacher_join' && (
+          <JoinScreen
+            onJoined={handleJoined}
+            onSwitchToLogin={() => setAddingAccount('teacher_login')}
+            onBackToRoleChoice={() => setAddingAccount('role_choice')}
+          />
+        )}
+
+        {addingAccount === 'teacher_login' && (
+          <PinLoginScreen
+            rememberedTeacher={null}
+            onLoggedIn={handleLoggedIn}
+            onSwitchToJoin={() => setAddingAccount('teacher_join')}
+            onBackToRoleChoice={() => setAddingAccount('role_choice')}
+          />
+        )}
+
+        {addingAccount === 'parent_join' && (
+          <ParentJoinScreen
+            onJoined={handleParentJoined}
+            onSwitchToLogin={() => setAddingAccount('parent_login')}
+            onBackToRoleChoice={() => setAddingAccount('role_choice')}
+          />
+        )}
+
+        {addingAccount === 'parent_login' && (
+          <ParentPinLoginScreen
+            rememberedParent={null}
+            onLoggedIn={handleParentLoggedIn}
+            onSwitchToJoin={() => setAddingAccount('parent_join')}
+            onBackToRoleChoice={() => setAddingAccount('role_choice')}
+          />
+        )}
       </IPhoneFrame>
     );
   }
@@ -302,6 +653,9 @@ export default function App() {
   // Isolated Parent flow (parents can never reach teacher screens)
   if (!PREVIEW_MODE && role === 'parent') {
     const rememberedParent = getRememberedParent();
+    const activeParentAccount = savedAccounts.find(
+      (a) => getAccountKey(a.role, a.id) === activeAccountKey
+    );
     return (
       <IPhoneFrame>
         {!supabaseReady && (
@@ -319,7 +673,11 @@ export default function App() {
           />
         ) : parentSession ? (
           <ParentHomeScreen
+            key={parentSession.parent_id}
             session={parentSession}
+            schoolFunctions={schoolFunctions}
+            accountName={activeParentAccount?.name || parentSession.phone || 'Parent'}
+            onOpenAccounts={() => setShowAccountsModal(true)}
             onSignOut={handleParentSignOut}
             onAddAnotherChild={() => setIsAddingChild(true)}
           />
@@ -338,6 +696,17 @@ export default function App() {
             onJoined={handleParentJoined}
             onSwitchToLogin={() => setParentAuthMode('login')}
             onBackToRoleChoice={handleBackToRoleChoiceFromParent}
+          />
+        )}
+
+        {showAccountsModal && parentSession && (
+          <AccountsModal
+            accounts={savedAccounts}
+            activeKey={activeAccountKey}
+            onSwitchAccount={handleSwitchAccount}
+            onAddAccount={handleOpenAddAccount}
+            onRemoveAccount={handleRemoveAccount}
+            onClose={() => setShowAccountsModal(false)}
           />
         )}
       </IPhoneFrame>
@@ -408,6 +777,11 @@ export default function App() {
     }
   };
 
+  const teacherHasUnreadToday = hasUnseenTodayAnnouncement(
+    teacherAnnouncements,
+    teacherNotifLastSeen
+  );
+
   return (
     <IPhoneFrame schoolTimezone={activeSession.schoolTimezone}>
       {showNotificationModal && (
@@ -417,12 +791,74 @@ export default function App() {
         />
       )}
 
+      {schoolFunctions.announcements && showTeacherNotifications && (
+        <NotificationsModal
+          announcements={teacherAnnouncements}
+          loading={loadingTeacherAnnouncements}
+          onClose={() => {
+            const seenIso = getSeenTimestampForAnnouncements(teacherAnnouncements);
+            setTeacherNotifLastSeen(seenIso);
+            if (teacherNotifSeenKey) {
+              try {
+                localStorage.setItem(teacherNotifSeenKey, seenIso);
+              } catch {}
+            }
+            setShowTeacherNotifications(false);
+          }}
+        />
+      )}
+
+      {showAccountsModal && (
+        <AccountsModal
+          accounts={
+            PREVIEW_MODE && savedAccounts.length === 0
+              ? [fromTeacherSession(activeSession)]
+              : savedAccounts
+          }
+          activeKey={
+            PREVIEW_MODE && !activeAccountKey
+              ? getAccountKey('teacher', activeSession.teacherId)
+              : activeAccountKey
+          }
+          onSwitchAccount={handleSwitchAccount}
+          onAddAccount={handleOpenAddAccount}
+          onRemoveAccount={handleRemoveAccount}
+          onClose={() => setShowAccountsModal(false)}
+        />
+      )}
+
       {/* Top iOS Header */}
       <Header
         title={getHeaderTitle()}
         subtitle={getHeaderSubtitle()}
         schoolName={activeSession.schoolName}
         schoolTimezone={activeSession.schoolTimezone}
+        rightAction={
+          <div className="flex items-center gap-2">
+            {schoolFunctions.announcements && (
+              <button
+                type="button"
+                onClick={handleOpenTeacherNotifications}
+                aria-label="Notifications"
+                className="relative w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {teacherHasUnreadToday && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#2A0719]"
+                  />
+                )}
+              </button>
+            )}
+
+            <AccountAvatarButton
+              name={activeSession.teacherName}
+              role="teacher"
+              onClick={() => setShowAccountsModal(true)}
+            />
+          </div>
+        }
       />
 
       {!PREVIEW_MODE && !supabaseReady && (
@@ -434,16 +870,30 @@ export default function App() {
       {/* Main Tab Screen Content */}
       <div className="flex-1 flex flex-col overflow-y-auto">
         {currentTab === 'today' && (
-          <TodayAttendanceScreen session={activeSession} />
+          <TodayAttendanceScreen
+            key={activeSession.teacherId}
+            session={activeSession}
+            schoolFunctions={schoolFunctions}
+            onAnnouncementsLoaded={handleTeacherAnnouncementsLoaded}
+          />
         )}
         {currentTab === 'timetable' && (
-          <TimetableScreen session={activeSession} />
+          <TimetableScreen
+            key={activeSession.teacherId}
+            session={activeSession}
+            schoolFunctions={schoolFunctions}
+          />
         )}
         {currentTab === 'history' && (
-          <HistoryScreen session={activeSession} />
+          <HistoryScreen key={activeSession.teacherId} session={activeSession} />
         )}
         {currentTab === 'profile' && (
-          <ProfileScreen session={activeSession} onLogout={handleLogout} />
+          <ProfileScreen
+            key={activeSession.teacherId}
+            session={activeSession}
+            onLogout={handleLogout}
+            onPinChanged={handleTeacherPinChanged}
+          />
         )}
       </div>
 

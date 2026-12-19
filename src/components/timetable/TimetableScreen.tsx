@@ -6,7 +6,12 @@ import {
   GraduationCap,
   FileText,
 } from 'lucide-react';
-import { TeacherSession, ClassStudentGroup } from '../../types';
+import {
+  TeacherSession,
+  ClassStudentGroup,
+  DEFAULT_SCHOOL_FUNCTIONS,
+  SchoolFunctions,
+} from '../../types';
 import {
   getTeacherDefaultTimetable,
   getTeacherArrangementsByDate,
@@ -26,9 +31,13 @@ import { StudentAttendanceSection } from './StudentAttendanceSection';
 
 interface TimetableScreenProps {
   session: TeacherSession;
+  schoolFunctions?: SchoolFunctions;
 }
 
-export const TimetableScreen: React.FC<TimetableScreenProps> = ({ session }) => {
+export const TimetableScreen: React.FC<TimetableScreenProps> = ({
+  session,
+  schoolFunctions = DEFAULT_SCHOOL_FUNCTIONS,
+}) => {
   const [activeView, setActiveView] = useState<'my' | 'class'>('my');
   const [defaultPeriods, setDefaultPeriods] = useState<DefaultPeriodItem[]>([]);
   const [arrangements, setArrangements] = useState<ArrangementPeriodItem[]>([]);
@@ -246,10 +255,11 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({ session }) => 
   const isClassDateToday = classArrangementDate === schoolTodayDate;
 
   useEffect(() => {
+    if (!schoolFunctions.student_attendance) return;
     if (activeView === 'class' || (!loading && !error && !hasClassTimetable)) {
       loadClassStudents();
     }
-  }, [activeView, loading, error, hasClassTimetable, loadClassStudents]);
+  }, [schoolFunctions.student_attendance, activeView, loading, error, hasClassTimetable, loadClassStudents]);
 
   return (
     <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-4">
@@ -267,7 +277,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({ session }) => 
           type="button"
           onClick={() => {
             loadTimetable();
-            if (activeView === 'class' || !hasClassTimetable) {
+            if (schoolFunctions.student_attendance && (activeView === 'class' || !hasClassTimetable)) {
               loadClassStudents();
             }
           }}
@@ -468,7 +478,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({ session }) => 
             )}
           </div>
 
-          {!loading && !hasClassTimetable && studentGroups.length > 0 && (
+          {schoolFunctions.student_attendance && !loading && !hasClassTimetable && studentGroups.length > 0 && (
             <StudentAttendanceSection
               teacherId={session.teacherId}
               schoolTimezone={session.schoolTimezone}
@@ -657,18 +667,20 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({ session }) => 
           </div>
 
           {/* Student Attendance Section */}
-          <StudentAttendanceSection
-            teacherId={session.teacherId}
-            schoolTimezone={session.schoolTimezone}
-            pin={session.pin}
-            studentGroups={studentGroups}
-            markingOpen={studentMarkingOpen}
-            windowStart={studentWindowStart}
-            windowEnd={studentWindowEnd}
-            loading={studentsLoading}
-            error={studentsError}
-            onReloadStudents={loadClassStudents}
-          />
+          {schoolFunctions.student_attendance && (
+            <StudentAttendanceSection
+              teacherId={session.teacherId}
+              schoolTimezone={session.schoolTimezone}
+              pin={session.pin}
+              studentGroups={studentGroups}
+              markingOpen={studentMarkingOpen}
+              windowStart={studentWindowStart}
+              windowEnd={studentWindowEnd}
+              loading={studentsLoading}
+              error={studentsError}
+              onReloadStudents={loadClassStudents}
+            />
+          )}
         </div>
       )}
     </div>

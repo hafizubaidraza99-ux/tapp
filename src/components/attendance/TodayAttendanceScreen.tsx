@@ -12,6 +12,8 @@ import {
   X,
   Sun,
   Megaphone,
+  ClipboardEdit,
+  ChevronRight,
 } from 'lucide-react';
 import {
   TeacherSession,
@@ -19,11 +21,23 @@ import {
   AttendanceStatus,
   SchoolSettings,
   AnnouncementItem,
+  ClassLeaveApplication,
+  ClassLeaveApplicationsResult,
+  ClassRemarksResult,
+  ClassRemarkStudent,
+  DEFAULT_SCHOOL_FUNCTIONS,
+  SchoolFunctions,
 } from '../../types';
 import { getTodayAttendance, submitTodayAttendance } from '../../services/attendanceService';
 import { getSchoolDetails } from '../../services/schoolService';
-import { getMyAnnouncements } from '../../services/teacherService';
+import {
+  getMyAnnouncements,
+  getMyClassRemarks,
+  getClassLeaveApplications,
+} from '../../services/teacherService';
 import { getStoredSession } from '../../services/authService';
+import { StudentReportsModal } from './StudentReportsModal';
+import { ClassLeaveApplicationsModal } from './ClassLeaveApplicationsModal';
 import {
   getMyHalfLeave,
   getMyHalfLeavePeriods,
@@ -39,15 +53,22 @@ import {
   formatFriendlyDate,
   formatVacationDate,
   formatAnnouncementDate,
+  isAnnouncementFromToday,
   getCurrentSchoolTime,
   getTodayDateString,
 } from '../../utils/dateUtils';
 
 interface TodayAttendanceScreenProps {
   session: TeacherSession;
+  schoolFunctions?: SchoolFunctions;
+  onAnnouncementsLoaded?: (items: AnnouncementItem[]) => void;
 }
 
-export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ session }) => {
+export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
+  session,
+  schoolFunctions = DEFAULT_SCHOOL_FUNCTIONS,
+  onAnnouncementsLoaded,
+}) => {
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [settings, setSettings] = useState<SchoolSettings>({
     school_id: session.schoolId,
@@ -76,70 +97,120 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
   const [applyResultMessage, setApplyResultMessage] = useState<string | null>(null);
   const [cancellingHalfLeave, setCancellingHalfLeave] = useState(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [remarksSummary, setRemarksSummary] = useState<ClassRemarksResult | null>(null);
+  const [showStudentReports, setShowStudentReports] = useState(false);
+  const [leaveSummary, setLeaveSummary] = useState<ClassLeaveApplicationsResult | null>(null);
+  const [showLeaveApplications, setShowLeaveApplications] = useState(false);
 
   // Load school settings, today's attendance, and half leave status
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const attData = await getTodayAttendance({
-        schoolId: session.schoolId,
-        teacherId: session.teacherId,
-        timezone: session.schoolTimezone,
-      });
+      if (schoolFunctions.teacher_attendance) {
+        const attData = await getTodayAttendance({
+          schoolId: session.schoolId,
+          teacherId: session.teacherId,
+          timezone: session.schoolTimezone,
+        });
+
+        if (attData.error) {
+          setErrorMessage(attData.error);
+        } else if (attData.record) {
+          setAttendance(attData.record);
+        } else {
+          setAttendance(null);
+        }
+
+        const halfLeaveRes = await getMyHalfLeave();
+        if (!halfLeaveRes.error && halfLeaveRes.info) {
+          setHalfLeave(halfLeaveRes.info);
+        }
+      } else {
+        setAttendance(null);
+        setHalfLeave(null);
+      }
 
       const schoolData = await getSchoolDetails(session.schoolId);
 
       if (schoolData.settings) {
         setSettings(schoolData.settings);
       }
-
-      if (attData.error) {
-        setErrorMessage(attData.error);
-      } else if (attData.record) {
-        setAttendance(attData.record);
-      } else {
-        setAttendance(null);
-      }
-
-      const halfLeaveRes = await getMyHalfLeave();
-      if (!halfLeaveRes.error && halfLeaveRes.info) {
-        setHalfLeave(halfLeaveRes.info);
-      }
     } catch (err: any) {
       console.warn('Could not load attendance data:', err);
-      setErrorMessage(
-        isConnectionError(err)
-          ? CONNECTION_ERROR_MESSAGE
-          : 'Could not load attendance status. Please check connection.'
-      );
+      if (schoolFunctions.teacher_attendance) {
+        setErrorMessage(
+          isConnectionError(err)
+            ? CONNECTION_ERROR_MESSAGE
+            : 'Could not load attendance status. Please check connection.'
+        );
+      }
     } finally {
       setLoading(false);
       setInitialLoading(false);
     }
-  }, [session.schoolId, session.teacherId, session.schoolTimezone]);
+  }, [session.schoolId, session.teacherId, session.schoolTimezone, schoolFunctions.teacher_attendance]);
 
   const loadAnnouncements = useCallback(async () => {
+    if (!schoolFunctions.announcements) {
+      setAnnouncements([]);
+      onAnnouncementsLoaded?.([]);
+      return;
+    }
     try {
       const pin = session.pin || getStoredSession()?.pin || '';
       if (!session.teacherId || !pin) return;
-      const res = await getMyAnnouncements(session.teacherId, pin);
+      const res = await getMyAnnouncements(session.teacherId, pin, 30);
       setAnnouncements(res.announcements);
+      onAnnouncementsLoaded?.(res.announcements);
     } catch {
       // Silent fallback: never block Today screen on announcement failure
+    }
+  }, [session.teacherId, session.pin, onAnnouncementsLoaded, schoolFunctions.announcements]);
+
+  const loadRemarksSummary = useCallback(async () => {
+    if (!schoolFunctions.monthly_report) {
+      setRemarksSummary(null);
+      return;
+    }
+    try {
+      const pin = session.pin || getStoredSession()?.pin || '';
+      if (!session.teacherId || !pin) return;
+      const month = getTodayDateString(session.schoolTimezone).slice(0, 7);
+      const res = await getMyClassRemarks(session.teacherId, pin, month);
+      if (res.ok) {
+        setRemarksSummary(res);
+      }
+    } catch {
+      // Silent fallback: never block Today screen if remarks summary fails
+    }
+  }, [session.teacherId, session.pin, session.schoolTimezone, schoolFunctions.monthly_report]);
+
+  const loadLeaveSummary = useCallback(async () => {
+    try {
+      const pin = session.pin || getStoredSession()?.pin || '';
+      if (!session.teacherId || !pin) return;
+      const res = await getClassLeaveApplications(session.teacherId, pin);
+      if (res.ok) {
+        setLeaveSummary(res);
+      }
+    } catch {
+      // Silent fallback: never block Today screen if leave applications fail
     }
   }, [session.teacherId, session.pin]);
 
   useEffect(() => {
     loadData();
     loadAnnouncements();
+    loadRemarksSummary();
+    loadLeaveSummary();
     // Poll every 30 seconds to update cutoff status and sync with backend apply_attendance_cutoff()
     const timer = setInterval(() => {
       loadData();
       loadAnnouncements();
     }, 30000);
     return () => clearInterval(timer);
-  }, [loadData, loadAnnouncements]);
+  }, [loadData, loadAnnouncements, loadRemarksSummary, loadLeaveSummary]);
 
   const handleOpenHalfLeavePanel = async () => {
     setHalfLeaveNotice(null);
@@ -332,13 +403,17 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
   }
 
   return (
-    <div className="flex-1 flex flex-col justify-between p-5 pb-8 overflow-y-auto">
+    <div
+      className={`flex-1 flex flex-col p-5 pb-8 overflow-y-auto ${
+        schoolFunctions.teacher_attendance ? 'justify-between' : 'justify-start'
+      }`}
+    >
       <div className="space-y-4">
         {/* Date & School Time Banner */}
         <div className="flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">
-              Today's Attendance
+              {schoolFunctions.teacher_attendance ? "Today's Attendance" : 'Today'}
             </span>
             <h2 className="text-lg font-bold text-[#1D0410] dark:text-white leading-tight">
               {friendlyDate}
@@ -350,6 +425,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
               setHalfLeaveNotice(null);
               loadData();
               void loadAnnouncements();
+              void loadRemarksSummary();
+              void loadLeaveSummary();
             }}
             disabled={loading}
             aria-label="Refresh attendance"
@@ -360,14 +437,15 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
         </div>
 
         {/* Feedback alerts */}
-        {errorMessage && (
+        {schoolFunctions.teacher_attendance && errorMessage && (
           <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        {isFullVacationDay ? (
+        {schoolFunctions.teacher_attendance && (
+        isFullVacationDay ? (
           <div className="mt-2 p-6 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] text-center shadow-sm space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center mx-auto">
               <Sun className="w-6 h-6" />
@@ -678,11 +756,12 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
             )
           )}
           </>
+        )
         )}
       </div>
 
       {/* Saved Status Summary Card */}
-      {!isFullVacationDay && (
+      {schoolFunctions.teacher_attendance && !isFullVacationDay && (
         <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800">
           <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm">
             <div className="flex items-center justify-between mb-2">
@@ -754,43 +833,106 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
         </div>
       )}
 
-      {/* Announcements Section */}
-      {announcements.length > 0 && (
-        <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
-          <div className="flex items-center gap-2 px-1">
-            <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              Announcements
-            </h3>
+      {/* Head-Teacher Leave Applications Card */}
+      {leaveSummary?.ok && leaveSummary.is_head && (() => {
+        const pendingCount = leaveSummary.applications.filter(
+          (a) => a.status === 'pending'
+        ).length;
+        if (pendingCount === 0) return null;
+        return (
+          <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
+            <div className="flex items-center gap-2 px-1">
+              <CalendarClock className="w-4 h-4 text-[#C9A227] shrink-0" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                Leave Applications
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowLeaveApplications(true)}
+              className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+            >
+              <span className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                {pendingCount} pending {pendingCount === 1 ? 'application' : 'applications'}
+              </span>
+              <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+            </button>
           </div>
-          <div className="space-y-2.5">
-            {announcements.map((item) => (
-              <div
-                key={item.id}
-                className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  {item.title && (
-                    <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
-                      {item.title}
-                    </h4>
-                  )}
-                  {item.created_at && (
-                    <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
-                      {formatAnnouncementDate(item.created_at, session.schoolTimezone)}
-                    </span>
+        );
+      })()}
+
+      {/* Head-Teacher Student Reports Card */}
+      {schoolFunctions.monthly_report && remarksSummary?.ok && remarksSummary.is_head && (() => {
+        const totalStudents = remarksSummary.students.length;
+        const doneStudents = remarksSummary.students.filter(
+          (s) => Boolean(s.remark && s.remark.trim().length > 0)
+        ).length;
+        return (
+          <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
+            <div className="flex items-center gap-2 px-1">
+              <ClipboardEdit className="w-4 h-4 text-[#C9A227] shrink-0" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                Student Reports
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowStudentReports(true)}
+              className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+            >
+              <span className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                Write monthly reports — {doneStudents} of {totalStudents} done
+              </span>
+              <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Announcements Section (today only) */}
+      {(() => {
+        if (!schoolFunctions.announcements) return null;
+        const todayAnnouncements = announcements.filter((item) =>
+          isAnnouncementFromToday(item.created_at)
+        );
+        if (todayAnnouncements.length === 0) return null;
+        return (
+          <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
+            <div className="flex items-center gap-2 px-1">
+              <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                Announcements
+              </h3>
+            </div>
+            <div className="space-y-2.5">
+              {todayAnnouncements.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    {item.title && (
+                      <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                        {item.title}
+                      </h4>
+                    )}
+                    {item.created_at && (
+                      <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                        {formatAnnouncementDate(item.created_at, session.schoolTimezone)}
+                      </span>
+                    )}
+                  </div>
+                  {item.body && (
+                    <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line">
+                      {item.body}
+                    </p>
                   )}
                 </div>
-                {item.body && (
-                  <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line">
-                    {item.body}
-                  </p>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Half Leave Panel Modal */}
       {showHalfLeavePanel && (
@@ -912,6 +1054,44 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({ se
             </div>
           </div>
         </div>
+      )}
+      {/* Student Reports Screen */}
+      {schoolFunctions.monthly_report && showStudentReports && (
+        <StudentReportsModal
+          teacherId={session.teacherId}
+          pin={session.pin || getStoredSession()?.pin || ''}
+          currentMonth={todayDateStr.slice(0, 7)}
+          initialData={remarksSummary}
+          onRemarksUpdated={(updatedMonth: string, updatedStudents: ClassRemarkStudent[]) => {
+            if (updatedMonth === todayDateStr.slice(0, 7)) {
+              setRemarksSummary((prev) =>
+                prev ? { ...prev, students: updatedStudents } : prev
+              );
+            }
+          }}
+          onClose={() => {
+            setShowStudentReports(false);
+            void loadRemarksSummary();
+          }}
+        />
+      )}
+
+      {/* Head-Teacher Leave Applications Modal */}
+      {showLeaveApplications && leaveSummary?.ok && (
+        <ClassLeaveApplicationsModal
+          teacherId={session.teacherId}
+          pin={session.pin || getStoredSession()?.pin || ''}
+          applications={leaveSummary.applications}
+          onApplicationsUpdated={(updated: ClassLeaveApplication[]) => {
+            setLeaveSummary((prev) =>
+              prev ? { ...prev, applications: updated } : prev
+            );
+          }}
+          onClose={() => {
+            setShowLeaveApplications(false);
+            void loadLeaveSummary();
+          }}
+        />
       )}
     </div>
   );

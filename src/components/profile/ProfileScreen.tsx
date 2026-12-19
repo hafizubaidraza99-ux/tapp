@@ -13,15 +13,17 @@ import {
 } from 'lucide-react';
 import { TeacherSession } from '../../types';
 import { clearSession, changeTeacherPin } from '../../services/authService';
+import { updateSavedTeacherPin } from '../../services/accountService';
 import { requestAndRegisterPushToken, disablePushNotifications } from '../../services/pushService';
 import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
 
 interface ProfileScreenProps {
   session: TeacherSession;
   onLogout: () => void;
+  onPinChanged?: (newPin: string) => void;
 }
 
-export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout }) => {
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout, onPinChanged }) => {
   const [showPinModal, setShowPinModal] = useState(false);
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -127,6 +129,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout 
           text: result.error || 'Failed to update PIN. Please verify your current PIN.',
         });
       } else {
+        updateSavedTeacherPin(session.teacherId, newPin);
+        if (onPinChanged) {
+          onPinChanged(newPin);
+        }
         setPinMessage({ type: 'success', text: 'PIN updated securely.' });
         setTimeout(() => {
           setShowPinModal(false);
