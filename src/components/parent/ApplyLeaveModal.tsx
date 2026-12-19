@@ -141,9 +141,32 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
     void loadApplications();
   }, [loadApplications]);
 
+  const selectedChild = childrenList.find((c) => c.student_id === selectedStudentId);
+
   const dayCount = computeInclusiveDays(fromDate, toDate);
   const hasBadDates = dayCount === -1;
   const exceedsMaxDays = Boolean(maxDays > 0 && dayCount !== null && dayCount > maxDays);
+
+  const hasOverlappingLeave = Boolean(
+    selectedChild &&
+      /^\d{4}-\d{2}-\d{2}$/.test(fromDate) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(toDate) &&
+      !hasBadDates &&
+      applications.some((app) => {
+        if (app.status !== 'pending' && app.status !== 'approved') return false;
+        const appFrom = (app.from_date || '').slice(0, 10);
+        const appTo = (app.to_date || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(appFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(appTo)) {
+          return false;
+        }
+        const sameChild = app.student_id
+          ? app.student_id === selectedChild.student_id
+          : app.student_name.trim().toLowerCase() ===
+            selectedChild.student_name.trim().toLowerCase();
+        if (!sameChild) return false;
+        return fromDate <= appTo && toDate >= appFrom;
+      })
+  );
 
   const handleFromDateChange = (val: string) => {
     setFromDate(val);
@@ -182,6 +205,11 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
       return;
     }
 
+    if (hasOverlappingLeave) {
+      setFormError('You already applied for leave on these dates.');
+      return;
+    }
+
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
       setFormError('Please write a reason for the leave.');
@@ -211,6 +239,9 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
         if (res.errorCode === 'too_many_days' && res.max_days) {
           setMaxDays(res.max_days);
           setFormError(`Maximum ${res.max_days} days allowed.`);
+        } else if (res.errorCode === 'already_applied') {
+          setFormError('You already applied for leave on these dates.');
+          void loadApplications();
         } else {
           setFormError(res.error || 'Could not send your application. Please try again.');
         }
@@ -221,8 +252,6 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
       setSubmitting(false);
     }
   };
-
-  const selectedChild = childrenList.find((c) => c.student_id === selectedStudentId);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -389,15 +418,25 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
               </div>
             )}
 
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={submitting || !selectedStudentId}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 ios-active"
-            >
-              <Send className="w-4 h-4 shrink-0" />
-              <span>{submitting ? 'Sending...' : 'Send'}</span>
-            </button>
+            {/* Duplicate Leave Guard Message */}
+            {hasOverlappingLeave && !formSuccess && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>You already applied for leave on these dates.</span>
+              </div>
+            )}
+
+            {/* Submit Button (hidden when overlapping pending/approved leave exists) */}
+            {!hasOverlappingLeave && (
+              <button
+                type="submit"
+                disabled={submitting || !selectedStudentId}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 ios-active"
+              >
+                <Send className="w-4 h-4 shrink-0" />
+                <span>{submitting ? 'Sending...' : 'Send'}</span>
+              </button>
+            )}
           </form>
 
           {/* My Applications List */}

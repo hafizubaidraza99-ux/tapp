@@ -931,8 +931,10 @@ export async function getMyLeaveApplications(
       const decidedAtRaw = item.decided_at ?? item.updated_at;
       const status =
         item.auto_approved === true ? 'approved' : normalizeLeaveStatus(item.status);
+      const rawStudentId = item.student_id ? String(item.student_id).trim() : '';
       applications.push({
         id,
+        student_id: rawStudentId || null,
         student_name: String(item.student_name ?? 'Student').trim() || 'Student',
         from_date: String(item.from_date ?? '').trim().slice(0, 10),
         to_date: String(item.to_date ?? '').trim().slice(0, 10),
@@ -1046,6 +1048,13 @@ export async function applyStudentLeave(params: {
         ok: false,
         errorCode,
         error: 'Please check the From and To dates.',
+      };
+    }
+    if (errorCode === 'already_applied') {
+      return {
+        ok: false,
+        errorCode,
+        error: 'You already applied for leave on these dates.',
       };
     }
     if (errorCode === 'not_your_child') {

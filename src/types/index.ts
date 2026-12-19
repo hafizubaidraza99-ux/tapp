@@ -280,6 +280,7 @@ export type LeaveApplicationStatus = 'pending' | 'approved' | 'rejected';
 
 export interface ParentLeaveApplication {
   id: string;
+  student_id?: string | null;
   student_name: string;
   from_date: string;
   to_date: string;
