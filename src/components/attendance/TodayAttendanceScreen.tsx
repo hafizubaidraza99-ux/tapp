@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   CheckCircle2,
   XCircle,
@@ -14,6 +14,7 @@ import {
   Megaphone,
   ClipboardEdit,
   ChevronRight,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   TeacherSession,
@@ -26,6 +27,8 @@ import {
   ClassRemarksResult,
   ClassRemarkStudent,
   DEFAULT_SCHOOL_FUNCTIONS,
+  IncomingTransferRequest,
+  OutgoingTransferRequest,
   SchoolFunctions,
 } from '../../types';
 import { getTodayAttendance, submitTodayAttendance } from '../../services/attendanceService';
@@ -34,10 +37,12 @@ import {
   getMyAnnouncements,
   getMyClassRemarks,
   getClassLeaveApplications,
+  getMyTransferRequests,
 } from '../../services/teacherService';
 import { getStoredSession } from '../../services/authService';
 import { StudentReportsModal } from './StudentReportsModal';
 import { ClassLeaveApplicationsModal } from './ClassLeaveApplicationsModal';
+import { PeriodTransferModal } from '../timetable/PeriodTransferModal';
 import {
   getMyHalfLeave,
   getMyHalfLeavePeriods,
@@ -58,11 +63,35 @@ import {
   getTodayDateString,
 } from '../../utils/dateUtils';
 
+const TODAY_RPC_TIMEOUT_MS = 10000;
+
+function withTimeout<T>(promise: Promise<T>, rpcName: string, timeoutMs = TODAY_RPC_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Request timed out (${rpcName}). Please try again.`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 interface TodayAttendanceScreenProps {
   session: TeacherSession;
   schoolFunctions?: SchoolFunctions;
   onAnnouncementsLoaded?: (items: AnnouncementItem[]) => void;
   onLeaveApplicationsLoaded?: (isHead: boolean, apps: ClassLeaveApplication[]) => void;
+  onTransferRequestsLoaded?: (
+    incoming: IncomingTransferRequest[],
+    outgoing: OutgoingTransferRequest[]
+  ) => void;
 }
 
 export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
@@ -70,6 +99,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   schoolFunctions = DEFAULT_SCHOOL_FUNCTIONS,
   onAnnouncementsLoaded,
   onLeaveApplicationsLoaded,
+  onTransferRequestsLoaded,
 }) => {
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [settings, setSettings] = useState<SchoolSettings>({
@@ -100,43 +130,93 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   const [cancellingHalfLeave, setCancellingHalfLeave] = useState(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [remarksSummary, setRemarksSummary] = useState<ClassRemarksResult | null>(null);
+  const [remarksLoading, setRemarksLoading] = useState<boolean>(false);
+  const [remarksError, setRemarksError] = useState<string | null>(null);
   const [showStudentReports, setShowStudentReports] = useState(false);
   const [leaveSummary, setLeaveSummary] = useState<ClassLeaveApplicationsResult | null>(null);
   const [showLeaveApplications, setShowLeaveApplications] = useState(false);
+  const [pendingTransferCount, setPendingTransferCount] = useState(0);
+  const [showPeriodTransfer, setShowPeriodTransfer] = useState(false);
+
+  const onAnnouncementsLoadedRef = useRef(onAnnouncementsLoaded);
+  const onLeaveApplicationsLoadedRef = useRef(onLeaveApplicationsLoaded);
+  const onTransferRequestsLoadedRef = useRef(onTransferRequestsLoaded);
+  useEffect(() => {
+    onAnnouncementsLoadedRef.current = onAnnouncementsLoaded;
+  }, [onAnnouncementsLoaded]);
+  useEffect(() => {
+    onLeaveApplicationsLoadedRef.current = onLeaveApplicationsLoaded;
+  }, [onLeaveApplicationsLoaded]);
+  useEffect(() => {
+    onTransferRequestsLoadedRef.current = onTransferRequestsLoaded;
+  }, [onTransferRequestsLoaded]);
+
+  // Reset per-account states cleanly when switching accounts
+  useEffect(() => {
+    setAttendance(null);
+    setHalfLeave(null);
+    setHalfLeaveNotice(null);
+    setShowHalfLeavePanel(false);
+    setPanelInfo(null);
+    setPanelPeriods([]);
+    setPanelError(null);
+    setApplyResultMessage(null);
+    setAnnouncements([]);
+    setRemarksSummary(null);
+    setRemarksLoading(false);
+    setRemarksError(null);
+    setShowStudentReports(false);
+    setLeaveSummary(null);
+    setShowLeaveApplications(false);
+    setPendingTransferCount(0);
+    setShowPeriodTransfer(false);
+  }, [session.teacherId]);
 
   // Load school settings, today's attendance, and half leave status
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
+      const [attSettled, halfLeaveSettled, schoolSettled] = await Promise.allSettled([
+        schoolFunctions.teacher_attendance
+          ? withTimeout(
+              getTodayAttendance({
+                schoolId: session.schoolId,
+                teacherId: session.teacherId,
+                timezone: session.schoolTimezone,
+              }),
+              'get_today_attendance'
+            )
+          : Promise.resolve(null),
+        withTimeout(getMyHalfLeave(), 'get_my_half_leave'),
+        withTimeout(getSchoolDetails(session.schoolId), 'get_school_details'),
+      ]);
+
       if (schoolFunctions.teacher_attendance) {
-        const attData = await getTodayAttendance({
-          schoolId: session.schoolId,
-          teacherId: session.teacherId,
-          timezone: session.schoolTimezone,
-        });
-
-        if (attData.error) {
-          setErrorMessage(attData.error);
-        } else if (attData.record) {
-          setAttendance(attData.record);
-        } else {
-          setAttendance(null);
-        }
-
-        const halfLeaveRes = await getMyHalfLeave();
-        if (!halfLeaveRes.error && halfLeaveRes.info) {
-          setHalfLeave(halfLeaveRes.info);
+        if (attSettled.status === 'fulfilled' && attSettled.value) {
+          if (attSettled.value.error) {
+            setErrorMessage(attSettled.value.error);
+          } else if (attSettled.value.record) {
+            setAttendance(attSettled.value.record);
+          } else {
+            setAttendance(null);
+          }
+        } else if (attSettled.status === 'rejected') {
+          setErrorMessage(
+            attSettled.reason?.message ||
+              'Could not load attendance status. Please check connection.'
+          );
         }
       } else {
         setAttendance(null);
-        setHalfLeave(null);
       }
 
-      const schoolData = await getSchoolDetails(session.schoolId);
+      if (halfLeaveSettled.status === 'fulfilled' && !halfLeaveSettled.value.error && halfLeaveSettled.value.info) {
+        setHalfLeave(halfLeaveSettled.value.info);
+      }
 
-      if (schoolData.settings) {
-        setSettings(schoolData.settings);
+      if (schoolSettled.status === 'fulfilled' && schoolSettled.value.settings) {
+        setSettings(schoolSettled.value.settings);
       }
     } catch (err: any) {
       console.warn('Could not load attendance data:', err);
@@ -156,64 +236,126 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   const loadAnnouncements = useCallback(async () => {
     if (!schoolFunctions.announcements) {
       setAnnouncements([]);
-      onAnnouncementsLoaded?.([]);
+      onAnnouncementsLoadedRef.current?.([]);
       return;
     }
     try {
       const pin = session.pin || getStoredSession()?.pin || '';
       if (!session.teacherId || !pin) return;
-      const res = await getMyAnnouncements(session.teacherId, pin, 30);
+      const res = await withTimeout(
+        getMyAnnouncements(session.teacherId, pin, 30),
+        'get_my_announcements'
+      );
       setAnnouncements(res.announcements);
-      onAnnouncementsLoaded?.(res.announcements);
+      onAnnouncementsLoadedRef.current?.(res.announcements);
     } catch {
       // Silent fallback: never block Today screen on announcement failure
     }
-  }, [session.teacherId, session.pin, onAnnouncementsLoaded, schoolFunctions.announcements]);
+  }, [session.teacherId, session.pin, schoolFunctions.announcements]);
 
   const loadRemarksSummary = useCallback(async () => {
     if (!schoolFunctions.monthly_report) {
       setRemarksSummary(null);
+      setRemarksError(null);
+      setRemarksLoading(false);
       return;
     }
+    const pin = session.pin || getStoredSession()?.pin || '';
+    if (!session.teacherId || !pin) {
+      setRemarksSummary(null);
+      setRemarksError('Please sign in again to load student reports (get_my_class_remarks).');
+      setRemarksLoading(false);
+      return;
+    }
+    setRemarksLoading(true);
+    setRemarksError(null);
     try {
-      const pin = session.pin || getStoredSession()?.pin || '';
-      if (!session.teacherId || !pin) return;
       const month = getTodayDateString(session.schoolTimezone).slice(0, 7);
-      const res = await getMyClassRemarks(session.teacherId, pin, month);
+      const res = await withTimeout(
+        getMyClassRemarks(session.teacherId, pin, month),
+        'get_my_class_remarks'
+      );
       if (res.ok) {
         setRemarksSummary(res);
+        setRemarksError(null);
+      } else {
+        setRemarksSummary(null);
+        setRemarksError(
+          res.error || 'Could not load student reports (get_my_class_remarks). Please try again.'
+        );
       }
-    } catch {
-      // Silent fallback: never block Today screen if remarks summary fails
+    } catch (err: any) {
+      setRemarksSummary(null);
+      setRemarksError(
+        err?.message || 'Could not load student reports (get_my_class_remarks). Please try again.'
+      );
+    } finally {
+      setRemarksLoading(false);
     }
   }, [session.teacherId, session.pin, session.schoolTimezone, schoolFunctions.monthly_report]);
+
+  const currentMonthStr = getTodayDateString(session.schoolTimezone).slice(0, 7);
+  const handleRemarksUpdated = useCallback(
+    (updatedMonth: string, updatedStudents: ClassRemarkStudent[]) => {
+      if (updatedMonth === currentMonthStr) {
+        setRemarksSummary((prev) =>
+          prev ? { ...prev, students: updatedStudents } : prev
+        );
+      }
+    },
+    [currentMonthStr]
+  );
 
   const loadLeaveSummary = useCallback(async () => {
     try {
       const pin = session.pin || getStoredSession()?.pin || '';
       if (!session.teacherId || !pin) return;
-      const res = await getClassLeaveApplications(session.teacherId, pin);
+      const res = await withTimeout(
+        getClassLeaveApplications(session.teacherId, pin),
+        'get_class_leave_applications'
+      );
       if (res.ok) {
         setLeaveSummary(res);
-        onLeaveApplicationsLoaded?.(res.is_head, res.applications);
+        onLeaveApplicationsLoadedRef.current?.(res.is_head, res.applications);
       }
     } catch {
       // Silent fallback: never block Today screen if leave applications fail
     }
-  }, [session.teacherId, session.pin, onLeaveApplicationsLoaded]);
+  }, [session.teacherId, session.pin]);
+
+  const loadTransferSummary = useCallback(async () => {
+    try {
+      const pin = session.pin || getStoredSession()?.pin || '';
+      if (!session.teacherId || !pin) return;
+      const res = await withTimeout(
+        getMyTransferRequests(session.teacherId, pin),
+        'get_my_transfer_requests'
+      );
+      if (res.ok) {
+        const pendingCount = res.incoming.filter((r) => r.status === 'pending').length;
+        setPendingTransferCount(pendingCount);
+        onTransferRequestsLoadedRef.current?.(res.incoming, res.outgoing);
+      }
+    } catch {
+      // Silent fallback: never block Today screen if transfer requests fail
+    }
+  }, [session.teacherId, session.pin]);
 
   useEffect(() => {
-    loadData();
-    loadAnnouncements();
-    loadRemarksSummary();
-    loadLeaveSummary();
+    void Promise.allSettled([
+      loadData(),
+      loadAnnouncements(),
+      loadRemarksSummary(),
+      loadLeaveSummary(),
+      loadTransferSummary(),
+    ]);
     // Poll every 30 seconds to update cutoff status and sync with backend apply_attendance_cutoff()
     const timer = setInterval(() => {
-      loadData();
-      loadAnnouncements();
+      void loadData();
+      void loadAnnouncements();
     }, 30000);
     return () => clearInterval(timer);
-  }, [loadData, loadAnnouncements, loadRemarksSummary, loadLeaveSummary]);
+  }, [loadData, loadAnnouncements, loadRemarksSummary, loadLeaveSummary, loadTransferSummary]);
 
   const handleOpenHalfLeavePanel = async () => {
     setHalfLeaveNotice(null);
@@ -222,19 +364,36 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setShowHalfLeavePanel(true);
     setPanelLoading(true);
     try {
-      const [infoRes, periodsRes] = await Promise.all([
-        getMyHalfLeave(),
-        getMyHalfLeavePeriods(),
+      const [infoSettled, periodsSettled] = await Promise.allSettled([
+        withTimeout(getMyHalfLeave(), 'get_my_half_leave'),
+        withTimeout(getMyHalfLeavePeriods(), 'get_my_half_leave_periods'),
       ]);
-      if (infoRes.error) {
-        setPanelError(infoRes.error);
+      if (infoSettled.status === 'fulfilled') {
+        if (infoSettled.value.error) {
+          setPanelError(infoSettled.value.error);
+        } else {
+          setPanelInfo(infoSettled.value.info);
+          if (infoSettled.value.info) {
+            setHalfLeave(infoSettled.value.info);
+          }
+        }
       } else {
-        setPanelInfo(infoRes.info);
+        setPanelError(
+          infoSettled.reason?.message ||
+            'Could not load half leave status (get_my_half_leave). Please try again.'
+        );
       }
-      if (periodsRes.error && !infoRes.error) {
-        setPanelError(periodsRes.error);
-      } else {
-        setPanelPeriods(periodsRes.periods);
+      if (periodsSettled.status === 'fulfilled') {
+        if (periodsSettled.value.error && infoSettled.status === 'fulfilled' && !infoSettled.value.error) {
+          setPanelError(periodsSettled.value.error);
+        } else {
+          setPanelPeriods(periodsSettled.value.periods);
+        }
+      } else if (infoSettled.status === 'fulfilled' && !infoSettled.value.error) {
+        setPanelError(
+          periodsSettled.reason?.message ||
+            'Could not load remaining periods (get_my_half_leave_periods). Please try again.'
+        );
       }
     } catch {
       setPanelError('Could not load half leave details. Please try again.');
@@ -430,6 +589,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               void loadAnnouncements();
               void loadRemarksSummary();
               void loadLeaveSummary();
+              void loadTransferSummary();
             }}
             disabled={loading}
             aria-label="Refresh attendance"
@@ -684,80 +844,6 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             <span>{halfLeaveNotice.text}</span>
           </div>
         )}
-
-        {/* Half Leave Section: Status Card OR Half Leave Button */}
-        {halfLeave?.status && halfLeave.status !== 'cancelled' ? (
-          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-3">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
-                <CalendarClock className="w-5 h-5" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 mb-0.5 flex items-center gap-1.5">
-                  <span>Half Leave</span>
-                  {halfLeave.status === 'pending' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  )}
-                  {halfLeave.status === 'rejected' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  )}
-                  {(halfLeave.status === 'applied' || halfLeave.status === 'approved') && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  )}
-                </p>
-                <p className="text-sm font-semibold text-[#1D0410] dark:text-white leading-snug">
-                  {(halfLeave.status === 'applied' || halfLeave.status === 'approved') &&
-                    `You are on half leave from Period ${halfLeave.fromPeriod ?? ''}.`}
-                  {halfLeave.status === 'pending' &&
-                    `Half leave from Period ${halfLeave.fromPeriod ?? ''} — waiting for your principal's approval.`}
-                  {halfLeave.status === 'rejected' && 'Your half leave was not approved.'}
-                </p>
-              </div>
-            </div>
-
-            {halfLeave.canCancel && (
-              <button
-                type="button"
-                onClick={handleCancelHalfLeave}
-                disabled={cancellingHalfLeave}
-                className="w-full h-11 rounded-xl bg-white dark:bg-[#1D0410] hover:bg-neutral-100 dark:hover:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white font-semibold text-xs flex items-center justify-center transition-colors disabled:opacity-50 min-h-[44px]"
-              >
-                {cancellingHalfLeave ? 'Cancelling...' : 'Cancel Half Leave'}
-              </button>
-            )}
-          </div>
-        ) : (
-          (currentStatus === 'present' || currentStatus === 'late') && (
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                disabled={!halfLeave?.inSchoolTime}
-                onClick={handleOpenHalfLeavePanel}
-                className={`w-full min-h-[48px] px-4 rounded-2xl border font-semibold text-sm flex items-center justify-center gap-2 transition-all ${
-                  halfLeave?.inSchoolTime
-                    ? 'bg-[#1D0410] dark:bg-white border-[#FFFFFF] text-white dark:text-[#1D0410] hover:bg-[#2A0719] dark:hover:bg-neutral-100 shadow-sm active:scale-[0.98] ios-active'
-                    : 'bg-neutral-100 dark:bg-[#2A0719] border-neutral-200 dark:border-neutral-800 text-neutral-400 dark:text-neutral-500 cursor-not-allowed'
-                }`}
-              >
-                <CalendarClock
-                  className={`w-4 h-4 ${
-                    halfLeave?.inSchoolTime
-                      ? 'text-white dark:text-[#1D0410]'
-                      : 'text-neutral-400 dark:text-neutral-500'
-                  }`}
-                />
-                <span>Half Leave</span>
-              </button>
-              {halfLeave !== null && (
-                <p className="text-[11px] text-center text-neutral-500 dark:text-neutral-400">
-                  {halfLeave.inSchoolTime
-                    ? 'Hands over your periods from the current period onwards.'
-                    : 'Half Leave is available during school hours.'}
-                </p>
-              )}
-              </div>
-            )
-          )}
           </>
         )
         )}
@@ -836,6 +922,103 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         </div>
       )}
 
+      {/* Always-visible Half Leave Card */}
+      <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
+        <div className="flex items-center gap-2 px-1">
+          <CalendarClock className="w-4 h-4 text-[#C9A227] shrink-0" />
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Half Leave
+          </h3>
+        </div>
+
+        {halfLeave?.status && halfLeave.status !== 'cancelled' ? (
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug flex items-center gap-2">
+                  {halfLeave.status === 'pending' && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                  )}
+                  {halfLeave.status === 'rejected' && (
+                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                  )}
+                  {(halfLeave.status === 'applied' || halfLeave.status === 'approved') && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  )}
+                  <span>
+                    {(halfLeave.status === 'applied' || halfLeave.status === 'approved') &&
+                      `On half leave from Period ${halfLeave.fromPeriod ?? ''}`}
+                    {halfLeave.status === 'pending' &&
+                      `Pending approval from Period ${halfLeave.fromPeriod ?? ''}`}
+                    {halfLeave.status === 'rejected' && 'Half leave was not approved'}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenHalfLeavePanel}
+                className="min-h-[36px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-xs font-semibold text-[#1D0410] dark:text-white shrink-0"
+              >
+                Details
+              </button>
+            </div>
+
+            {halfLeave.canCancel && (
+              <button
+                type="button"
+                onClick={handleCancelHalfLeave}
+                disabled={cancellingHalfLeave}
+                className="w-full h-11 rounded-xl bg-white dark:bg-[#1D0410] hover:bg-neutral-100 dark:hover:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white font-semibold text-xs flex items-center justify-center transition-colors disabled:opacity-50 min-h-[44px]"
+              >
+                {cancellingHalfLeave ? 'Cancelling...' : 'Cancel Half Leave'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={handleOpenHalfLeavePanel}
+            className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                Request Half Leave
+              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                {currentStatus === 'present' || currentStatus === 'late'
+                  ? halfLeave?.inSchoolTime
+                    ? 'Hand over your remaining periods today'
+                    : 'Available during school hours'
+                  : 'Available after check-in on a school day'}
+              </p>
+            </div>
+            <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+          </button>
+        )}
+      </div>
+
+      {/* Period Transfer Card */}
+      <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
+        <div className="flex items-center gap-2 px-1">
+          <ArrowLeftRight className="w-4 h-4 text-[#C9A227] shrink-0" />
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Period Transfer
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowPeriodTransfer(true)}
+          className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+        >
+          <span className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+            {pendingTransferCount > 0
+              ? `${pendingTransferCount} pending ${pendingTransferCount === 1 ? 'request' : 'requests'}`
+              : 'Transfer a period or view requests'}
+          </span>
+          <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+        </button>
+      </div>
+
       {/* Head-Teacher Leave Applications Card */}
       {leaveSummary?.ok && leaveSummary.is_head && (() => {
         const pendingCount = leaveSummary.applications.filter(
@@ -864,33 +1047,83 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         );
       })()}
 
-      {/* Head-Teacher Student Reports Card */}
-      {schoolFunctions.monthly_report && remarksSummary?.ok && remarksSummary.is_head && (() => {
-        const totalStudents = remarksSummary.students.length;
-        const doneStudents = remarksSummary.students.filter(
-          (s) => Boolean(s.remark && s.remark.trim().length > 0)
-        ).length;
-        return (
-          <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
-            <div className="flex items-center gap-2 px-1">
-              <ClipboardEdit className="w-4 h-4 text-[#C9A227] shrink-0" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                Student Reports
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowStudentReports(true)}
-              className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
-            >
-              <span className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
-                Write monthly reports — {doneStudents} of {totalStudents} done
-              </span>
-              <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
-            </button>
+      {/* Student Reports / Teacher Remark Card (always visible when monthly_report is enabled) */}
+      {schoolFunctions.monthly_report && (
+        <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
+          <div className="flex items-center gap-2 px-1">
+            <ClipboardEdit className="w-4 h-4 text-[#C9A227] shrink-0" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+              Student Reports
+            </h3>
           </div>
-        );
-      })()}
+
+          {remarksLoading && !remarksSummary ? (
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-2.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+              <span>Loading student reports...</span>
+            </div>
+          ) : remarksError ? (
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 shadow-sm flex items-center justify-between gap-3 text-xs text-neutral-800 dark:text-neutral-200">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{remarksError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadRemarksSummary()}
+                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          ) : remarksSummary?.ok && !remarksSummary.is_head ? (
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm">
+              <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                You are not a head teacher, so remarks are not available.
+              </p>
+            </div>
+          ) : remarksSummary?.ok && remarksSummary.is_head ? (
+            (() => {
+              const totalStudents = remarksSummary.students.length;
+              const doneStudents = remarksSummary.students.filter(
+                (s) => Boolean(s.remark && s.remark.trim().length > 0)
+              ).length;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setShowStudentReports(true)}
+                  className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                      Write monthly reports — {doneStudents} of {totalStudents} done
+                    </p>
+                    {remarksSummary.class_name && (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
+                        {remarksSummary.class_name}
+                      </p>
+                    )}
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                </button>
+              );
+            })()
+          ) : (
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
+                Could not check your class remarks.
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadRemarksSummary()}
+                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Announcements Section (today only) */}
       {(() => {
@@ -957,6 +1190,38 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+              {halfLeave?.status && halfLeave.status !== 'cancelled' && (
+                <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    Today&apos;s Status
+                  </p>
+                  <p className="text-sm font-semibold text-[#1D0410] dark:text-white leading-snug">
+                    {(halfLeave.status === 'applied' || halfLeave.status === 'approved') &&
+                      `You are on half leave from Period ${halfLeave.fromPeriod ?? ''}.`}
+                    {halfLeave.status === 'pending' &&
+                      `Half leave from Period ${halfLeave.fromPeriod ?? ''} — waiting for your principal's approval.`}
+                    {halfLeave.status === 'rejected' && 'Your half leave was not approved.'}
+                  </p>
+                  {halfLeave.canCancel && (
+                    <button
+                      type="button"
+                      onClick={handleCancelHalfLeave}
+                      disabled={cancellingHalfLeave}
+                      className="w-full min-h-[44px] h-11 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      {cancellingHalfLeave ? 'Cancelling...' : 'Cancel Half Leave'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {(isFullVacationDay || (currentStatus !== 'present' && currentStatus !== 'late')) &&
+                (!halfLeave?.status || halfLeave.status === 'cancelled') && (
+                  <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                    Half leave can be requested after you check in as Present or Late on a school day.
+                  </div>
+                )}
+
               {panelLoading && (
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 py-4 text-center">
                   Checking your remaining periods...
@@ -970,7 +1235,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 </div>
               )}
 
-              {!panelLoading && !panelError && panelInfo && (
+              {!panelLoading && !panelError && panelInfo && !isFullVacationDay && (currentStatus === 'present' || currentStatus === 'late') && (
                 <>
                   {panelInfo.dayOver ? (
                     <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
@@ -1042,6 +1307,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               </button>
               {!panelLoading &&
                 !panelError &&
+                !isFullVacationDay &&
+                (currentStatus === 'present' || currentStatus === 'late') &&
                 panelInfo &&
                 !panelInfo.dayOver &&
                 panelPeriods.length > 0 && (
@@ -1063,15 +1330,9 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         <StudentReportsModal
           teacherId={session.teacherId}
           pin={session.pin || getStoredSession()?.pin || ''}
-          currentMonth={todayDateStr.slice(0, 7)}
+          currentMonth={currentMonthStr}
           initialData={remarksSummary}
-          onRemarksUpdated={(updatedMonth: string, updatedStudents: ClassRemarkStudent[]) => {
-            if (updatedMonth === todayDateStr.slice(0, 7)) {
-              setRemarksSummary((prev) =>
-                prev ? { ...prev, students: updatedStudents } : prev
-              );
-            }
-          }}
+          onRemarksUpdated={handleRemarksUpdated}
           onClose={() => {
             setShowStudentReports(false);
             void loadRemarksSummary();
@@ -1094,6 +1355,25 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
           onClose={() => {
             setShowLeaveApplications(false);
             void loadLeaveSummary();
+          }}
+        />
+      )}
+
+      {/* Period Transfer Modal */}
+      {showPeriodTransfer && (
+        <PeriodTransferModal
+          teacherId={session.teacherId}
+          pin={session.pin || getStoredSession()?.pin || ''}
+          schoolTimezone={session.schoolTimezone}
+          onRequestsUpdated={(updatedIncoming, updatedOutgoing) => {
+            setPendingTransferCount(
+              updatedIncoming.filter((r) => r.status === 'pending').length
+            );
+            onTransferRequestsLoaded?.(updatedIncoming, updatedOutgoing);
+          }}
+          onClose={() => {
+            setShowPeriodTransfer(false);
+            void loadTransferSummary();
           }}
         />
       )}

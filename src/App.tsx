@@ -13,11 +13,14 @@ import { TodayAttendanceScreen } from './components/attendance/TodayAttendanceSc
 import { TimetableScreen } from './components/timetable/TimetableScreen';
 import { HistoryScreen } from './components/history/HistoryScreen';
 import { ProfileScreen } from './components/profile/ProfileScreen';
+import { ChatScreen } from './components/chat/ChatScreen';
 import { SupabaseMissingBanner } from './components/common/SupabaseMissingBanner';
 import {
   AnnouncementItem,
   ClassLeaveApplication,
   DEFAULT_SCHOOL_FUNCTIONS,
+  IncomingTransferRequest,
+  OutgoingTransferRequest,
   ParentSession,
   SavedAccount,
   SchoolFunctions,
@@ -32,7 +35,12 @@ import {
   getStoredSession,
   saveSession,
 } from './services/authService';
-import { getMyAnnouncements, getClassLeaveApplications } from './services/teacherService';
+import {
+  getMyAnnouncements,
+  getClassLeaveApplications,
+  getMyTransferRequests,
+} from './services/teacherService';
+import { getChats, getTotalUnreadCount } from './services/chatService';
 import { getCachedSchoolFunctions, getSchoolFunctions } from './services/schoolService';
 import {
   clearParentSession,
@@ -68,6 +76,7 @@ import {
   getSeenTimestampForAnnouncements,
   mergeNotificationsNewestFirst,
   buildTeacherLeaveNotificationItems,
+  buildTeacherTransferNotificationItems,
 } from './utils/dateUtils';
 
 // TEMPORARY PREVIEW BYPASS:
@@ -120,6 +129,8 @@ export default function App() {
   const [showNotificationModal, setShowNotificationModal] = useState<boolean>(false);
   const [teacherAnnouncements, setTeacherAnnouncements] = useState<AnnouncementItem[]>([]);
   const [teacherLeaveNotifs, setTeacherLeaveNotifs] = useState<AnnouncementItem[]>([]);
+  const [teacherTransferNotifs, setTeacherTransferNotifs] = useState<AnnouncementItem[]>([]);
+  const [teacherChatUnread, setTeacherChatUnread] = useState<number>(0);
   const [loadingTeacherAnnouncements, setLoadingTeacherAnnouncements] = useState<boolean>(false);
   const [showTeacherNotifications, setShowTeacherNotifications] = useState<boolean>(false);
   const [teacherNotifLastSeen, setTeacherNotifLastSeen] = useState<string | null>(null);
@@ -293,10 +304,54 @@ export default function App() {
     }
   }, [role, activeSession?.teacherId, activeSession?.pin, schoolFunctions.announcements]);
 
+  const loadTeacherTransferNotifications = useCallback(async () => {
+    if (role !== 'teacher' || !activeSession?.teacherId || !schoolFunctions.announcements) return;
+    const pin = activeSession.pin || getStoredSession()?.pin || '';
+    if (!pin) return;
+    try {
+      const res = await getMyTransferRequests(activeSession.teacherId, pin);
+      if (res.ok) {
+        setTeacherTransferNotifs(
+          buildTeacherTransferNotificationItems(res.incoming, res.outgoing)
+        );
+      }
+    } catch {
+      // Silent fallback: bell still shows other notifications
+    }
+  }, [role, activeSession?.teacherId, activeSession?.pin, schoolFunctions.announcements]);
+
+  const loadTeacherChatUnread = useCallback(async () => {
+    if (role !== 'teacher' || !activeSession?.teacherId) {
+      setTeacherChatUnread(0);
+      return;
+    }
+    const pin = activeSession.pin || getStoredSession()?.pin || '';
+    if (!pin) return;
+    try {
+      const res = await getChats('teacher', activeSession.teacherId, pin);
+      if (res.success) {
+        setTeacherChatUnread(getTotalUnreadCount(res.chats));
+      }
+    } catch {
+      // Silent fallback
+    }
+  }, [role, activeSession?.teacherId, activeSession?.pin]);
+
+  useEffect(() => {
+    setTeacherChatUnread(0);
+  }, [role, activeSession?.teacherId, activeAccountKey]);
+
+  useEffect(() => {
+    if (role === 'teacher' && activeSession?.teacherId && (currentTab === 'today' || currentTab === 'chat')) {
+      void loadTeacherChatUnread();
+    }
+  }, [role, activeSession?.teacherId, activeAccountKey, currentTab, loadTeacherChatUnread]);
+
   useEffect(() => {
     if (role !== 'teacher' || !activeSession?.teacherId || !schoolFunctions.announcements) {
       setTeacherAnnouncements([]);
       setTeacherLeaveNotifs([]);
+      setTeacherTransferNotifs([]);
       setTeacherNotifLastSeen(null);
       setShowTeacherNotifications(false);
       return;
@@ -308,6 +363,7 @@ export default function App() {
     }
     void loadTeacherAnnouncements();
     void loadTeacherLeaveNotifications();
+    void loadTeacherTransferNotifications();
   }, [
     role,
     activeSession?.teacherId,
@@ -315,6 +371,7 @@ export default function App() {
     schoolFunctions.announcements,
     loadTeacherAnnouncements,
     loadTeacherLeaveNotifications,
+    loadTeacherTransferNotifications,
   ]);
 
   const handleTeacherAnnouncementsLoaded = useCallback((items: AnnouncementItem[]) => {
@@ -332,9 +389,19 @@ export default function App() {
     []
   );
 
+  const handleTeacherTransferRequestsLoaded = useCallback(
+    (incoming: IncomingTransferRequest[], outgoing: OutgoingTransferRequest[]) => {
+      setTeacherTransferNotifs(
+        buildTeacherTransferNotificationItems(incoming, outgoing)
+      );
+    },
+    []
+  );
+
   const mergedTeacherNotifications = mergeNotificationsNewestFirst(
     teacherAnnouncements,
-    teacherLeaveNotifs
+    teacherLeaveNotifs,
+    teacherTransferNotifs
   );
 
   const handleOpenTeacherNotifications = () => {
@@ -348,6 +415,7 @@ export default function App() {
     }
     void loadTeacherAnnouncements();
     void loadTeacherLeaveNotifications();
+    void loadTeacherTransferNotifications();
   };
 
   const checkAndPromptNotifications = () => {
@@ -371,6 +439,7 @@ export default function App() {
     setAddingAccount(null);
     setShowAccountsModal(false);
     setIsAddingChild(false);
+    setTeacherChatUnread(0);
 
     if (activated.teacherSession) {
       setRole('teacher');
@@ -799,6 +868,8 @@ export default function App() {
         return activeSession.teacherName;
       case 'timetable':
         return 'My Timetable';
+      case 'chat':
+        return 'Chats';
       case 'history':
         return 'Attendance History';
       case 'profile':
@@ -814,6 +885,8 @@ export default function App() {
         return 'Morning Check-In';
       case 'timetable':
         return 'Class Periods & Covers';
+      case 'chat':
+        return 'Messages & Class Groups';
       case 'history':
         return 'Past Attendance Log';
       case 'profile':
@@ -923,6 +996,7 @@ export default function App() {
             schoolFunctions={schoolFunctions}
             onAnnouncementsLoaded={handleTeacherAnnouncementsLoaded}
             onLeaveApplicationsLoaded={handleTeacherLeaveApplicationsLoaded}
+            onTransferRequestsLoaded={handleTeacherTransferRequestsLoaded}
           />
         )}
         {currentTab === 'timetable' && (
@@ -930,6 +1004,17 @@ export default function App() {
             key={activeSession.teacherId}
             session={activeSession}
             schoolFunctions={schoolFunctions}
+          />
+        )}
+        {currentTab === 'chat' && (
+          <ChatScreen
+            key={`${activeSession.teacherId}:${activeAccountKey || ''}`}
+            role="teacher"
+            userId={activeSession.teacherId}
+            pin={activeSession.pin || getStoredSession()?.pin || ''}
+            userName={activeSession.teacherName}
+            mode="tab"
+            onUnreadChange={setTeacherChatUnread}
           />
         )}
         {currentTab === 'history' && (
@@ -949,6 +1034,7 @@ export default function App() {
       <TabBar
         currentTab={currentTab}
         onTabChange={setCurrentTab}
+        chatUnreadCount={teacherChatUnread}
       />
     </IPhoneFrame>
   );

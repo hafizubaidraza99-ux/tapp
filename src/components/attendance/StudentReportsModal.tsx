@@ -13,6 +13,30 @@ interface StudentReportsModalProps {
   onRemarksUpdated?: (month: string, students: ClassRemarkStudent[]) => void;
 }
 
+const REMARKS_RPC_TIMEOUT_MS = 10000;
+
+function withRpcTimeout<T>(
+  promise: Promise<T>,
+  rpcName: string,
+  timeoutMs = REMARKS_RPC_TIMEOUT_MS
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Request timed out (${rpcName}). Please try again.`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 function buildDraftMap(students: ClassRemarkStudent[]): Record<string, string> {
   const map: Record<string, string> = {};
   students.forEach((s) => {
@@ -43,6 +67,37 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
   const [errorMap, setErrorMap] = useState<Record<string, string>>({});
 
   const reqIdRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+  const onRemarksUpdatedRef = useRef(onRemarksUpdated);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    onRemarksUpdatedRef.current = onRemarksUpdated;
+  }, [onRemarksUpdated]);
+
+  // Reset modal state cleanly if account or currentMonth changes
+  const prevTeacherIdRef = useRef<string>(teacherId);
+  useEffect(() => {
+    if (prevTeacherIdRef.current !== teacherId) {
+      prevTeacherIdRef.current = teacherId;
+      reqIdRef.current += 1;
+      setSelectedMonth(currentMonth);
+      setClassName('');
+      setStudents([]);
+      setDrafts({});
+      setSavedMap({});
+      setErrorMap({});
+      setError(null);
+      setSavingId(null);
+      setLoading(true);
+    }
+  }, [teacherId, currentMonth]);
 
   const loadMonthRemarks = useCallback(
     async (monthToLoad: string) => {
@@ -53,35 +108,43 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
       setErrorMap({});
 
       try {
-        const res = await getMyClassRemarks(teacherId, pin, monthToLoad);
-        if (reqId !== reqIdRef.current) return;
+        const res = await withRpcTimeout(
+          getMyClassRemarks(teacherId, pin, monthToLoad),
+          'get_my_class_remarks'
+        );
+        if (!mountedRef.current || reqId !== reqIdRef.current) return;
 
         if (!res.ok) {
-          setError(res.error || 'Could not load student reports. Please try again.');
+          setError(
+            res.error || 'Could not load student reports (get_my_class_remarks). Please try again.'
+          );
           setStudents([]);
           setDrafts({});
         } else {
           setClassName(res.class_name || '');
           setStudents(res.students);
           setDrafts(buildDraftMap(res.students));
-          onRemarksUpdated?.(monthToLoad, res.students);
+          onRemarksUpdatedRef.current?.(monthToLoad, res.students);
         }
-      } catch {
-        if (reqId !== reqIdRef.current) return;
-        setError('Could not load student reports. Please try again.');
+      } catch (err: any) {
+        if (!mountedRef.current || reqId !== reqIdRef.current) return;
+        setError(
+          err?.message ||
+            'Could not load student reports (get_my_class_remarks). Please try again.'
+        );
         setStudents([]);
         setDrafts({});
       } finally {
-        if (reqId === reqIdRef.current) {
+        if (mountedRef.current && reqId === reqIdRef.current) {
           setLoading(false);
         }
       }
     },
-    [teacherId, pin, onRemarksUpdated]
+    [teacherId, pin]
   );
 
   useEffect(() => {
-    loadMonthRemarks(selectedMonth);
+    void loadMonthRemarks(selectedMonth);
   }, [selectedMonth, loadMonthRemarks]);
 
   const handleSelectMonth = (monthVal: string) => {

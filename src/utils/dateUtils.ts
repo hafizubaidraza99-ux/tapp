@@ -1,6 +1,9 @@
 import type {
   AnnouncementItem,
+  ChildFeeChallan,
   ClassLeaveApplication,
+  IncomingTransferRequest,
+  OutgoingTransferRequest,
   ParentLeaveApplication,
 } from '../types';
 
@@ -219,7 +222,17 @@ export function getSeenTimestampForAnnouncements(
 export function mergeNotificationsNewestFirst(
   ...lists: AnnouncementItem[][]
 ): AnnouncementItem[] {
-  const combined = lists.flat();
+  const seenIds = new Set<string>();
+  const combined: AnnouncementItem[] = [];
+  for (const list of lists) {
+    for (const item of list) {
+      if (!item) continue;
+      const key = String(item.id || '').trim();
+      if (key && seenIds.has(key)) continue;
+      if (key) seenIds.add(key);
+      combined.push(item);
+    }
+  }
   return combined.sort((a, b) => {
     const timeA = Date.parse(a.created_at || '');
     const timeB = Date.parse(b.created_at || '');
@@ -227,6 +240,66 @@ export function mergeNotificationsNewestFirst(
     const safeB = Number.isNaN(timeB) ? 0 : timeB;
     return safeB - safeA;
   });
+}
+
+function formatFeeNotificationAmount(amount: string | number | null | undefined): string {
+  if (amount === null || amount === undefined || String(amount).trim() === '') return '';
+  const num =
+    typeof amount === 'number' ? amount : Number(String(amount).replace(/,/g, '').trim());
+  if (Number.isNaN(num)) {
+    return `Rs. ${String(amount).trim()}`;
+  }
+  return `Rs. ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(num)}`;
+}
+
+export function buildParentFeeNotificationItems(
+  challans: ChildFeeChallan[],
+  fallbackStudentName?: string
+): AnnouncementItem[] {
+  const items: AnnouncementItem[] = [];
+  const seenIds = new Set<string>();
+  const seenSlips = new Set<string>();
+
+  for (const challan of challans) {
+    if (!challan || challan.status !== 'paid') continue;
+
+    const cleanId = String(challan.challan_id || '').trim();
+    const cleanSlip = String(challan.challan_no || '').trim();
+    const childName = String(challan.student_name || fallbackStudentName || 'your child').trim();
+    const cleanMonth = String(challan.month || '').trim().slice(0, 7);
+
+    if (cleanId && seenIds.has(cleanId)) continue;
+    const slipKey = cleanSlip
+      ? `${cleanSlip.toLowerCase()}|${childName.toLowerCase()}|${cleanMonth}`
+      : '';
+    if (slipKey && seenSlips.has(slipKey)) continue;
+
+    if (cleanId) seenIds.add(cleanId);
+    if (slipKey) seenSlips.add(slipKey);
+
+    const monthFallback = /^\d{4}-\d{2}$/.test(cleanMonth) ? `${cleanMonth}-01` : '';
+    const eventDate =
+      (challan.paid_at && challan.paid_at.trim()) ||
+      (challan.updated_at && challan.updated_at.trim()) ||
+      (challan.created_at && challan.created_at.trim()) ||
+      monthFallback;
+
+    const amountLabel = formatFeeNotificationAmount(challan.amount);
+    const monthLabel = cleanMonth ? formatMonthYearLabel(cleanMonth) : '';
+    const slipPart = cleanSlip ? ` (slip ${cleanSlip})` : '';
+    const body = amountLabel
+      ? `Fee paid ${amountLabel} for ${childName}${monthLabel ? ` — ${monthLabel}` : ''}${slipPart}`
+      : `Fee paid for ${childName}${monthLabel ? ` — ${monthLabel}` : ''}${slipPart}`;
+
+    items.push({
+      id: `fee-paid-${cleanId || cleanSlip || `${childName}-${cleanMonth}`}`,
+      title: 'Fee paid',
+      body,
+      created_at: eventDate,
+    });
+  }
+
+  return items;
 }
 
 export function buildParentLeaveNotificationItems(
@@ -283,6 +356,115 @@ export function buildTeacherLeaveNotificationItems(
     });
   }
   return items;
+}
+
+export function buildTeacherTransferNotificationItems(
+  incoming: IncomingTransferRequest[],
+  outgoing: OutgoingTransferRequest[]
+): AnnouncementItem[] {
+  const items: AnnouncementItem[] = [];
+
+  for (const req of incoming) {
+    if (req.status !== 'pending') continue;
+    const dateLabel = req.date ? formatVacationDate(req.date) : '';
+    const detailParts = [
+      req.subject_name,
+      req.class_name,
+    ].filter(Boolean).join(' · ');
+    const slotParts = [
+      req.period_no > 0 ? `Period ${req.period_no}` : '',
+      dateLabel,
+    ].filter(Boolean).join(', ');
+    const eventDate =
+      (req.created_at && req.created_at.trim()) ||
+      (req.date && req.date.trim()) ||
+      '';
+    items.push({
+      id: `transfer-in-${req.id}`,
+      title: 'Period transfer request',
+      body: `${req.from_name || 'A teacher'} wants to transfer ${detailParts || 'a period'}${slotParts ? ` (${slotParts})` : ''}.`,
+      created_at: eventDate,
+    });
+  }
+
+  for (const req of outgoing) {
+    if (req.status !== 'accepted' && req.status !== 'declined') continue;
+    const dateLabel = req.date ? formatVacationDate(req.date) : '';
+    const detailParts = [
+      req.subject_name,
+      req.class_name,
+    ].filter(Boolean).join(' · ');
+    const slotParts = [
+      req.period_no > 0 ? `Period ${req.period_no}` : '',
+      dateLabel,
+    ].filter(Boolean).join(', ');
+    const eventDate =
+      (req.decided_at && req.decided_at.trim()) ||
+      (req.created_at && req.created_at.trim()) ||
+      (req.date && req.date.trim()) ||
+      '';
+
+    if (req.status === 'accepted') {
+      items.push({
+        id: `transfer-out-${req.id}`,
+        title: 'Transfer accepted',
+        body: `${req.to_name || 'Teacher'} accepted ${detailParts || 'your period'}${slotParts ? ` (${slotParts})` : ''}.`,
+        created_at: eventDate,
+      });
+    } else {
+      items.push({
+        id: `transfer-out-${req.id}`,
+        title: 'Transfer declined',
+        body: `${req.to_name || 'Teacher'} declined ${detailParts || 'your period'}${slotParts ? ` (${slotParts})` : ''}.`,
+        created_at: eventDate,
+      });
+    }
+  }
+
+  return items;
+}
+
+export function formatChatTimestamp(dateInput: string): string {
+  const raw = String(dateInput || '').trim();
+  if (!raw) return '';
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return '';
+
+  const now = new Date();
+  const sameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+
+  if (sameDay) {
+    return new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(dt);
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    dt.getFullYear() === yesterday.getFullYear() &&
+    dt.getMonth() === yesterday.getMonth() &&
+    dt.getDate() === yesterday.getDate();
+
+  if (isYesterday) return 'Yesterday';
+
+  if (dt.getFullYear() === now.getFullYear()) {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'short',
+    }).format(dt);
+  }
+
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(dt);
 }
 
 export function getPreviousMonthStr(monthStr: string): string {

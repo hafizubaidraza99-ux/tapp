@@ -14,6 +14,8 @@ import {
   Megaphone,
   FileText,
   CalendarPlus,
+  MessageSquare,
+  ChevronRight,
 } from 'lucide-react';
 import {
   AnnouncementItem,
@@ -35,11 +37,13 @@ import {
   getParentMonthlyReport,
   getMyLeaveApplications,
 } from '../../services/parentService';
+import { getChats, getTotalUnreadCount } from '../../services/chatService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
 import { AmelinaLogo } from '../common/AmelinaLogo';
 import { NotificationsModal } from '../common/NotificationsModal';
 import { AccountAvatarButton } from '../common/AccountAvatarButton';
 import { ApplyLeaveModal } from './ApplyLeaveModal';
+import { ChatScreen } from '../chat/ChatScreen';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import {
   formatAnnouncementDate,
@@ -48,6 +52,7 @@ import {
   getSeenTimestampForAnnouncements,
   mergeNotificationsNewestFirst,
   buildParentLeaveNotificationItems,
+  buildParentFeeNotificationItems,
 } from '../../utils/dateUtils';
 
 interface ParentHomeScreenProps {
@@ -205,6 +210,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const [signingOut, setSigningOut] = useState<boolean>(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [leaveNotifItems, setLeaveNotifItems] = useState<AnnouncementItem[]>([]);
+  const [allChildFeeChallans, setAllChildFeeChallans] = useState<ChildFeeChallan[]>([]);
   const [loadingAnnouncements, setLoadingAnnouncements] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const lastSeenKey = `parent_app_notif_last_seen_${session.parent_id}`;
@@ -220,9 +226,75 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     children: [],
   });
   const [showApplyLeave, setShowApplyLeave] = useState<boolean>(false);
+  const [showChat, setShowChat] = useState<boolean>(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState<number>(0);
 
   const attendanceReqIdRef = useRef<number>(0);
   const feesReqIdRef = useRef<number>(0);
+  const feeNotifReqIdRef = useRef<number>(0);
+  const childrenRef = useRef<ParentChild[]>([]);
+
+  useEffect(() => {
+    childrenRef.current = children;
+  }, [children]);
+
+  // Reset per-account notification and fee states cleanly on account switch
+  useEffect(() => {
+    setAnnouncements([]);
+    setLeaveNotifItems([]);
+    setAllChildFeeChallans([]);
+    setFeeChallans([]);
+    setShowNotifications(false);
+    try {
+      setLastSeenIso(localStorage.getItem(`parent_app_notif_last_seen_${session.parent_id}`));
+    } catch {
+      setLastSeenIso(null);
+    }
+  }, [session.parent_id]);
+
+  const loadFeeNotifications = useCallback(
+    async (childrenList?: ParentChild[]) => {
+      const reqId = ++feeNotifReqIdRef.current;
+      if (!schoolFunctions.announcements || !schoolFunctions.fees) {
+        setAllChildFeeChallans([]);
+        return;
+      }
+
+      const targets = childrenList ?? childrenRef.current;
+      if (!targets || targets.length === 0) {
+        return;
+      }
+
+      try {
+        const results = await Promise.allSettled(
+          targets.map((child) =>
+            getMyChildFees(session, child.student_id).then((res) => ({
+              child,
+              res,
+            }))
+          )
+        );
+        if (reqId !== feeNotifReqIdRef.current) return;
+
+        const collected: ChildFeeChallan[] = [];
+        for (const entry of results) {
+          if (entry.status !== 'fulfilled') continue;
+          const { child, res } = entry.value;
+          if (res.error) continue;
+          for (const challan of res.challans) {
+            collected.push({
+              ...challan,
+              student_name: challan.student_name || child.student_name,
+            });
+          }
+        }
+        setAllChildFeeChallans(collected);
+      } catch {
+        // Silent fallback: bell still shows other notifications
+      }
+    },
+    [session, schoolFunctions.announcements, schoolFunctions.fees]
+  );
 
   const loadChildren = useCallback(async () => {
     setLoadingChildren(true);
@@ -232,8 +304,10 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       if (res.error) {
         setChildrenError(res.error);
         setChildren([]);
+        setAllChildFeeChallans([]);
       } else {
         setChildren(res.children);
+        childrenRef.current = res.children;
         if (res.schoolName) {
           setSchoolName(res.schoolName);
         }
@@ -242,14 +316,16 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             ? prev
             : res.children[0]?.student_id || ''
         );
+        void loadFeeNotifications(res.children);
       }
     } catch {
       setChildrenError(CONNECTION_ERROR_MESSAGE);
       setChildren([]);
+      setAllChildFeeChallans([]);
     } finally {
       setLoadingChildren(false);
     }
-  }, [session.parent_id, session.pin]);
+  }, [session.parent_id, session.pin, loadFeeNotifications]);
 
   const loadAttendance = useCallback(
     async (studentId: string) => {
@@ -362,12 +438,24 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     }
   }, [session.parent_id, session.pin, schoolFunctions.monthly_report]);
 
+  const loadChatUnread = useCallback(async () => {
+    try {
+      const res = await getChats('parent', session.parent_id, session.pin);
+      if (res.success) {
+        setChatUnreadCount(getTotalUnreadCount(res.chats));
+      }
+    } catch {
+      // Silent fallback
+    }
+  }, [session.parent_id, session.pin]);
+
   useEffect(() => {
     loadChildren();
     loadAnnouncements();
     loadLeaveNotifications();
     loadMonthlyReport();
-  }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport]);
+    loadChatUnread();
+  }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport, loadChatUnread]);
 
   useEffect(() => {
     setFeeChallans([]);
@@ -437,9 +525,11 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     void loadAnnouncements();
     void loadLeaveNotifications();
     void loadMonthlyReport();
+    void loadChatUnread();
     if (selectedStudentId && children.length > 0) {
       loadAttendance(selectedStudentId);
       loadFees(selectedStudentId);
+      void loadFeeNotifications(children);
     } else {
       loadChildren();
     }
@@ -481,9 +571,16 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const todayAnnouncements = announcements.filter((item) =>
     isAnnouncementFromToday(item.created_at)
   );
+  const feeNotifItems = schoolFunctions.fees
+    ? buildParentFeeNotificationItems(
+        [...feeChallans, ...allChildFeeChallans],
+        selectedChild?.student_name
+      )
+    : [];
   const mergedNotifications = mergeNotificationsNewestFirst(
     announcements,
-    leaveNotifItems
+    leaveNotifItems,
+    feeNotifItems
   );
   const hasUnreadToday = hasUnseenTodayAnnouncement(mergedNotifications, lastSeenIso);
 
@@ -496,6 +593,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     } catch {}
     void loadAnnouncements();
     void loadLeaveNotifications();
+    void loadFeeNotifications(childrenRef.current);
   };
 
   return (
@@ -659,6 +757,35 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 </p>
               </div>
             )}
+
+            {/* Chat Entry Card */}
+            <button
+              type="button"
+              onClick={() => setShowChat(true)}
+              className="w-full min-h-[58px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-white/10 text-[#C9A227] flex items-center justify-center shrink-0">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                    Chat
+                  </p>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                    Message teachers
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {chatUnreadCount > 0 && (
+                  <span className="min-w-[22px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center tabular-nums">
+                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </div>
+            </button>
 
             {schoolFunctions.announcements && !selectedChild && todayAnnouncements.length > 0 && (
               <div className="space-y-2.5">
@@ -1322,6 +1449,23 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           onClose={() => {
             setShowApplyLeave(false);
             void loadLeaveNotifications();
+          }}
+        />
+      )}
+
+      {/* Chat Modal */}
+      {showChat && (
+        <ChatScreen
+          key={session.parent_id}
+          role="parent"
+          userId={session.parent_id}
+          pin={session.pin}
+          userName={accountName || children[0]?.student_name || ''}
+          mode="modal"
+          onUnreadChange={setChatUnreadCount}
+          onClose={() => {
+            setShowChat(false);
+            void loadChatUnread();
           }}
         />
       )}

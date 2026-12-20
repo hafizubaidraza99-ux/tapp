@@ -139,7 +139,7 @@ export interface TeacherSession {
   pin?: string;
 }
 
-export type TabKey = 'today' | 'timetable' | 'history' | 'profile';
+export type TabKey = 'today' | 'timetable' | 'chat' | 'history' | 'profile';
 
 export type StudentAttendanceStatus = 'present' | 'absent' | 'late';
 
@@ -221,6 +221,9 @@ export interface ChildFeeChallan {
   class_name: string;
   sections: FeeChallanSection[] | null;
   previous_dues: number;
+  paid_at?: string | null;
+  updated_at?: string | null;
+  created_at?: string | null;
 }
 
 export interface AnnouncementItem {
@@ -328,6 +331,131 @@ export interface ClassLeaveApplicationsResult {
   applications: ClassLeaveApplication[];
   error?: string;
 }
+
+export type TransferRequestStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
+
+export interface TransferPeriodItem {
+  daily_timetable_id: string;
+  date: string;
+  class_name: string;
+  period_no: number;
+  subject_name: string;
+}
+
+export interface TransferPeriodsResult {
+  ok: boolean;
+  periods: TransferPeriodItem[];
+  error?: string;
+}
+
+export interface TransferTeacherOption {
+  id: string;
+  name: string;
+}
+
+export interface TransferTeachersResult {
+  ok: boolean;
+  teachers: TransferTeacherOption[];
+  error?: string;
+}
+
+export interface IncomingTransferRequest {
+  id: string;
+  from_name: string;
+  class_name: string;
+  subject_name: string;
+  date: string;
+  period_no: number;
+  status: TransferRequestStatus;
+  created_at?: string | null;
+}
+
+export interface OutgoingTransferRequest {
+  id: string;
+  to_name: string;
+  class_name: string;
+  subject_name: string;
+  date: string;
+  period_no: number;
+  status: TransferRequestStatus;
+  created_at?: string | null;
+  decided_at?: string | null;
+}
+
+export interface MyTransferRequestsResult {
+  ok: boolean;
+  incoming: IncomingTransferRequest[];
+  outgoing: OutgoingTransferRequest[];
+  error?: string;
+}
+
+export interface RequestPeriodTransferResult {
+  ok: boolean;
+  request_id?: string;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface ChatConversationItem {
+  conversation_id: string;
+  kind: string;
+  title: string;
+  last_message: string;
+  last_at: string;
+  unread_count: number;
+}
+
+export interface ChatListResult {
+  success: boolean;
+  chats: ChatConversationItem[];
+  error?: string;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  sender_name: string;
+  body: string;
+  created_at: string;
+  is_mine?: boolean;
+}
+
+export interface ChatMessagesResult {
+  success: boolean;
+  messages: ChatMessageItem[];
+  error?: string;
+}
+
+export interface ChatContactItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+}
+
+export interface ChatContactsResult {
+  success: boolean;
+  contacts: ChatContactItem[];
+  error?: string;
+}
+
+export interface StartChatResult {
+  success: boolean;
+  conversation?: ChatConversationItem;
+  error?: string;
+}
+
+export interface TeachingClassOption {
+  class_id: string;
+  class_name: string;
+  subject_id: string;
+  subject_name: string;
+}
+
+export interface TeachingClassesResult {
+  success: boolean;
+  classes: TeachingClassOption[];
+  error?: string;
+}
+
 
 
 

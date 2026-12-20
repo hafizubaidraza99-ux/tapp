@@ -1,24 +1,31 @@
 import React from 'react';
-import { CalendarCheck, CalendarDays, History, User } from 'lucide-react';
+import { CalendarCheck, CalendarDays, History, MessageSquare, User } from 'lucide-react';
 import { TabKey } from '../../types';
 
 interface TabBarProps {
   currentTab: TabKey;
   onTabChange: (tab: TabKey) => void;
   pendingAttention?: boolean;
+  chatUnreadCount?: number;
 }
 
-export const TabBar: React.FC<TabBarProps> = ({ currentTab, onTabChange, pendingAttention }) => {
+export const TabBar: React.FC<TabBarProps> = ({
+  currentTab,
+  onTabChange,
+  pendingAttention,
+  chatUnreadCount = 0,
+}) => {
   const tabs: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'today', label: 'Today', icon: CalendarCheck },
     { key: 'timetable', label: 'Timetable', icon: CalendarDays },
+    { key: 'chat', label: 'Chat', icon: MessageSquare },
     { key: 'history', label: 'History', icon: History },
     { key: 'profile', label: 'Profile', icon: User },
   ];
 
   return (
     <nav className="shrink-0 bg-white/95 dark:bg-[#1D0410]/95 backdrop-blur-lg border-t border-neutral-200 dark:border-neutral-800 z-30">
-      <div className="grid grid-cols-4 items-center gap-1 h-16 px-2 py-1.5">
+      <div className="grid grid-cols-5 items-center gap-1 h-16 px-1.5 py-1.5">
         {tabs.map((tab) => {
           const isActive = currentTab === tab.key;
           const Icon = tab.icon;
@@ -37,6 +44,11 @@ export const TabBar: React.FC<TabBarProps> = ({ currentTab, onTabChange, pending
                 <Icon className={`w-5 h-5 transition-transform ${isActive ? 'scale-105 stroke-[2.2]' : 'stroke-[1.8]'}`} />
                 {tab.key === 'today' && pendingAttention && (
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-amber-500 rounded-full ring-2 ring-white dark:ring-[#1D0410] animate-pulse" />
+                )}
+                {tab.key === 'chat' && chatUnreadCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#1D0410] tabular-nums leading-none">
+                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                  </span>
                 )}
               </div>
               <span className="text-[11px] mt-1 tracking-tight leading-none whitespace-nowrap">

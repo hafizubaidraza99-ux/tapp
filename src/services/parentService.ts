@@ -586,6 +586,9 @@ export async function getMyChildFees(
         class_name: String(row.out_class_name ?? row.class_name ?? '').trim(),
         sections: normalizeFeeSections(row.out_sections ?? row.sections),
         previous_dues: normalizePreviousDues(row.out_previous_dues ?? row.previous_dues),
+        paid_at: String(row.out_paid_at ?? row.paid_at ?? '').trim() || null,
+        updated_at: String(row.out_updated_at ?? row.updated_at ?? '').trim() || null,
+        created_at: String(row.out_created_at ?? row.created_at ?? '').trim() || null,
       });
     });
 

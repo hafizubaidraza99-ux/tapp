@@ -5,7 +5,16 @@ import {
   ClassLeaveApplicationsResult,
   ClassRemarkStudent,
   ClassRemarksResult,
+  IncomingTransferRequest,
   LeaveApplicationStatus,
+  MyTransferRequestsResult,
+  OutgoingTransferRequest,
+  RequestPeriodTransferResult,
+  TransferPeriodItem,
+  TransferPeriodsResult,
+  TransferRequestStatus,
+  TransferTeacherOption,
+  TransferTeachersResult,
 } from '../types';
 
 function extractFirstRow(data: unknown): Record<string, any> | null {
@@ -121,20 +130,20 @@ export async function getMyClassRemarks(
         month: cleanMonth,
         students: [],
         error: isConnectionError(error)
-          ? CONNECTION_ERROR_MESSAGE
-          : 'Could not load student reports. Please try again.',
+          ? `${CONNECTION_ERROR_MESSAGE} (get_my_class_remarks)`
+          : 'Could not load student reports (get_my_class_remarks). Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
-    if (!row || row.ok !== true) {
+    if (!row || (row.ok !== true && row.success !== true)) {
       return {
         ok: false,
         is_head: false,
         class_name: '',
         month: cleanMonth,
         students: [],
-        error: 'Could not load student reports. Please try again.',
+        error: 'Could not load student reports (get_my_class_remarks). Please try again.',
       };
     }
 
@@ -182,8 +191,8 @@ export async function getMyClassRemarks(
       month: cleanMonth,
       students: [],
       error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not load student reports. Please try again.',
+        ? `${CONNECTION_ERROR_MESSAGE} (get_my_class_remarks)`
+        : 'Could not load student reports (get_my_class_remarks). Please try again.',
     };
   }
 }
@@ -396,4 +405,437 @@ export async function decideLeaveApplication(
     };
   }
 }
+
+function normalizeTransferStatus(raw: unknown): TransferRequestStatus {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'accepted' || val === 'approved') return 'accepted';
+  if (val === 'declined' || val === 'rejected') return 'declined';
+  if (val === 'cancelled' || val === 'canceled') return 'cancelled';
+  return 'pending';
+}
+
+/**
+ * Fetch the teacher's own periods available for transfer:
+ * Calls RPC get_my_periods_for_transfer({ p_teacher_id, p_pin }).
+ */
+export async function getMyPeriodsForTransfer(
+  teacherId: string,
+  pin: string
+): Promise<TransferPeriodsResult> {
+  if (!teacherId || !pin) {
+    return {
+      ok: false,
+      periods: [],
+      error: 'Your session has expired. Please sign in again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('get_my_periods_for_transfer', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        periods: [],
+        error: isConnectionError(error)
+          ? `${CONNECTION_ERROR_MESSAGE} (get_my_periods_for_transfer)`
+          : 'Could not load your periods (get_my_periods_for_transfer). Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row || (row.ok !== true && row.success !== true)) {
+      return {
+        ok: false,
+        periods: [],
+        error: 'Could not load your periods (get_my_periods_for_transfer). Please try again.',
+      };
+    }
+
+    const rawPeriods = Array.isArray(row.periods) ? row.periods : [];
+    const periods: TransferPeriodItem[] = [];
+
+    rawPeriods.forEach((item: any) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.daily_timetable_id ?? item.id ?? '').trim();
+      if (!id) return;
+      const rawPeriodNo = Number(item.period_no ?? 0);
+      periods.push({
+        daily_timetable_id: id,
+        date: String(item.date ?? '').trim().slice(0, 10),
+        class_name: String(item.class_name ?? '').trim(),
+        period_no: Number.isFinite(rawPeriodNo) && rawPeriodNo > 0 ? Math.round(rawPeriodNo) : 0,
+        subject_name: String(item.subject_name ?? '').trim(),
+      });
+    });
+
+    return { ok: true, periods };
+  } catch (err) {
+    return {
+      ok: false,
+      periods: [],
+      error: isConnectionError(err)
+        ? `${CONNECTION_ERROR_MESSAGE} (get_my_periods_for_transfer)`
+        : 'Could not load your periods (get_my_periods_for_transfer). Please try again.',
+    };
+  }
+}
+
+/**
+ * Fetch colleague teachers eligible to receive a period transfer:
+ * Calls RPC get_teachers_for_transfer({ p_teacher_id, p_pin }).
+ */
+export async function getTeachersForTransfer(
+  teacherId: string,
+  pin: string
+): Promise<TransferTeachersResult> {
+  if (!teacherId || !pin) {
+    return {
+      ok: false,
+      teachers: [],
+      error: 'Your session has expired. Please sign in again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('get_teachers_for_transfer', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        teachers: [],
+        error: isConnectionError(error)
+          ? `${CONNECTION_ERROR_MESSAGE} (get_teachers_for_transfer)`
+          : 'Could not load teachers (get_teachers_for_transfer). Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row || (row.ok !== true && row.success !== true)) {
+      return {
+        ok: false,
+        teachers: [],
+        error: 'Could not load teachers (get_teachers_for_transfer). Please try again.',
+      };
+    }
+
+    const rawTeachers = Array.isArray(row.teachers) ? row.teachers : [];
+    const teachers: TransferTeacherOption[] = [];
+
+    rawTeachers.forEach((item: any) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.id ?? '').trim();
+      const name = String(item.name ?? '').trim();
+      if (!id || !name) return;
+      teachers.push({ id, name });
+    });
+
+    return { ok: true, teachers };
+  } catch (err) {
+    return {
+      ok: false,
+      teachers: [],
+      error: isConnectionError(err)
+        ? `${CONNECTION_ERROR_MESSAGE} (get_teachers_for_transfer)`
+        : 'Could not load teachers (get_teachers_for_transfer). Please try again.',
+    };
+  }
+}
+
+/**
+ * Request a transfer of a scheduled period to another teacher:
+ * Calls RPC request_period_transfer({ p_teacher_id, p_pin, p_daily_timetable_id, p_to_teacher_id }).
+ */
+export async function requestPeriodTransfer(
+  teacherId: string,
+  pin: string,
+  dailyTimetableId: string,
+  toTeacherId: string
+): Promise<RequestPeriodTransferResult> {
+  if (!teacherId || !pin || !dailyTimetableId || !toTeacherId) {
+    return {
+      ok: false,
+      error: 'Please select a teacher and try again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('request_period_transfer', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+      p_daily_timetable_id: dailyTimetableId,
+      p_to_teacher_id: toTeacherId,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not send your transfer request. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row) {
+      return {
+        ok: false,
+        error: 'Could not send your transfer request. Please try again.',
+      };
+    }
+
+    if (row.ok === true || row.success === true) {
+      return {
+        ok: true,
+        request_id: row.request_id ? String(row.request_id) : undefined,
+      };
+    }
+
+    const errorCode = String(row.error ?? row.reason ?? '').trim().toLowerCase();
+    if (errorCode === 'receiver_busy') {
+      return {
+        ok: false,
+        errorCode,
+        error: 'That teacher already has a period at this time.',
+      };
+    }
+    if (errorCode === 'already_pending') {
+      return {
+        ok: false,
+        errorCode,
+        error: 'A transfer request for this period is already pending.',
+      };
+    }
+
+    return {
+      ok: false,
+      errorCode,
+      error: 'Could not send your transfer request. Please try again.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not send your transfer request. Please try again.',
+    };
+  }
+}
+
+/**
+ * Fetch incoming and outgoing period transfer requests for this teacher:
+ * Calls RPC get_my_transfer_requests({ p_teacher_id, p_pin }).
+ */
+export async function getMyTransferRequests(
+  teacherId: string,
+  pin: string
+): Promise<MyTransferRequestsResult> {
+  if (!teacherId || !pin) {
+    return {
+      ok: false,
+      incoming: [],
+      outgoing: [],
+      error: 'Your session has expired. Please sign in again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('get_my_transfer_requests', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        incoming: [],
+        outgoing: [],
+        error: isConnectionError(error)
+          ? `${CONNECTION_ERROR_MESSAGE} (get_my_transfer_requests)`
+          : 'Could not load transfer requests (get_my_transfer_requests). Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row || (row.ok !== true && row.success !== true)) {
+      return {
+        ok: false,
+        incoming: [],
+        outgoing: [],
+        error: 'Could not load transfer requests (get_my_transfer_requests). Please try again.',
+      };
+    }
+
+    const rawIncoming = Array.isArray(row.incoming) ? row.incoming : [];
+    const incoming: IncomingTransferRequest[] = [];
+    rawIncoming.forEach((item: any) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.id ?? '').trim();
+      if (!id) return;
+      const rawPeriodNo = Number(item.period_no ?? 0);
+      incoming.push({
+        id,
+        from_name: String(item.from_name ?? 'Teacher').trim() || 'Teacher',
+        class_name: String(item.class_name ?? '').trim(),
+        subject_name: String(item.subject_name ?? '').trim(),
+        date: String(item.date ?? '').trim().slice(0, 10),
+        period_no: Number.isFinite(rawPeriodNo) && rawPeriodNo > 0 ? Math.round(rawPeriodNo) : 0,
+        status: normalizeTransferStatus(item.status),
+        created_at:
+          typeof item.created_at === 'string' && item.created_at.trim().length > 0
+            ? item.created_at.trim()
+            : null,
+      });
+    });
+
+    const rawOutgoing = Array.isArray(row.outgoing) ? row.outgoing : [];
+    const outgoing: OutgoingTransferRequest[] = [];
+    rawOutgoing.forEach((item: any) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.id ?? '').trim();
+      if (!id) return;
+      const rawPeriodNo = Number(item.period_no ?? 0);
+      const decidedAtRaw = item.decided_at ?? item.updated_at;
+      outgoing.push({
+        id,
+        to_name: String(item.to_name ?? 'Teacher').trim() || 'Teacher',
+        class_name: String(item.class_name ?? '').trim(),
+        subject_name: String(item.subject_name ?? '').trim(),
+        date: String(item.date ?? '').trim().slice(0, 10),
+        period_no: Number.isFinite(rawPeriodNo) && rawPeriodNo > 0 ? Math.round(rawPeriodNo) : 0,
+        status: normalizeTransferStatus(item.status),
+        created_at:
+          typeof item.created_at === 'string' && item.created_at.trim().length > 0
+            ? item.created_at.trim()
+            : null,
+        decided_at:
+          typeof decidedAtRaw === 'string' && decidedAtRaw.trim().length > 0
+            ? decidedAtRaw.trim()
+            : null,
+      });
+    });
+
+    return { ok: true, incoming, outgoing };
+  } catch (err) {
+    return {
+      ok: false,
+      incoming: [],
+      outgoing: [],
+      error: isConnectionError(err)
+        ? `${CONNECTION_ERROR_MESSAGE} (get_my_transfer_requests)`
+        : 'Could not load transfer requests (get_my_transfer_requests). Please try again.',
+    };
+  }
+}
+
+/**
+ * Accept or decline an incoming period transfer request:
+ * Calls RPC decide_period_transfer({ p_teacher_id, p_pin, p_request_id, p_accept }).
+ */
+export async function decidePeriodTransfer(
+  teacherId: string,
+  pin: string,
+  requestId: string,
+  accept: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  if (!teacherId || !pin || !requestId) {
+    return {
+      ok: false,
+      error: 'Could not save your decision. Please try again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('decide_period_transfer', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+      p_request_id: requestId,
+      p_accept: accept,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not save your decision. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (row && (row.ok === true || row.success === true)) {
+      return { ok: true };
+    }
+
+    return {
+      ok: false,
+      error: 'Could not save your decision. Please try again.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not save your decision. Please try again.',
+    };
+  }
+}
+
+/**
+ * Cancel an outgoing pending period transfer request:
+ * Calls RPC cancel_period_transfer({ p_teacher_id, p_pin, p_request_id }).
+ */
+export async function cancelPeriodTransfer(
+  teacherId: string,
+  pin: string,
+  requestId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!teacherId || !pin || !requestId) {
+    return {
+      ok: false,
+      error: 'Could not cancel request. Please try again.',
+    };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('cancel_period_transfer', {
+      p_teacher_id: teacherId,
+      p_pin: pin,
+      p_request_id: requestId,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not cancel request. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (row && (row.ok === true || row.success === true)) {
+      return { ok: true };
+    }
+
+    return {
+      ok: false,
+      error: 'Could not cancel request. Please try again.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not cancel request. Please try again.',
+    };
+  }
+}
+
 
