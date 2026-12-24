@@ -33,6 +33,38 @@ export const CONNECTION_ERROR = 'CONNECTION_ERROR';
 export const CONNECTION_ERROR_MESSAGE =
   'Internet is slow or the connection was lost. Please try again.';
 
+function extractServerErrorMessage(body: any): string {
+  if (!body) return '';
+  if (typeof body === 'string') return body.trim();
+  const errObj = body.error && typeof body.error === 'object' ? body.error : null;
+  const candidates = [
+    typeof body.error === 'string' ? body.error : '',
+    errObj?.message,
+    errObj?.error,
+    errObj?.details,
+    errObj?.detail,
+    errObj?.hint,
+    errObj?.reason,
+    errObj?.msg,
+    errObj?.error_description,
+    body.message,
+    body.details,
+    body.detail,
+    body.hint,
+    body.reason,
+    body.msg,
+    body.error_description,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+  }
+  return '';
+}
+
+function isGatewayUnavailableStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
 export function isConnectionError(err: any): boolean {
   if (!err) return false;
   if (err.code === CONNECTION_ERROR || err.isConnectionError === true) return true;
@@ -40,8 +72,9 @@ export function isConnectionError(err: any): boolean {
   const code = String(err.code || '').toUpperCase();
   if (code === 'PGRST003') return true;
   const status = Number(err.status || err.statusCode || 0);
-  if (status >= 500) return true;
+  if (isGatewayUnavailableStatus(status)) return true;
   const msg = String(err.message || err.details || '').toLowerCase();
+  if (status >= 500 && !msg.trim()) return true;
   return (
     msg.includes('connection pool') ||
     msg.includes('timed out') ||
@@ -116,16 +149,21 @@ async function postGateway<T = any>(payload: Record<string, any>): Promise<Gatew
         const body = await res.json().catch(() => null);
 
         if (!res.ok) {
-          const message =
-            body?.error?.message ||
-            body?.message ||
-            `Request failed with status ${res.status}`;
+          const serverMsg = extractServerErrorMessage(body);
+          const message = serverMsg || `Request failed with status ${res.status}`;
           const rawErr = {
             ...(body?.error && typeof body.error === 'object' ? body.error : {}),
             message,
             status: res.status,
+            ...(body?.code && !body?.error?.code ? { code: body.code } : {}),
+            ...(body?.details && !body?.error?.details ? { details: body.details } : {}),
+            ...(body?.hint && !body?.error?.hint ? { hint: body.hint } : {}),
           };
-          if (res.status >= 500 || isConnectionError(rawErr)) {
+          const hasRealServerMessage =
+            Boolean(serverMsg) &&
+            !isGatewayUnavailableStatus(res.status) &&
+            !String(rawErr.code || '').toUpperCase().includes('PGRST003');
+          if (!hasRealServerMessage && (res.status >= 500 || isConnectionError(rawErr))) {
             return {
               data: null,
               error: {
@@ -200,4 +238,26 @@ export async function gatewayGetSchoolSettings<T = any>(
     action: 'get_school_settings',
     args: { school_id: schoolId },
   });
+}
+
+export async function gatewayAction<T = any>(
+  action: string,
+  args: Record<string, any> = {}
+): Promise<GatewayResponse<T>> {
+  return postGateway<T>({
+    action,
+    args,
+  });
+}
+
+export async function gatewayCreateChatMediaUploadUrl<T = any>(
+  args: Record<string, any>
+): Promise<GatewayResponse<T>> {
+  return gatewayAction<T>('create_chat_media_upload_url', args);
+}
+
+export async function gatewayCreateChatMediaReadUrl<T = any>(
+  args: Record<string, any>
+): Promise<GatewayResponse<T>> {
+  return gatewayAction<T>('create_chat_media_read_url', args);
 }

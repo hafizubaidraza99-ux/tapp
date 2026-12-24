@@ -1,4 +1,4 @@
-import { ParentSession, SavedAccount, TeacherSession, UserRole } from '../types';
+import { HeadSession, ParentSession, SavedAccount, TeacherSession, UserRole } from '../types';
 import {
   clearRememberedTeacher,
   clearSession,
@@ -13,6 +13,11 @@ import {
   saveParentSession,
   saveRememberedParent,
 } from './parentService';
+import {
+  clearHeadSession,
+  getStoredHeadSession,
+  saveHeadSession,
+} from './headService';
 
 const SAVED_ACCOUNTS_KEY = 'amelina_saved_accounts';
 const ACTIVE_ACCOUNT_KEY = 'amelina_active_account_key';
@@ -40,6 +45,39 @@ export function fromParentSession(session: ParentSession): SavedAccount {
     name: session.phone || 'Parent',
     schoolName: session.school_name || 'School',
     parentSession: session,
+  };
+}
+
+export function fromHeadSession(session: HeadSession): SavedAccount {
+  return {
+    role: 'head',
+    id: session.headId,
+    pin: '',
+    name: session.name || session.email || 'Principal',
+    schoolName: session.schoolName || 'School',
+    headSession: {
+      headId: session.headId,
+      email: session.email,
+      name: session.name,
+      schoolId: session.schoolId,
+      schoolName: session.schoolName,
+      schoolTimezone: session.schoolTimezone,
+      accessToken: session.accessToken,
+      ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+      loginTime: session.loginTime,
+    },
+  };
+}
+
+export function toHeadSession(account: SavedAccount): HeadSession | null {
+  if (!account.headSession?.accessToken || !account.headSession?.schoolId) {
+    return null;
+  }
+  return {
+    ...account.headSession,
+    headId: account.id,
+    name: account.name || account.headSession.name || 'Principal',
+    schoolName: account.schoolName || account.headSession.schoolName || 'School',
   };
 }
 
@@ -88,7 +126,9 @@ function isValidSavedAccount(item: unknown): item is SavedAccount {
   if (!item || typeof item !== 'object') return false;
   const candidate = item as Record<string, unknown>;
   return (
-    (candidate.role === 'teacher' || candidate.role === 'parent') &&
+    (candidate.role === 'teacher' ||
+      candidate.role === 'parent' ||
+      candidate.role === 'head') &&
     typeof candidate.id === 'string' &&
     candidate.id.trim().length > 0 &&
     typeof candidate.pin === 'string' &&
@@ -151,20 +191,33 @@ export function getActiveAccount(): SavedAccount | null {
 export function activateAccount(account: SavedAccount): {
   teacherSession: TeacherSession | null;
   parentSession: ParentSession | null;
+  headSession: HeadSession | null;
 } {
   const key = getAccountKey(account.role, account.id);
   setActiveAccountKey(key);
 
+  if (account.role === 'head') {
+    const hs = toHeadSession(account);
+    clearSession();
+    clearParentSession();
+    if (hs) {
+      saveHeadSession(hs);
+    }
+    return { teacherSession: null, parentSession: null, headSession: hs };
+  }
+
   if (account.role === 'teacher') {
     const ts = toTeacherSession(account);
     clearParentSession();
+    clearHeadSession();
     saveSession(ts);
     saveRememberedTeacher(ts);
-    return { teacherSession: ts, parentSession: null };
+    return { teacherSession: ts, parentSession: null, headSession: null };
   }
 
   const ps = toParentSession(account);
   clearSession();
+  clearHeadSession();
   saveParentSession(ps);
   saveRememberedParent({
     parent_id: ps.parent_id,
@@ -172,7 +225,7 @@ export function activateAccount(account: SavedAccount): {
     school_name: ps.school_name,
     ...(ps.phone ? { phone: ps.phone } : {}),
   });
-  return { teacherSession: null, parentSession: ps };
+  return { teacherSession: null, parentSession: ps, headSession: null };
 }
 
 export function upsertAccount(
@@ -240,6 +293,7 @@ export function removeAccountFromStore(
     setActiveAccountKey(null);
     clearRememberedTeacher();
     clearRememberedParent();
+    clearHeadSession();
     return {
       accounts: [],
       removedWasActive,
@@ -279,8 +333,16 @@ export function migrateAndLoadAccounts(): {
   let accounts = getSavedAccounts();
   const existingTeacher = getStoredSession();
   const existingParent = getStoredParentSession();
+  const existingHead = getStoredHeadSession();
 
   if (accounts.length === 0) {
+    if (existingHead?.headId) {
+      const migrated = fromHeadSession(existingHead);
+      accounts = [migrated];
+      saveSavedAccounts(accounts);
+      setActiveAccountKey(getAccountKey(migrated.role, migrated.id));
+      return { accounts, activeAccount: migrated };
+    }
     if (existingTeacher?.teacherId) {
       const migrated = fromTeacherSession(existingTeacher);
       accounts = [migrated];
@@ -323,4 +385,32 @@ export function updateSavedTeacherPin(teacherId: string, newPin: string): void {
   const next = [...accounts];
   next[idx] = updated;
   saveSavedAccounts(next);
+}
+
+export function updateSavedHeadTimezone(
+  headId: string,
+  newTimezone: string
+): SavedAccount[] | null {
+  const trimmed = newTimezone.trim();
+  if (!trimmed) return null;
+  const accounts = getSavedAccounts();
+  const key = getAccountKey('head', headId);
+  const idx = accounts.findIndex((a) => getAccountKey(a.role, a.id) === key);
+  if (idx < 0) return null;
+
+  const updated: SavedAccount = {
+    ...accounts[idx],
+    ...(accounts[idx].headSession
+      ? {
+          headSession: {
+            ...accounts[idx].headSession!,
+            schoolTimezone: trimmed,
+          },
+        }
+      : {}),
+  };
+  const next = [...accounts];
+  next[idx] = updated;
+  saveSavedAccounts(next);
+  return next;
 }

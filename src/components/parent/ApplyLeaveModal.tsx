@@ -21,7 +21,9 @@ interface ApplyLeaveModalProps {
   session: ParentSession;
   childrenList: ParentChild[];
   initialStudentId?: string;
-  onClose: () => void;
+  mode?: 'modal' | 'tab';
+  onClose?: () => void;
+  onApplicationsChanged?: () => void;
 }
 
 function getTodayLocalDate(): string {
@@ -98,7 +100,9 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
   session,
   childrenList,
   initialStudentId,
+  mode = 'modal',
   onClose,
+  onApplicationsChanged,
 }) => {
   const todayStr = getTodayLocalDate();
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
@@ -106,6 +110,28 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
       ? initialStudentId
       : childrenList[0]?.student_id || ''
   );
+
+  const prevInitialStudentIdRef = React.useRef<string | undefined>(initialStudentId);
+  useEffect(() => {
+    if (prevInitialStudentIdRef.current !== initialStudentId) {
+      prevInitialStudentIdRef.current = initialStudentId;
+      if (
+        initialStudentId &&
+        childrenList.some((c) => c.student_id === initialStudentId)
+      ) {
+        setSelectedStudentId(initialStudentId);
+      }
+    }
+  }, [initialStudentId, childrenList]);
+
+  useEffect(() => {
+    if (
+      childrenList.length > 0 &&
+      !childrenList.some((c) => c.student_id === selectedStudentId)
+    ) {
+      setSelectedStudentId(childrenList[0].student_id);
+    }
+  }, [childrenList, selectedStudentId]);
   const [fromDate, setFromDate] = useState<string>(todayStr);
   const [toDate, setToDate] = useState<string>(todayStr);
   const [reason, setReason] = useState<string>('');
@@ -235,6 +261,7 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
         }
         setReason('');
         void loadApplications();
+        onApplicationsChanged?.();
       } else {
         if (res.errorCode === 'too_many_days' && res.max_days) {
           setMaxDays(res.max_days);
@@ -253,36 +280,29 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#1D0410] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="shrink-0 px-4 py-3 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Back"
-              className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <h2 className="text-base font-bold leading-tight truncate">
-                Apply Leave
-              </h2>
-              {childrenList.length === 1 && selectedChild && (
-                <p className="text-xs text-neutral-300 truncate mt-0.5">
-                  {selectedChild.student_name}
-                </p>
-              )}
-            </div>
+  const innerBody = (
+    <div
+      className={
+        mode === 'tab'
+          ? 'flex-1 overflow-y-auto p-5 pb-8 space-y-5 bg-white dark:bg-[#1D0410]'
+          : 'flex-1 overflow-y-auto p-4 pb-8 space-y-5 bg-white dark:bg-[#1D0410]'
+      }
+    >
+      {mode === 'tab' && (
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-[#1D0410] dark:text-white leading-tight">
+              Apply Leave
+            </h2>
+            {childrenList.length === 1 && selectedChild && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                {selectedChild.student_name}
+              </p>
+            )}
           </div>
           <CalendarPlus className="w-5 h-5 text-[#C9A227] shrink-0" />
         </div>
-
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-5 bg-white dark:bg-[#1D0410]">
+      )}
           {/* Leave Application Form */}
           <form
             onSubmit={handleSubmit}
@@ -521,7 +541,42 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
               </div>
             )}
           </div>
+    </div>
+  );
+
+  if (mode === 'tab') {
+    return innerBody;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#1D0410] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="shrink-0 px-4 py-3 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold leading-tight truncate">
+                Apply Leave
+              </h2>
+              {childrenList.length === 1 && selectedChild && (
+                <p className="text-xs text-neutral-300 truncate mt-0.5">
+                  {selectedChild.student_name}
+                </p>
+              )}
+            </div>
+          </div>
+          <CalendarPlus className="w-5 h-5 text-[#C9A227] shrink-0" />
         </div>
+
+        {innerBody}
       </div>
     </div>
   );

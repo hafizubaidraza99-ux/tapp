@@ -3,11 +3,15 @@ import React from 'react';
 interface AccountAvatarButtonProps {
   name: string;
   schoolName?: string;
-  role: 'teacher' | 'parent';
+  role: 'teacher' | 'parent' | 'head';
   onClick: () => void;
 }
 
-function getButtonLabel(name: string, schoolName: string | undefined, role: 'teacher' | 'parent'): string {
+function getButtonLabel(
+  name: string,
+  schoolName: string | undefined,
+  role: 'teacher' | 'parent' | 'head'
+): string {
   const trimmed = (name || '').trim();
   const isUnknownOrPhone =
     !trimmed ||
@@ -27,7 +31,7 @@ function getButtonLabel(name: string, schoolName: string | undefined, role: 'tea
     return trimmedSchool.charAt(0).toUpperCase();
   }
 
-  return role === 'teacher' ? 'T' : 'P';
+  return role === 'teacher' ? 'T' : role === 'head' ? 'P' : 'P';
 }
 
 export const AccountAvatarButton: React.FC<AccountAvatarButtonProps> = ({

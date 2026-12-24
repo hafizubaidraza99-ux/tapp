@@ -13,8 +13,8 @@ import {
   Bell,
   Megaphone,
   FileText,
-  CalendarPlus,
-  MessageSquare,
+  Users,
+  ArrowLeftRight,
   ChevronRight,
 } from 'lucide-react';
 import {
@@ -25,6 +25,7 @@ import {
   ParentChild,
   ParentMonthlyReport,
   ParentSession,
+  ParentTabKey,
   SchoolFunctions,
   StudentAttendanceStatus,
 } from '../../types';
@@ -43,6 +44,7 @@ import { AmelinaLogo } from '../common/AmelinaLogo';
 import { NotificationsModal } from '../common/NotificationsModal';
 import { AccountAvatarButton } from '../common/AccountAvatarButton';
 import { ApplyLeaveModal } from './ApplyLeaveModal';
+import { ParentTabBar } from './ParentTabBar';
 import { ChatScreen } from '../chat/ChatScreen';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import {
@@ -225,8 +227,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     month: '',
     children: [],
   });
-  const [showApplyLeave, setShowApplyLeave] = useState<boolean>(false);
-  const [showChat, setShowChat] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<ParentTabKey>('home');
   const [chatUnreadCount, setChatUnreadCount] = useState<number>(0);
 
   const attendanceReqIdRef = useRef<number>(0);
@@ -238,8 +239,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     childrenRef.current = children;
   }, [children]);
 
-  // Reset per-account notification and fee states cleanly on account switch
+  // Reset per-account notification, fee, and tab states cleanly on account switch
   useEffect(() => {
+    setActiveTab('home');
     setAnnouncements([]);
     setLeaveNotifItems([]);
     setAllChildFeeChallans([]);
@@ -251,6 +253,13 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       setLastSeenIso(null);
     }
   }, [session.parent_id]);
+
+  // If the school turns Fees off while the parent is on the Fees tab, return to Home
+  useEffect(() => {
+    if (!schoolFunctions.fees && activeTab === 'fees') {
+      setActiveTab('home');
+    }
+  }, [schoolFunctions.fees, activeTab]);
 
   const loadFeeNotifications = useCallback(
     async (childrenList?: ParentChild[]) => {
@@ -596,6 +605,98 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     void loadFeeNotifications(childrenRef.current);
   };
 
+  const handleTabChange = (tab: ParentTabKey) => {
+    setActiveTab(tab);
+    if (tab === 'home' || tab === 'chat') {
+      void loadChatUnread();
+    }
+    if (tab === 'fees' && selectedStudentId && schoolFunctions.fees && feeChallans.length === 0) {
+      void loadFees(selectedStudentId);
+    }
+  };
+
+  const renderChildSelector = () => (
+    <>
+      {children.length === 1 && selectedChild && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-[#1D0410] dark:text-white truncate">
+              {selectedChild.student_name}
+            </h2>
+            {selectedChild.class_name && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                {selectedChild.class_name}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={loadingAttendance || loadingFees}
+            aria-label="Refresh"
+            className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
+            />
+          </button>
+        </div>
+      )}
+
+      {children.length > 1 && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+              Your Children
+            </span>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loadingAttendance || loadingFees}
+              aria-label="Refresh"
+              className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {children.map((child) => {
+              const isSelected = selectedChild?.student_id === child.student_id;
+              return (
+                <button
+                  key={child.student_id}
+                  type="button"
+                  onClick={() => handleSelectChild(child.student_id)}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-left transition-colors whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
+                      : 'bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
+                  }`}
+                >
+                  <span>{child.student_name}</span>
+                  {child.class_name && (
+                    <span
+                      className={`ml-1.5 ${
+                        isSelected
+                          ? 'text-neutral-300 dark:text-neutral-600'
+                          : 'text-neutral-500 dark:text-neutral-400'
+                      }`}
+                    >
+                      · {child.class_name}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1D0410]">
       {/* Parent Header */}
@@ -639,498 +740,597 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 onClick={onOpenAccounts}
               />
             )}
-
-            <button
-              type="button"
-              onClick={handleSignOutClick}
-              disabled={signingOut}
-              aria-label="Sign Out"
-              title="Sign Out"
-              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-50"
-            >
-              <LogOut className="w-3.5 h-3.5 text-rose-600" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
           </div>
         </div>
       </div>
 
-      {/* Main Content */}
-      <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
-        {childrenError && (
-          <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-            <span>{childrenError}</span>
+      {/* Main Content Area (switches cleanly across the 5 tabs) */}
+      {activeTab === 'chat' ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <ChatScreen
+            key={session.parent_id}
+            role="parent"
+            userId={session.parent_id}
+            pin={session.pin}
+            userName={accountName || children[0]?.student_name || ''}
+            schoolId={session.school_id}
+            mode="tab"
+            onUnreadChange={setChatUnreadCount}
+          />
+        </div>
+      ) : activeTab === 'leave' ? (
+        loadingChildren ? (
+          <div className="flex-1 p-5 pb-8 overflow-y-auto">
+            <div className="py-12 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              Loading your children...
+            </div>
           </div>
-        )}
-
-        {loadingChildren ? (
-          <div className="py-12 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
-            Loading your children...
+        ) : children.length === 0 ? (
+          <div className="flex-1 p-5 pb-8 overflow-y-auto">
+            <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+              <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                No children are linked to your account yet.
+              </p>
+            </div>
           </div>
         ) : (
-          <>
-            {/* Child Selector / Banner */}
-            {children.length === 1 && selectedChild && (
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="text-lg font-bold text-[#1D0410] dark:text-white truncate">
-                    {selectedChild.student_name}
-                  </h2>
-                  {selectedChild.class_name && (
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                      {selectedChild.class_name}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleRefresh}
-                  disabled={loadingAttendance || loadingFees}
-                  aria-label="Refresh"
-                  className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
-                  />
-                </button>
-              </div>
+          <ApplyLeaveModal
+            key={session.parent_id}
+            mode="tab"
+            session={session}
+            childrenList={children}
+            initialStudentId={selectedStudentId}
+            onApplicationsChanged={() => void loadLeaveNotifications()}
+          />
+        )
+      ) : activeTab === 'profile' ? (
+        <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
+          {/* Account Summary Card */}
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+              Parent Account
+            </p>
+            <h2 className="text-base font-bold text-[#1D0410] dark:text-white leading-snug">
+              {schoolName}
+            </h2>
+            {session.phone && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
+                {session.phone}
+              </p>
             )}
+          </div>
 
-            {children.length > 1 && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                    Your Children
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleRefresh}
-                    disabled={loadingAttendance || loadingFees}
-                    aria-label="Refresh"
-                    className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
-                  >
-                    <RefreshCw
-                      className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
-                    />
-                  </button>
-                </div>
+          {childrenError && (
+            <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{childrenError}</span>
+            </div>
+          )}
 
-                <div className="flex flex-wrap gap-2">
-                  {children.map((child) => {
-                    const isSelected = selectedChild?.student_id === child.student_id;
-                    return (
-                      <button
-                        key={child.student_id}
-                        type="button"
-                        onClick={() => handleSelectChild(child.student_id)}
-                        className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-left transition-colors whitespace-nowrap ${
-                          isSelected
-                            ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
-                            : 'bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
-                        }`}
-                      >
-                        <span>{child.student_name}</span>
-                        {child.class_name && (
-                          <span
-                            className={`ml-1.5 ${
-                              isSelected
-                                ? 'text-neutral-300 dark:text-neutral-600'
-                                : 'text-neutral-500 dark:text-neutral-400'
-                            }`}
-                          >
-                            · {child.class_name}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+          {/* Children List */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 px-1">
+              <Users className="w-4 h-4 text-[#C9A227] shrink-0" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                Your Children
+              </h3>
+            </div>
+
+            {loadingChildren ? (
+              <div className="py-8 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                Loading your children...
               </div>
-            )}
-
-            {children.length === 0 && !childrenError && (
+            ) : children.length === 0 ? (
               <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
                 <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                 <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                   No children are linked to your account yet.
                 </p>
               </div>
+            ) : (
+              <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                {children.map((child) => {
+                  const isSelected = selectedChild?.student_id === child.student_id;
+                  return (
+                    <button
+                      key={child.student_id}
+                      type="button"
+                      onClick={() => handleSelectChild(child.student_id)}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#1D0410]/40 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
+                          {child.student_name}
+                        </p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                          {[child.class_name, child.roll_no ? `Roll #${child.roll_no}` : '']
+                            .filter(Boolean)
+                            .join(' · ') || 'Student'}
+                        </p>
+                      </div>
+                      {isSelected && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-[11px] font-semibold shrink-0">
+                          <Check className="w-3 h-3" />
+                          Selected
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             )}
+          </div>
 
-            {/* Chat Entry Card */}
+          {/* Profile Actions */}
+          <div className="pt-1 space-y-2.5">
             <button
               type="button"
-              onClick={() => setShowChat(true)}
-              className="w-full min-h-[58px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+              onClick={onAddAnotherChild}
+              className="w-full min-h-[48px] px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-white/10 text-[#C9A227] flex items-center justify-center shrink-0">
-                  <MessageSquare className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
-                    Chat
-                  </p>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                    Message teachers
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {chatUnreadCount > 0 && (
-                  <span className="min-w-[22px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center tabular-nums">
-                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
-                  </span>
-                )}
-                <ChevronRight className="w-4 h-4 text-neutral-400" />
-              </div>
+              <UserPlus className="w-4 h-4 shrink-0" />
+              <span>Add another child</span>
             </button>
 
-            {schoolFunctions.announcements && !selectedChild && todayAnnouncements.length > 0 && (
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-2 px-1">
-                  <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                    Announcements
-                  </h3>
-                </div>
-                <div className="space-y-2.5">
-                  {todayAnnouncements.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        {item.title && (
-                          <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
-                            {item.title}
-                          </h4>
-                        )}
-                        {item.created_at && (
-                          <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
-                            {formatAnnouncementDate(item.created_at)}
-                          </span>
-                        )}
-                      </div>
-                      {item.body && (
-                        <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line">
-                          {item.body}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
+            {onOpenAccounts && (
+              <button
+                type="button"
+                onClick={onOpenAccounts}
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-neutral-200 dark:border-neutral-700 font-semibold text-sm flex items-center justify-between gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowLeftRight className="w-4 h-4 text-[#C9A227] shrink-0" />
+                  <span>Switch account</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+              </button>
             )}
 
-            {showNotifCard && (
-              <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm p-4 space-y-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
-                    <Bell className="w-4 h-4" />
-                  </div>
-                  <p className="text-sm font-semibold text-[#1D0410] dark:text-white leading-snug">
-                    Get fee slip messages on your phone
+            <button
+              type="button"
+              onClick={handleSignOutClick}
+              disabled={signingOut}
+              className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 ios-active"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
+            </button>
+          </div>
+        </div>
+      ) : activeTab === 'fees' && schoolFunctions.fees ? (
+        <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
+          {childrenError && (
+            <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{childrenError}</span>
+            </div>
+          )}
+
+          {loadingChildren ? (
+            <div className="py-12 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              Loading your children...
+            </div>
+          ) : (
+            <>
+              {renderChildSelector()}
+
+              {children.length === 0 && !childrenError && (
+                <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                  <Receipt className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+                  <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    No children are linked to your account yet.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleAllowNotifications}
-                  disabled={requestingNotif}
-                  className="w-full min-h-[44px] h-11 px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
-                >
-                  {requestingNotif ? 'Allowing...' : 'Allow notifications'}
-                </button>
-              </div>
-            )}
+              )}
 
-            {selectedChild && (
-              <>
-                {/* Fee Loading Error (non-blocking; attendance unaffected) */}
-                {schoolFunctions.fees && feesError && !loadingFees && (
-                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3 shadow-sm">
-                    <div className="flex items-start gap-2 min-w-0">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                      <span>{feesError}</span>
+              {selectedChild && (
+                <>
+                  {/* Fee Loading Error */}
+                  {feesError && !loadingFees && (
+                    <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3 shadow-sm">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                        <span>{feesError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => loadFees(selectedChild.student_id)}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0 whitespace-nowrap"
+                      >
+                        Retry
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => loadFees(selectedChild.student_id)}
-                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0 whitespace-nowrap"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                )}
+                  )}
 
-                {/* FEE SLIP CARD (newest month's challan) */}
-                {schoolFunctions.fees && newestChallan && (() => {
-                  const hasSections =
-                    Array.isArray(newestChallan.sections) && newestChallan.sections.length > 0;
-                  const hasPreviousDues = newestChallan.previous_dues > 0;
-                  const showBreakdown = hasSections || hasPreviousDues;
+                  {loadingFees && feeChallans.length === 0 && (
+                    <div className="py-10 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                      Loading fee slips...
+                    </div>
+                  )}
 
-                  return (
-                  <div className="space-y-3">
-                    <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
-                      {newestChallan.status === 'pending' && (
-                        <div className="px-4 py-2.5 bg-[#1D0410] text-white border-b border-neutral-200/20 flex items-center gap-2">
-                          <Receipt className="w-4 h-4 text-[#C9A227] shrink-0" />
-                          <p className="text-xs font-semibold leading-snug">
-                            {pendingBannerName
-                              ? `Fee slip for ${pendingBannerName} has arrived. Please pay.`
-                              : "Your child's fee slip has arrived. Please pay."}
-                          </p>
-                        </div>
-                      )}
+                  {!loadingFees && !feesError && feeChallans.length === 0 && (
+                    <div className="text-center py-10 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                      <Receipt className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+                      <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        No fee slips yet for {selectedChild.student_name}.
+                      </p>
+                    </div>
+                  )}
 
-                      <div className="p-4 space-y-3">
-                        {/* Slip Header: Title + Amount (single amount only when no breakdown) */}
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <h3 className="text-base font-bold text-[#1D0410] dark:text-white leading-snug">
-                              {newestChallan.title || 'Fee Challan'}
-                            </h3>
-                            {newestChallan.month && (
-                              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-0.5">
-                                {formatFeeMonth(newestChallan.month)}
-                              </p>
+                  {/* FEE SLIP CARD (newest month's challan) */}
+                  {newestChallan && (() => {
+                    const hasSections =
+                      Array.isArray(newestChallan.sections) && newestChallan.sections.length > 0;
+                    const hasPreviousDues = newestChallan.previous_dues > 0;
+                    const showBreakdown = hasSections || hasPreviousDues;
+
+                    return (
+                    <div className="space-y-3">
+                      <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
+                        {newestChallan.status === 'pending' && (
+                          <div className="px-4 py-2.5 bg-[#1D0410] text-white border-b border-neutral-200/20 flex items-center gap-2">
+                            <Receipt className="w-4 h-4 text-[#C9A227] shrink-0" />
+                            <p className="text-xs font-semibold leading-snug">
+                              {pendingBannerName
+                                ? `Fee slip for ${pendingBannerName} has arrived. Please pay.`
+                                : "Your child's fee slip has arrived. Please pay."}
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="p-4 space-y-3">
+                          {/* Slip Header: Title + Amount (single amount only when no breakdown) */}
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <h3 className="text-base font-bold text-[#1D0410] dark:text-white leading-snug">
+                                {newestChallan.title || 'Fee Challan'}
+                              </h3>
+                              {newestChallan.month && (
+                                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-0.5">
+                                  {formatFeeMonth(newestChallan.month)}
+                                </p>
+                              )}
+                            </div>
+                            {!showBreakdown && formatFeeAmount(newestChallan.amount) && (
+                              <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
+                                {formatFeeAmount(newestChallan.amount)}
+                              </span>
                             )}
                           </div>
-                          {!showBreakdown && formatFeeAmount(newestChallan.amount) && (
-                            <span className="text-lg font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
-                              {formatFeeAmount(newestChallan.amount)}
-                            </span>
-                          )}
-                        </div>
 
-                        {/* Fee Sections + Previous Dues + Total Breakdown */}
-                        {showBreakdown && (
-                          <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
-                            {hasSections &&
-                              newestChallan.sections!.map((section, idx) => (
-                                <div
-                                  key={`${section.name}-${idx}`}
-                                  className="flex items-center justify-between gap-3"
-                                >
-                                  <span className="text-neutral-700 dark:text-neutral-300">
-                                    {section.name}
-                                  </span>
-                                  <span className="font-mono tabular-nums font-medium text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
-                                    {formatFeeAmount(section.amount)}
+                          {/* Fee Sections + Previous Dues + Total Breakdown */}
+                          {showBreakdown && (
+                            <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
+                              {hasSections &&
+                                newestChallan.sections!.map((section, idx) => (
+                                  <div
+                                    key={`${section.name}-${idx}`}
+                                    className="flex items-center justify-between gap-3"
+                                  >
+                                    <span className="text-neutral-700 dark:text-neutral-300">
+                                      {section.name}
+                                    </span>
+                                    <span className="font-mono tabular-nums font-medium text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
+                                      {formatFeeAmount(section.amount)}
+                                    </span>
+                                  </div>
+                                ))}
+                              {hasPreviousDues && (
+                                <div className="text-amber-700 dark:text-amber-300 font-medium">
+                                  Previous dues: {formatFeeAmount(newestChallan.previous_dues)}
+                                </div>
+                              )}
+                              {formatFeeAmount(newestChallan.amount) && (
+                                <div className="pt-1.5 border-t border-neutral-200/80 dark:border-neutral-800/80 flex items-center justify-between gap-3">
+                                  <span className="text-sm font-bold text-[#1D0410] dark:text-white">
+                                    Total: {formatFeeAmount(newestChallan.amount)}
                                   </span>
                                 </div>
-                              ))}
-                            {hasPreviousDues && (
-                              <div className="text-amber-700 dark:text-amber-300 font-medium">
-                                Previous dues: {formatFeeAmount(newestChallan.previous_dues)}
-                              </div>
-                            )}
-                            {formatFeeAmount(newestChallan.amount) && (
-                              <div className="pt-1.5 border-t border-neutral-200/80 dark:border-neutral-800/80 flex items-center justify-between gap-3">
-                                <span className="text-sm font-bold text-[#1D0410] dark:text-white">
-                                  Total: {formatFeeAmount(newestChallan.amount)}
+                              )}
+                            </div>
+                          )}
+
+                          {/* Slip Details */}
+                          <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
+                            {newestChallan.school_name && (
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-neutral-500 dark:text-neutral-400">School</span>
+                                <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                  {newestChallan.school_name}
                                 </span>
                               </div>
                             )}
+                            {newestChallan.student_name && (
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-neutral-500 dark:text-neutral-400">Student</span>
+                                <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                  {newestChallan.student_name}
+                                </span>
+                              </div>
+                            )}
+                            {newestChallan.class_name && (
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-neutral-500 dark:text-neutral-400">Class</span>
+                                <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                  {newestChallan.class_name}
+                                </span>
+                              </div>
+                            )}
+                            {newestChallan.challan_no && (
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-neutral-500 dark:text-neutral-400">
+                                  Slip number
+                                </span>
+                                <span className="font-mono font-semibold text-[#1D0410] dark:text-white text-right">
+                                  {newestChallan.challan_no}
+                                </span>
+                              </div>
+                            )}
+                            {Array.isArray(newestChallan.extra_fields) &&
+                              newestChallan.extra_fields.length > 0 &&
+                              newestChallan.extra_fields.map((field, idx) => (
+                                <div
+                                  key={`${field.label}-${idx}`}
+                                  className="flex items-center justify-between gap-3"
+                                >
+                                  <span className="text-neutral-500 dark:text-neutral-400">
+                                    {field.label}
+                                  </span>
+                                  <span className="font-semibold text-[#1D0410] dark:text-white text-right">
+                                    {field.value}
+                                  </span>
+                                </div>
+                              ))}
+                            {formatDueDate(newestChallan.month, newestChallan.due_day) && (
+                              <div className="pt-0.5 text-neutral-700 dark:text-neutral-300 font-medium">
+                                {formatDueDate(newestChallan.month, newestChallan.due_day)}
+                              </div>
+                            )}
+                            {newestChallan.payment_line && (
+                              <div className="pt-1 text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                                {newestChallan.payment_line}
+                              </div>
+                            )}
+                            {newestChallan.note && (
+                              <div className="pt-0.5 text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                                {newestChallan.note}
+                              </div>
+                            )}
                           </div>
-                        )}
 
-                        {/* Slip Details */}
-                        <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
-                          {newestChallan.school_name && (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-neutral-500 dark:text-neutral-400">School</span>
-                              <span className="font-semibold text-[#1D0410] dark:text-white text-right">
-                                {newestChallan.school_name}
-                              </span>
-                            </div>
-                          )}
-                          {newestChallan.student_name && (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-neutral-500 dark:text-neutral-400">Student</span>
-                              <span className="font-semibold text-[#1D0410] dark:text-white text-right">
-                                {newestChallan.student_name}
-                              </span>
-                            </div>
-                          )}
-                          {newestChallan.class_name && (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-neutral-500 dark:text-neutral-400">Class</span>
-                              <span className="font-semibold text-[#1D0410] dark:text-white text-right">
-                                {newestChallan.class_name}
-                              </span>
-                            </div>
-                          )}
-                          {newestChallan.challan_no && (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-neutral-500 dark:text-neutral-400">
-                                Slip number
-                              </span>
-                              <span className="font-mono font-semibold text-[#1D0410] dark:text-white text-right">
-                                {newestChallan.challan_no}
-                              </span>
-                            </div>
-                          )}
-                          {formatDueDate(newestChallan.month, newestChallan.due_day) && (
-                            <div className="pt-0.5 text-neutral-700 dark:text-neutral-300 font-medium">
-                              {formatDueDate(newestChallan.month, newestChallan.due_day)}
-                            </div>
-                          )}
-                          {newestChallan.payment_line && (
-                            <div className="pt-1 text-neutral-700 dark:text-neutral-300 leading-relaxed">
-                              {newestChallan.payment_line}
-                            </div>
-                          )}
-                          {newestChallan.note && (
-                            <div className="pt-0.5 text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                              {newestChallan.note}
-                            </div>
-                          )}
-                        </div>
+                          {/* Status Area */}
+                          <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                            {newestChallan.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFeeDoneError(null);
+                                  setConfirmingChallan(newestChallan);
+                                }}
+                                className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+                              >
+                                <Check className="w-4 h-4 shrink-0" />
+                                <span>Done — I have paid</span>
+                              </button>
+                            )}
 
-                        {/* Status Area */}
-                        <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
-                          {newestChallan.status === 'pending' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFeeDoneError(null);
-                                setConfirmingChallan(newestChallan);
-                              }}
-                              className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
-                            >
-                              <Check className="w-4 h-4 shrink-0" />
-                              <span>Done — I have paid</span>
-                            </button>
-                          )}
+                            {newestChallan.status === 'parent_done' && (
+                              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 py-1">
+                                You marked Done. The school will confirm your payment.
+                              </p>
+                            )}
 
-                          {newestChallan.status === 'parent_done' && (
-                            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 py-1">
-                              You marked Done. The school will confirm your payment.
-                            </p>
-                          )}
+                            {newestChallan.status === 'paid' && (
+                              <div className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-700 dark:text-emerald-400 py-1">
+                                <CheckCircle2 className="w-5 h-5 shrink-0" />
+                                <span>Paid</span>
+                              </div>
+                            )}
 
-                          {newestChallan.status === 'paid' && (
-                            <div className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-700 dark:text-emerald-400 py-1">
-                              <CheckCircle2 className="w-5 h-5 shrink-0" />
-                              <span>Paid</span>
-                            </div>
-                          )}
-
-                          {newestChallan.status === 'carried_forward' && (
-                            <p className="text-xs font-semibold text-neutral-600 dark:text-neutral-300 py-1">
-                              Added to next challan
-                            </p>
-                          )}
+                            {newestChallan.status === 'carried_forward' && (
+                              <p className="text-xs font-semibold text-neutral-600 dark:text-neutral-300 py-1">
+                                Added to next challan
+                              </p>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    {/* Older Months */}
-                    {olderChallans.length > 0 && (
-                      <div className="space-y-2">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
-                          Previous fee slips
-                        </h3>
-                        <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
-                          {olderChallans.map((challan) => {
-                            const rowHasSections =
-                              Array.isArray(challan.sections) && challan.sections.length > 0;
-                            const rowHasPreviousDues = challan.previous_dues > 0;
-                            const rowShowBreakdown = rowHasSections || rowHasPreviousDues;
+                      {/* Older Months */}
+                      {olderChallans.length > 0 && (
+                        <div className="space-y-2">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+                            Previous fee slips
+                          </h3>
+                          <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                            {olderChallans.map((challan) => {
+                              const rowHasSections =
+                                Array.isArray(challan.sections) && challan.sections.length > 0;
+                              const rowHasPreviousDues = challan.previous_dues > 0;
+                              const rowShowBreakdown = rowHasSections || rowHasPreviousDues;
 
-                            return (
-                              <div key={challan.challan_id} className="px-4 py-3 space-y-2.5">
-                                <div className="flex items-center justify-between gap-3">
-                                  <div className="min-w-0">
-                                    <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
-                                      {formatFeeMonth(challan.month)}
-                                    </p>
-                                    {challan.status === 'pending' && (
-                                      <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
-                                        Pending
+                              return (
+                                <div key={challan.challan_id} className="px-4 py-3 space-y-2.5">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-semibold text-[#1D0410] dark:text-white">
+                                        {formatFeeMonth(challan.month)}
                                       </p>
-                                    )}
-                                    {challan.status === 'parent_done' && (
-                                      <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
-                                        Waiting for school confirmation
-                                      </p>
-                                    )}
-                                    {challan.status === 'paid' && (
-                                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 inline-flex items-center gap-1">
-                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                        <span>Paid</span>
-                                      </p>
-                                    )}
-                                    {challan.status === 'carried_forward' && (
-                                      <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 mt-0.5">
-                                        Added to next challan
-                                      </p>
+                                      {challan.status === 'pending' && (
+                                        <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                          Pending
+                                        </p>
+                                      )}
+                                      {challan.status === 'parent_done' && (
+                                        <p className="text-xs font-medium text-amber-700 dark:text-amber-300 mt-0.5">
+                                          Waiting for school confirmation
+                                        </p>
+                                      )}
+                                      {challan.status === 'paid' && (
+                                        <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 inline-flex items-center gap-1">
+                                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Paid</span>
+                                        </p>
+                                      )}
+                                      {challan.status === 'carried_forward' && (
+                                        <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 mt-0.5">
+                                          Added to next challan
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    {!rowShowBreakdown && formatFeeAmount(challan.amount) && (
+                                      <span className="text-sm font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
+                                        {formatFeeAmount(challan.amount)}
+                                      </span>
                                     )}
                                   </div>
 
-                                  {!rowShowBreakdown && formatFeeAmount(challan.amount) && (
-                                    <span className="text-sm font-bold text-[#1D0410] dark:text-white font-mono tabular-nums whitespace-nowrap shrink-0">
-                                      {formatFeeAmount(challan.amount)}
-                                    </span>
+                                  {rowShowBreakdown && (
+                                    <div className="space-y-1 text-xs pt-1 border-t border-neutral-200/70 dark:border-neutral-800/70">
+                                      {rowHasSections &&
+                                        challan.sections!.map((section, idx) => (
+                                          <div
+                                            key={`${section.name}-${idx}`}
+                                            className="flex items-center justify-between gap-3"
+                                          >
+                                            <span className="text-neutral-700 dark:text-neutral-300">
+                                              {section.name}
+                                            </span>
+                                            <span className="font-mono tabular-nums font-medium text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
+                                              {formatFeeAmount(section.amount)}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      {rowHasPreviousDues && (
+                                        <div className="text-amber-700 dark:text-amber-300 font-medium">
+                                          Previous dues: {formatFeeAmount(challan.previous_dues)}
+                                        </div>
+                                      )}
+                                      {formatFeeAmount(challan.amount) && (
+                                        <div className="pt-1 font-bold text-[#1D0410] dark:text-white">
+                                          Total: {formatFeeAmount(challan.amount)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {challan.status === 'pending' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setFeeDoneError(null);
+                                        setConfirmingChallan(challan);
+                                      }}
+                                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
+                                    >
+                                      <Check className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Done — I have paid</span>
+                                    </button>
                                   )}
                                 </div>
-
-                                {rowShowBreakdown && (
-                                  <div className="space-y-1 text-xs pt-1 border-t border-neutral-200/70 dark:border-neutral-800/70">
-                                    {rowHasSections &&
-                                      challan.sections!.map((section, idx) => (
-                                        <div
-                                          key={`${section.name}-${idx}`}
-                                          className="flex items-center justify-between gap-3"
-                                        >
-                                          <span className="text-neutral-700 dark:text-neutral-300">
-                                            {section.name}
-                                          </span>
-                                          <span className="font-mono tabular-nums font-medium text-[#1D0410] dark:text-white whitespace-nowrap shrink-0">
-                                            {formatFeeAmount(section.amount)}
-                                          </span>
-                                        </div>
-                                      ))}
-                                    {rowHasPreviousDues && (
-                                      <div className="text-amber-700 dark:text-amber-300 font-medium">
-                                        Previous dues: {formatFeeAmount(challan.previous_dues)}
-                                      </div>
-                                    )}
-                                    {formatFeeAmount(challan.amount) && (
-                                      <div className="pt-1 font-bold text-[#1D0410] dark:text-white">
-                                        Total: {formatFeeAmount(challan.amount)}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-
-                                {challan.status === 'pending' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setFeeDoneError(null);
-                                      setConfirmingChallan(challan);
-                                    }}
-                                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
-                                  >
-                                    <Check className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Done — I have paid</span>
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                  );
-                })()}
+                      )}
+                    </div>
+                    );
+                  })()}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        /* Home Tab: Child selector, Today / Past days, Monthly Report, Announcements */
+        <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
+          {childrenError && (
+            <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{childrenError}</span>
+            </div>
+          )}
 
-                {/* Monthly Report Card (below the fee slip card) */}
+          {loadingChildren ? (
+            <div className="py-12 text-center text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              Loading your children...
+            </div>
+          ) : (
+            <>
+              {renderChildSelector()}
+
+              {children.length === 0 && !childrenError && (
+                <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                  <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+                  <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    No children are linked to your account yet.
+                  </p>
+                </div>
+              )}
+
+              {schoolFunctions.announcements && !selectedChild && todayAnnouncements.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2 px-1">
+                    <Megaphone className="w-4 h-4 text-[#C9A227] shrink-0" />
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Announcements
+                    </h3>
+                  </div>
+                  <div className="space-y-2.5">
+                    {todayAnnouncements.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          {item.title && (
+                            <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                              {item.title}
+                            </h4>
+                          )}
+                          {item.created_at && (
+                            <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                              {formatAnnouncementDate(item.created_at)}
+                            </span>
+                          )}
+                        </div>
+                        {item.body && (
+                          <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line">
+                            {item.body}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {showNotifCard && (
+                <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm p-4 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+                      <Bell className="w-4 h-4" />
+                    </div>
+                    <p className="text-sm font-semibold text-[#1D0410] dark:text-white leading-snug">
+                      Get fee slip messages on your phone
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAllowNotifications}
+                    disabled={requestingNotif}
+                    className="w-full min-h-[44px] h-11 px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {requestingNotif ? 'Allowing...' : 'Allow notifications'}
+                  </button>
+                </div>
+              )}
+
+              {selectedChild && (
+                <>
+                {/* Monthly Report Card */}
                 {schoolFunctions.monthly_report && monthlyReport.children.length > 0 && (
                   <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
                     <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
@@ -1342,32 +1542,18 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 </div>
               </>
             )}
-
-            {/* Apply Leave & Add Another Child Actions */}
-            <div className="pt-2 space-y-2.5">
-              {children.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowApplyLeave(true)}
-                  className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
-                >
-                  <CalendarPlus className="w-4 h-4 text-[#C9A227] shrink-0" />
-                  <span>Apply Leave</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={onAddAnotherChild}
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
-              >
-                <UserPlus className="w-4 h-4 shrink-0" />
-                <span>Add another child</span>
-              </button>
-            </div>
           </>
         )}
-      </div>
+        </div>
+      )}
+
+      {/* Fixed Bottom Parent Tab Bar */}
+      <ParentTabBar
+        currentTab={activeTab}
+        onTabChange={handleTabChange}
+        showFeesTab={schoolFunctions.fees}
+        chatUnreadCount={chatUnreadCount}
+      />
 
       {/* In-App Fee Done Confirmation Modal */}
       {confirmingChallan && (
@@ -1436,36 +1622,6 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               localStorage.setItem(lastSeenKey, seenIso);
             } catch {}
             setShowNotifications(false);
-          }}
-        />
-      )}
-
-      {/* Apply Leave Modal */}
-      {showApplyLeave && (
-        <ApplyLeaveModal
-          session={session}
-          childrenList={children}
-          initialStudentId={selectedStudentId}
-          onClose={() => {
-            setShowApplyLeave(false);
-            void loadLeaveNotifications();
-          }}
-        />
-      )}
-
-      {/* Chat Modal */}
-      {showChat && (
-        <ChatScreen
-          key={session.parent_id}
-          role="parent"
-          userId={session.parent_id}
-          pin={session.pin}
-          userName={accountName || children[0]?.student_name || ''}
-          mode="modal"
-          onUnreadChange={setChatUnreadCount}
-          onClose={() => {
-            setShowChat(false);
-            void loadChatUnread();
           }}
         />
       )}

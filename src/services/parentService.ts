@@ -4,6 +4,7 @@ import {
   ApplyStudentLeaveResult,
   ChildAttendanceRow,
   ChildFeeChallan,
+  FeeChallanExtraField,
   FeeChallanSection,
   LeaveApplicationStatus,
   ParentChild,
@@ -518,6 +519,35 @@ function normalizeFeeSections(raw: unknown): FeeChallanSection[] | null {
   return sections.length > 0 ? sections : null;
 }
 
+function normalizeFeeChallanExtraFields(raw: unknown): FeeChallanExtraField[] {
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const fields: FeeChallanExtraField[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    const label =
+      entry.label === null || entry.label === undefined ? '' : String(entry.label).trim();
+    const value =
+      entry.value === null || entry.value === undefined ? '' : String(entry.value).trim();
+    if (!label || !value) continue;
+    fields.push({ label, value });
+    if (fields.length >= 10) break;
+  }
+
+  return fields;
+}
+
 function normalizePreviousDues(raw: unknown): number {
   if (raw === null || raw === undefined || String(raw).trim() === '') return 0;
   const num = Number(raw);
@@ -585,6 +615,9 @@ export async function getMyChildFees(
         student_name: String(row.out_student_name ?? row.student_name ?? '').trim(),
         class_name: String(row.out_class_name ?? row.class_name ?? '').trim(),
         sections: normalizeFeeSections(row.out_sections ?? row.sections),
+        extra_fields: normalizeFeeChallanExtraFields(
+          row.out_fee_challan_extra_fields ?? row.fee_challan_extra_fields
+        ),
         previous_dues: normalizePreviousDues(row.out_previous_dues ?? row.previous_dues),
         paid_at: String(row.out_paid_at ?? row.paid_at ?? '').trim() || null,
         updated_at: String(row.out_updated_at ?? row.updated_at ?? '').trim() || null,

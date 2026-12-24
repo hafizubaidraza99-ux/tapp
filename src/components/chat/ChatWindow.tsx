@@ -6,9 +6,28 @@ import {
   AlertCircle,
   MessageSquare,
   Users,
+  Building2,
+  Paperclip,
+  X,
+  Image as ImageIcon,
+  Video as VideoIcon,
 } from 'lucide-react';
-import { ChatConversationItem, ChatMessageItem, UserRole } from '../../types';
-import { getChatMessages, sendChatMessage } from '../../services/chatService';
+import {
+  ChatConversationItem,
+  ChatMediaType,
+  ChatMessageItem,
+  UserRole,
+} from '../../types';
+import {
+  CHAT_MEDIA_ACCEPT,
+  formatMediaSize,
+  getChatMessages,
+  isHeadChatKind,
+  isSafeMediaUrl,
+  sendChatMessage,
+  uploadChatMedia,
+  validateChatMediaFile,
+} from '../../services/chatService';
 import { formatChatTimestamp } from '../../utils/dateUtils';
 
 interface ChatWindowProps {
@@ -16,8 +35,23 @@ interface ChatWindowProps {
   userId: string;
   pin: string;
   userName: string;
+  schoolId?: string;
+  headAccessToken?: string;
   conversation: ChatConversationItem;
   onBack: () => void;
+  onMessagesLoaded?: (messages: ChatMessageItem[]) => void;
+}
+
+interface PendingAttachment {
+  file: File;
+  previewUrl: string;
+  mediaType: ChatMediaType;
+  ext: string;
+  contentType: string;
+  uploaded?: {
+    media_url: string;
+    media_type: ChatMediaType;
+  };
 }
 
 export function isGroupChatKind(kind: string): boolean {
@@ -30,8 +64,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   userId,
   pin,
   userName,
+  schoolId,
+  headAccessToken,
   conversation,
   onBack,
+  onMessagesLoaded,
 }) => {
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -39,15 +76,56 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [draft, setDraft] = useState<string>('');
+  const [pendingMedia, setPendingMedia] = useState<PendingAttachment | null>(null);
   const [sending, setSending] = useState<boolean>(false);
+  const [uploadStage, setUploadStage] = useState<'idle' | 'uploading' | 'sending'>('idle');
   const [sendError, setSendError] = useState<string | null>(null);
 
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>({});
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSignatureRef = useRef<string>('');
   const didInitialScrollRef = useRef<boolean>(false);
   const mountedRef = useRef<boolean>(true);
+  const previewUrlRef = useRef<string | null>(null);
 
   const isGroup = isGroupChatKind(conversation.kind);
+  const isHead = isHeadChatKind(conversation.kind, conversation.other_role);
+
+  useEffect(() => {
+    previewUrlRef.current = pendingMedia?.previewUrl ?? null;
+  }, [pendingMedia]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxUrl(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxUrl]);
+
+  const clearPendingMedia = useCallback(() => {
+    setPendingMedia((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return null;
+    });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, []);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     requestAnimationFrame(() => {
@@ -66,14 +144,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       }
 
       try {
-        const res = await getChatMessages(role, userId, pin, conversation.conversation_id);
+        const headAuth =
+          role === 'head' && headAccessToken && schoolId
+            ? { schoolId, accessToken: headAccessToken }
+            : undefined;
+        const res = await getChatMessages(
+          role,
+          userId,
+          pin,
+          conversation.conversation_id,
+          headAuth
+        );
         if (!mountedRef.current) return;
 
         if (res.success) {
           setMessages(res.messages);
           setLoadError(null);
+          onMessagesLoaded?.(res.messages);
           const lastMsg = res.messages[res.messages.length - 1];
-          const signature = `${res.messages.length}:${lastMsg?.id || ''}:${lastMsg?.created_at || ''}`;
+          const signature = `${res.messages.length}:${lastMsg?.id || ''}:${lastMsg?.created_at || ''}:${lastMsg?.media_url || ''}`;
           if (!didInitialScrollRef.current) {
             didInitialScrollRef.current = true;
             lastSignatureRef.current = signature;
@@ -97,7 +186,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         }
       }
     },
-    [role, userId, pin, conversation.conversation_id, scrollToBottom]
+    [
+      role,
+      userId,
+      pin,
+      schoolId,
+      headAccessToken,
+      conversation.conversation_id,
+      scrollToBottom,
+      onMessagesLoaded,
+    ]
   );
 
   useEffect(() => {
@@ -105,6 +203,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     didInitialScrollRef.current = false;
     lastSignatureRef.current = '';
     setMessages([]);
+    setFailedMediaIds({});
+    setLightboxUrl(null);
     void fetchMessages({ initial: true });
 
     const intervalId = setInterval(() => {
@@ -117,24 +217,94 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     };
   }, [fetchMessages]);
 
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset input so selecting the same file again after removal still fires onChange
+    e.target.value = '';
+    if (!file) return;
+
+    const validation = validateChatMediaFile(file);
+    if (!validation.ok) {
+      setSendError(validation.error);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    setPendingMedia((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return {
+        file,
+        previewUrl,
+        mediaType: validation.mediaType,
+        ext: validation.ext,
+        contentType: validation.contentType,
+      };
+    });
+    setSendError(null);
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanText = draft.trim();
-    if (!cleanText || sending) return;
+    if ((!cleanText && !pendingMedia) || sending) return;
 
     setSending(true);
     setSendError(null);
     try {
+      let mediaPayload: { media_url: string; media_type: ChatMediaType } | undefined;
+
+      if (pendingMedia) {
+        if (pendingMedia.uploaded) {
+          mediaPayload = pendingMedia.uploaded;
+        } else {
+          setUploadStage('uploading');
+          const uploadRes = await uploadChatMedia({
+            role,
+            userId,
+            pin,
+            schoolId,
+            conversationId: conversation.conversation_id,
+            file: pendingMedia.file,
+            mediaType: pendingMedia.mediaType,
+            ext: pendingMedia.ext,
+            contentType: pendingMedia.contentType,
+            headAccessToken,
+          });
+          if (!mountedRef.current) return;
+          if (!uploadRes.success || !uploadRes.media_url || !uploadRes.media_type) {
+            setSendError(
+              uploadRes.error || 'Could not upload this file right now. Please try again.'
+            );
+            return;
+          }
+          mediaPayload = {
+            media_url: uploadRes.media_url,
+            media_type: uploadRes.media_type,
+          };
+          setPendingMedia((prev) => (prev ? { ...prev, uploaded: mediaPayload } : prev));
+        }
+      }
+
+      setUploadStage('sending');
+      const headAuth =
+        role === 'head' && headAccessToken && schoolId
+          ? { schoolId, accessToken: headAccessToken }
+          : undefined;
       const res = await sendChatMessage(
         role,
         userId,
         pin,
         conversation.conversation_id,
-        cleanText
+        cleanText,
+        mediaPayload,
+        headAuth
       );
       if (!mountedRef.current) return;
       if (res.success) {
         setDraft('');
+        clearPendingMedia();
         await fetchMessages();
         scrollToBottom('smooth');
       } else {
@@ -147,6 +317,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     } finally {
       if (mountedRef.current) {
         setSending(false);
+        setUploadStage('idle');
       }
     }
   };
@@ -158,6 +329,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     if (!normalizedSender || !normalizedMe) return false;
     return normalizedSender === normalizedMe;
   };
+
+  const markMediaFailed = (id: string) => {
+    setFailedMediaIds((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
+  };
+
+  const sendButtonLabel =
+    uploadStage === 'uploading'
+      ? pendingMedia?.mediaType === 'video'
+        ? 'Uploading...'
+        : 'Uploading...'
+      : uploadStage === 'sending'
+        ? 'Sending...'
+        : 'Send';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -177,12 +361,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <h2 className="text-base font-bold leading-tight truncate">
                 {conversation.title}
               </h2>
-              {isGroup && (
+              {isGroup ? (
                 <p className="text-[11px] text-[#C9A227] font-medium flex items-center gap-1 mt-0.5">
                   <Users className="w-3 h-3 shrink-0" />
                   <span>Group chat</span>
                 </p>
-              )}
+              ) : isHead ? (
+                <p className="text-[11px] text-[#C9A227] font-medium flex items-center gap-1 mt-0.5">
+                  <Building2 className="w-3 h-3 shrink-0" />
+                  <span>Principal Office</span>
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -231,26 +420,91 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             messages.map((msg) => {
               const mine = isMyMessage(msg);
               const timeLabel = formatChatTimestamp(msg.created_at);
+              const safeUrl = msg.media_url && isSafeMediaUrl(msg.media_url) ? msg.media_url : null;
+              const hasRenderableMedia = Boolean(safeUrl && msg.media_type);
+              const mediaFailed = Boolean(failedMediaIds[msg.id]);
+              const showSenderLabel =
+                !mine &&
+                msg.sender_name &&
+                (isGroup || isHeadChatKind('', msg.sender_role));
+
               return (
                 <div
                   key={msg.id}
                   className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
                 >
-                  {isGroup && !mine && msg.sender_name && (
+                  {showSenderLabel && (
                     <span className="text-[11px] font-semibold text-[#C9A227] px-1 mb-1">
                       {msg.sender_name}
                     </span>
                   )}
                   <div
-                    className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl shadow-sm break-words ${
+                    className={`max-w-[82%] rounded-2xl shadow-sm break-words overflow-hidden ${
+                      hasRenderableMedia ? 'p-1.5' : 'px-3.5 py-2.5'
+                    } ${
                       mine
                         ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#1D0410] rounded-br-md'
                         : 'bg-neutral-100 text-[#1D0410] dark:bg-[#2A0719] dark:text-white border border-neutral-200 dark:border-neutral-700 rounded-bl-md'
                     }`}
                   >
-                    <p className="text-sm leading-relaxed whitespace-pre-line">
-                      {msg.body}
-                    </p>
+                    {hasRenderableMedia && !mediaFailed && msg.media_type === 'image' && (
+                      <button
+                        type="button"
+                        onClick={() => setLightboxUrl(safeUrl)}
+                        aria-label="Open photo"
+                        className="block rounded-xl overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#C9A227]"
+                      >
+                        <img
+                          src={safeUrl!}
+                          alt={msg.body ? msg.body : 'Shared photo'}
+                          loading="lazy"
+                          onError={() => markMediaFailed(msg.id)}
+                          className="w-full max-w-[260px] max-h-64 object-cover rounded-xl block"
+                        />
+                      </button>
+                    )}
+
+                    {hasRenderableMedia && !mediaFailed && msg.media_type === 'video' && (
+                      <video
+                        src={safeUrl!}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        onError={() => markMediaFailed(msg.id)}
+                        className="w-full max-w-[260px] max-h-64 rounded-xl bg-black block"
+                      />
+                    )}
+
+                    {hasRenderableMedia && mediaFailed && (
+                      <div
+                        className={`px-3 py-2.5 rounded-xl text-xs flex items-center gap-2 ${
+                          mine
+                            ? 'bg-white/10 dark:bg-[#1D0410]/10'
+                            : 'bg-neutral-200/70 dark:bg-[#1D0410]'
+                        }`}
+                      >
+                        {msg.media_type === 'video' ? (
+                          <VideoIcon className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <ImageIcon className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {msg.media_type === 'video'
+                            ? 'Video could not be loaded.'
+                            : 'Photo could not be loaded.'}
+                        </span>
+                      </div>
+                    )}
+
+                    {msg.body && (
+                      <p
+                        className={`text-sm leading-relaxed whitespace-pre-line ${
+                          hasRenderableMedia ? 'px-2 pt-2 pb-1' : ''
+                        }`}
+                      >
+                        {msg.body}
+                      </p>
+                    )}
                   </div>
                   {timeLabel && (
                     <span className="text-[10px] font-medium text-neutral-400 dark:text-neutral-500 px-1 mt-1">
@@ -270,13 +524,91 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           className="shrink-0 px-3 py-3 bg-white dark:bg-[#1D0410] border-t border-neutral-200 dark:border-neutral-800 space-y-2"
         >
           {sendError && (
-            <div className="px-3 py-2 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+            <div
+              role="alert"
+              className="px-3 py-2 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-600" />
               <span>{sendError}</span>
             </div>
           )}
 
+          {pendingMedia && (
+            <div className="p-2 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-700 flex items-center gap-2.5">
+              <div className="w-14 h-14 rounded-xl overflow-hidden bg-black/10 dark:bg-black/40 shrink-0 flex items-center justify-center">
+                {pendingMedia.mediaType === 'image' ? (
+                  <img
+                    src={pendingMedia.previewUrl}
+                    alt="Selected photo preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <video
+                    src={pendingMedia.previewUrl}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-cover bg-black"
+                  />
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-semibold text-[#1D0410] dark:text-white truncate">
+                  {pendingMedia.file.name ||
+                    (pendingMedia.mediaType === 'video' ? 'Video' : 'Photo')}
+                </p>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 flex items-center gap-1 mt-0.5">
+                  {pendingMedia.mediaType === 'video' ? (
+                    <VideoIcon className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <ImageIcon className="w-3 h-3 shrink-0" />
+                  )}
+                  <span>
+                    {pendingMedia.mediaType === 'video' ? 'Video' : 'Photo'} ·{' '}
+                    {formatMediaSize(pendingMedia.file.size)}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => {
+                  clearPendingMedia();
+                  setSendError(null);
+                }}
+                aria-label="Remove attachment"
+                className="w-9 h-9 rounded-full bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 flex items-center justify-center shrink-0 disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {sending && uploadStage === 'uploading' && pendingMedia && (
+            <p className="text-[11px] font-medium text-[#C9A227] px-1">
+              Uploading {pendingMedia.mediaType === 'video' ? 'video' : 'photo'}...
+            </p>
+          )}
+
           <div className="flex items-end gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={CHAT_MEDIA_ACCEPT}
+              onChange={handleFileChange}
+              aria-label="Attach photo or video"
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach photo or video"
+              title="Attach photo or video"
+              className="min-w-[44px] min-h-[44px] h-11 w-11 rounded-2xl bg-neutral-100 hover:bg-neutral-200 dark:bg-[#2A0719] dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-neutral-200 dark:border-neutral-700 flex items-center justify-center shrink-0 transition-colors disabled:opacity-40"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
             <input
               type="text"
               value={draft}
@@ -284,22 +616,52 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 setDraft(e.target.value);
                 if (sendError) setSendError(null);
               }}
-              placeholder="Type a message..."
+              placeholder={pendingMedia ? 'Add a caption (optional)...' : 'Type a message...'}
               aria-label="Message"
               className="flex-1 min-h-[44px] h-11 px-4 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-200 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
             />
             <button
               type="submit"
-              disabled={!draft.trim() || sending}
+              disabled={(!draft.trim() && !pendingMedia) || sending}
               aria-label="Send message"
               className="min-w-[44px] min-h-[44px] h-11 px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] disabled:opacity-40 shrink-0"
             >
-              <Send className="w-4 h-4 shrink-0" />
-              <span>Send</span>
+              {sending ? (
+                <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4 shrink-0" />
+              )}
+              <span>{sendButtonLabel}</span>
             </button>
           </div>
         </form>
       </div>
+
+      {/* Full-size Image Lightbox */}
+      {lightboxUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Photo preview"
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-[80] bg-black/90 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="Close photo preview"
+            className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Full size photo"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 };

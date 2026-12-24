@@ -6,6 +6,7 @@ import {
   LogOut,
   Users,
   GraduationCap,
+  Building2,
 } from 'lucide-react';
 import { SavedAccount } from '../../types';
 import { getAccountKey } from '../../services/accountService';
@@ -69,7 +70,12 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
             const isActive = key === activeKey;
             const initial = (account.name || '').trim().charAt(0).toUpperCase() ||
               (account.role === 'teacher' ? 'T' : 'P');
-            const roleLabel = account.role === 'teacher' ? 'Teacher' : 'Parent';
+            const roleLabel =
+              account.role === 'teacher'
+                ? 'Teacher'
+                : account.role === 'head'
+                  ? 'Principal'
+                  : 'Parent';
 
             return (
               <div
@@ -103,6 +109,8 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 shrink-0">
                         {account.role === 'teacher' ? (
                           <GraduationCap className="w-3.5 h-3.5 text-[#C9A227]" />
+                        ) : account.role === 'head' ? (
+                          <Building2 className="w-3.5 h-3.5 text-[#C9A227]" />
                         ) : (
                           <Users className="w-3.5 h-3.5 text-[#C9A227]" />
                         )}

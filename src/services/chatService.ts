@@ -1,9 +1,18 @@
-import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
+import {
+  gatewayAction,
+  gatewayRpc,
+  gatewayCreateChatMediaUploadUrl,
+  gatewayCreateChatMediaReadUrl,
+  isConnectionError,
+  CONNECTION_ERROR_MESSAGE,
+} from '../lib/supabase';
 import {
   ChatContactItem,
   ChatContactsResult,
   ChatConversationItem,
   ChatListResult,
+  ChatMediaType,
+  ChatMediaUploadResult,
   ChatMessageItem,
   ChatMessagesResult,
   StartChatResult,
@@ -11,6 +20,267 @@ import {
   TeachingClassesResult,
   UserRole,
 } from '../types';
+
+export const CHAT_MEDIA_BUCKET = 'chat-media';
+export const CHAT_MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const CHAT_MEDIA_MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB
+export const CHAT_MEDIA_ACCEPT =
+  'image/jpeg,image/png,image/gif,image/webp,image/*,video/mp4,video/webm,video/quicktime,video/*';
+
+const IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  'image/bmp',
+]);
+
+const VIDEO_MIME_TYPES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/x-m4v',
+  'video/3gpp',
+]);
+
+const IMAGE_EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  bmp: 'image/bmp',
+};
+
+const VIDEO_EXT_TO_MIME: Record<string, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  '3gp': 'video/3gpp',
+};
+
+const MEDIA_WRONG_TYPE_ERROR =
+  'Only photos (JPG, PNG, GIF, WebP — max 10 MB) and videos (MP4, WebM, MOV — max 25 MB) can be sent.';
+
+const MEDIA_NOT_ENABLED_ERROR =
+  'Photo and video sending is not enabled on the school server yet. Please try again later.';
+
+const HEAD_CHAT_NOT_DEPLOYED_ERROR =
+  "Principal chat isn't deployed on the server yet. Please try again once the backend update is live.";
+
+export interface HeadChatAuth {
+  schoolId: string;
+  accessToken: string;
+}
+
+const MEDIA_UPLOAD_TIMEOUT_MS = 60000;
+
+const signedReadUrlCache = new Map<string, string>();
+let readUrlActionMissing = false;
+
+export function isHeadChatKind(kind?: string, otherRole?: string): boolean {
+  const combined = `${String(kind ?? '')} ${String(otherRole ?? '')}`.trim().toLowerCase();
+  if (!combined) return false;
+  return (
+    combined.includes('head') ||
+    combined.includes('principal') ||
+    combined.includes('office') ||
+    combined.includes('admin') ||
+    combined.includes('director')
+  );
+}
+
+function isBlankOrUnknownName(value: unknown): boolean {
+  const text = String(value ?? '').trim().toLowerCase();
+  return (
+    !text ||
+    text === 'unknown' ||
+    text === 'null' ||
+    text === 'undefined' ||
+    text === 'n/a' ||
+    text === '-'
+  );
+}
+
+function normalizeMediaType(value: unknown): ChatMediaType | null {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (raw === 'image' || raw === 'photo' || raw.startsWith('image/')) return 'image';
+  if (raw === 'video' || raw.startsWith('video/')) return 'video';
+  return null;
+}
+
+export function isSafeMediaUrl(url?: string | null): boolean {
+  const raw = String(url ?? '').trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafeRelativeStoragePath(path: string): boolean {
+  const raw = String(path ?? '').trim();
+  if (!raw) return false;
+  if (raw.startsWith('/') || raw.startsWith('\\') || raw.includes('..') || raw.includes('://')) {
+    return false;
+  }
+  return /^[a-zA-Z0-9._\-/]+$/.test(raw);
+}
+
+function sanitizePathSegment(value: string, fallback: string): string {
+  const cleaned = String(value ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned || fallback;
+}
+
+function randomPathToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2, 10);
+}
+
+export function formatMediaSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export type ChatMediaValidationResult =
+  | {
+      ok: true;
+      mediaType: ChatMediaType;
+      ext: string;
+      contentType: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export function validateChatMediaFile(file: File): ChatMediaValidationResult {
+  const rawName = String(file.name || '').trim().toLowerCase();
+  const dotIdx = rawName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? rawName.slice(dotIdx + 1) : '';
+  const mime = String(file.type || '').trim().toLowerCase();
+
+  // Explicitly block SVG and non-image/video files
+  if (ext === 'svg' || mime === 'image/svg+xml' || mime.includes('svg')) {
+    return { ok: false, error: MEDIA_WRONG_TYPE_ERROR };
+  }
+
+  let mediaType: ChatMediaType | null = null;
+  let resolvedExt = '';
+  let contentType = '';
+
+  const extImageMime = IMAGE_EXT_TO_MIME[ext];
+  const extVideoMime = VIDEO_EXT_TO_MIME[ext];
+
+  if (mime) {
+    if (IMAGE_MIME_TYPES.has(mime)) {
+      if (ext && !extImageMime) {
+        return { ok: false, error: MEDIA_WRONG_TYPE_ERROR };
+      }
+      mediaType = 'image';
+      resolvedExt = extImageMime ? ext : mime === 'image/png' ? 'png' : mime === 'image/gif' ? 'gif' : mime === 'image/webp' ? 'webp' : 'jpg';
+      contentType = mime === 'image/jpg' ? 'image/jpeg' : mime;
+    } else if (VIDEO_MIME_TYPES.has(mime)) {
+      if (ext && !extVideoMime) {
+        return { ok: false, error: MEDIA_WRONG_TYPE_ERROR };
+      }
+      mediaType = 'video';
+      resolvedExt = extVideoMime ? ext : mime === 'video/webm' ? 'webm' : mime === 'video/quicktime' ? 'mov' : 'mp4';
+      contentType = mime;
+    } else {
+      return { ok: false, error: MEDIA_WRONG_TYPE_ERROR };
+    }
+  } else if (extImageMime) {
+    mediaType = 'image';
+    resolvedExt = ext;
+    contentType = extImageMime;
+  } else if (extVideoMime) {
+    mediaType = 'video';
+    resolvedExt = ext;
+    contentType = extVideoMime;
+  } else {
+    return { ok: false, error: MEDIA_WRONG_TYPE_ERROR };
+  }
+
+  if (mediaType === 'image' && file.size > CHAT_MEDIA_MAX_IMAGE_BYTES) {
+    return {
+      ok: false,
+      error: `This photo is too large (${formatMediaSize(file.size)}). Maximum photo size is 10 MB.`,
+    };
+  }
+
+  if (mediaType === 'video' && file.size > CHAT_MEDIA_MAX_VIDEO_BYTES) {
+    return {
+      ok: false,
+      error: `This video is too large (${formatMediaSize(file.size)}). Maximum video size is 25 MB.`,
+    };
+  }
+
+  if (file.size <= 0) {
+    return {
+      ok: false,
+      error: 'This file appears to be empty. Please choose another photo or video.',
+    };
+  }
+
+  return { ok: true, mediaType, ext: resolvedExt, contentType };
+}
+
+function isUnknownActionError(err: any): boolean {
+  if (!err) return false;
+  const status = Number(err.status || err.statusCode || 0);
+  const msg = String(err.message || err.error || '').toLowerCase();
+  return status === 404 || msg.includes('unknown_action') || msg.includes('unknown action');
+}
+
+function resolveChatTitle(item: Record<string, any>, kind: string, otherRole: string): string {
+  const rawTitle = String(item.title ?? '').trim();
+  if (!isBlankOrUnknownName(rawTitle) && rawTitle.toLowerCase() !== 'chat') {
+    return rawTitle;
+  }
+
+  const candidateFields = [
+    item.head_name,
+    item.school_head_name,
+    item.principal_name,
+    item.other_name,
+    item.peer_name,
+    item.other_user_name,
+    item.recipient_name,
+    item.participant_name,
+    item.teacher_name,
+    item.parent_name,
+  ];
+  for (const candidate of candidateFields) {
+    const clean = String(candidate ?? '').trim();
+    if (!isBlankOrUnknownName(clean)) {
+      return clean;
+    }
+  }
+
+  if (isHeadChatKind(kind, otherRole)) {
+    return 'Principal';
+  }
+
+  return 'Chat';
+}
 
 function extractFirstRow(data: unknown): Record<string, any> | null {
   if (Array.isArray(data)) {
@@ -36,18 +306,172 @@ function getAuthArgs(role: UserRole, userId: string, pin: string): Record<string
   return { p_parent_id: userId, p_pin: pin };
 }
 
+function headChatReadKey(schoolId: string, headId: string): string {
+  return `head_chat_last_read_${schoolId}_${headId}`;
+}
+
+export function getHeadChatLastReadMap(schoolId: string, headId: string): Record<string, string> {
+  if (!schoolId || !headId) return {};
+  try {
+    const raw = localStorage.getItem(headChatReadKey(schoolId, headId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) {
+        out[k] = v.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function markHeadChatRead(
+  schoolId: string,
+  headId: string,
+  conversationId: string,
+  isoTimestamp?: string
+): void {
+  if (!schoolId || !headId || !conversationId) return;
+  try {
+    const map = getHeadChatLastReadMap(schoolId, headId);
+    const candidateIso = isoTimestamp && Number.isFinite(Date.parse(isoTimestamp))
+      ? isoTimestamp
+      : new Date().toISOString();
+    const prevMs = map[conversationId] ? Date.parse(map[conversationId]) : 0;
+    const nextMs = Date.parse(candidateIso);
+    if (!Number.isFinite(prevMs) || nextMs >= prevMs) {
+      map[conversationId] = candidateIso;
+      localStorage.setItem(headChatReadKey(schoolId, headId), JSON.stringify(map));
+    }
+  } catch {
+    // Non-fatal storage error
+  }
+}
+
+function parseTimestampMs(value?: string | null): number {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 function mapChatRow(item: any): ChatConversationItem | null {
   if (!item || typeof item !== 'object') return null;
   const conversationId = String(item.conversation_id ?? item.id ?? '').trim();
   if (!conversationId) return null;
-  const rawUnread = Number(item.unread_count ?? 0);
+
+  const rawUnreadVal =
+    item.unread_count ??
+    item.unread ??
+    item.unread_messages ??
+    item.unread_messages_count ??
+    item.unread_msg_count ??
+    item.new_messages ??
+    item.out_unread_count ??
+    0;
+  const rawUnread = Number(rawUnreadVal);
+
+  const kind = String(item.kind ?? '').trim().toLowerCase();
+  const otherRole = String(
+    item.other_role ?? item.peer_role ?? item.participant_role ?? item.target_role ?? ''
+  )
+    .trim()
+    .toLowerCase();
+  const title = resolveChatTitle(item, kind, otherRole);
+
+  // Extract last message from string or nested object across plausible gateway field names
+  const lastMsgCandidate =
+    item.last_message ??
+    item.latest_message ??
+    item.last_msg ??
+    item.out_last_message ??
+    item.last_message_body ??
+    item.last_message_text ??
+    item.last_body ??
+    item.preview ??
+    item.snippet ??
+    item.message ??
+    item.body;
+
+  let lastMsgObj: Record<string, any> | null = null;
+  let lastMessageText = '';
+  if (lastMsgCandidate && typeof lastMsgCandidate === 'object' && !Array.isArray(lastMsgCandidate)) {
+    lastMsgObj = lastMsgCandidate as Record<string, any>;
+    const objText =
+      lastMsgObj.body ??
+      lastMsgObj.message ??
+      lastMsgObj.text ??
+      lastMsgObj.content ??
+      lastMsgObj.caption ??
+      '';
+    lastMessageText = typeof objText === 'string' ? objText.trim() : '';
+  } else if (typeof lastMsgCandidate === 'string') {
+    lastMessageText = lastMsgCandidate.trim();
+  }
+
+  // Fallback text fields if top-level last_message was an object without text
+  if (!lastMessageText) {
+    const fallbackText =
+      item.last_message_body ??
+      item.last_message_text ??
+      item.last_body ??
+      item.preview ??
+      item.snippet;
+    if (typeof fallbackText === 'string') {
+      lastMessageText = fallbackText.trim();
+    }
+  }
+
+  const rawMediaTypeVal =
+    item.last_media_type ??
+    item.out_last_media_type ??
+    item.last_message_media_type ??
+    item.last_attachment_type ??
+    item.media_type ??
+    item.attachment_type ??
+    item.media_kind ??
+    lastMsgObj?.media_type ??
+    lastMsgObj?.attachment_type ??
+    lastMsgObj?.media_kind;
+  const lastMediaType = normalizeMediaType(rawMediaTypeVal);
+
+  const hasLastAttachment = Boolean(
+    !lastMediaType &&
+      ((typeof rawMediaTypeVal === 'string' && rawMediaTypeVal.trim().length > 0) ||
+        item.last_media_url ||
+        item.last_attachment_url ||
+        item.has_attachment === true ||
+        lastMsgObj?.media_url ||
+        lastMsgObj?.attachment_url)
+  );
+
+  const rawLastAt =
+    item.last_at ??
+    item.out_last_at ??
+    item.last_message_at ??
+    item.last_msg_at ??
+    item.latest_message_at ??
+    lastMsgObj?.created_at ??
+    lastMsgObj?.sent_at ??
+    lastMsgObj?.timestamp ??
+    item.updated_at ??
+    item.last_updated_at ??
+    item.created_at ??
+    '';
+
   return {
     conversation_id: conversationId,
-    kind: String(item.kind ?? '').trim().toLowerCase(),
-    title: String(item.title ?? 'Chat').trim() || 'Chat',
-    last_message: String(item.last_message ?? '').trim(),
-    last_at: String(item.last_at ?? '').trim(),
+    kind,
+    title,
+    last_message: lastMessageText,
+    last_at: typeof rawLastAt === 'string' ? rawLastAt.trim() : '',
     unread_count: Number.isFinite(rawUnread) && rawUnread > 0 ? Math.round(rawUnread) : 0,
+    ...(otherRole ? { other_role: otherRole } : {}),
+    ...(lastMediaType ? { last_media_type: lastMediaType } : {}),
+    ...(hasLastAttachment ? { has_last_attachment: true } : {}),
   };
 }
 
@@ -93,9 +517,10 @@ export function getTotalUnreadCount(chats: ChatConversationItem[]): number {
 export async function getChats(
   role: UserRole,
   userId: string,
-  pin: string
+  pin: string,
+  headAuth?: HeadChatAuth
 ): Promise<ChatListResult> {
-  if (!userId || !pin) {
+  if (!userId || (role !== 'head' && !pin) || (role === 'head' && !headAuth?.accessToken)) {
     return {
       success: false,
       chats: [],
@@ -103,11 +528,22 @@ export async function getChats(
     };
   }
 
-  const rpcName = role === 'teacher' ? 'get_teacher_chats' : 'get_parent_chats';
-
   try {
-    const { data, error } = await gatewayRpc(rpcName, getAuthArgs(role, userId, pin));
+    const { data, error } =
+      role === 'head'
+        ? await gatewayAction('head_get_chats', {
+            access_token: headAuth!.accessToken,
+            head_id: userId,
+            school_id: headAuth!.schoolId,
+          })
+        : await gatewayRpc(
+            role === 'teacher' ? 'get_teacher_chats' : 'get_parent_chats',
+            getAuthArgs(role, userId, pin)
+          );
     if (error) {
+      if (role === 'head' && isUnknownActionError(error)) {
+        return { success: false, chats: [], error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+      }
       return {
         success: false,
         chats: [],
@@ -153,6 +589,93 @@ export async function getChats(
       if (mapped) chats.push(mapped);
     });
 
+    // Head-only bounded preview & client-side unread hydration:
+    // If head_get_chats omits last-message previews or unread counts, inspect up to 12
+    // conversations (concurrency 3) once per call without modifying Teacher/Parent flows.
+    if (role === 'head' && headAuth?.schoolId && chats.length > 0) {
+      const lastReadMap = getHeadChatLastReadMap(headAuth.schoolId, userId);
+
+      // Reconcile server-supplied unread_count against local last-read timestamp first
+      for (const chat of chats) {
+        const lastReadIso = lastReadMap[chat.conversation_id];
+        if (lastReadIso && chat.last_at) {
+          const lastAtMs = parseTimestampMs(chat.last_at);
+          const readMs = parseTimestampMs(lastReadIso);
+          if (lastAtMs > 0 && readMs > 0 && lastAtMs <= readMs) {
+            chat.unread_count = 0;
+          }
+        }
+      }
+
+      const MAX_HYDRATE = 12;
+      const CONCURRENCY = 3;
+      const toHydrate = chats
+        .filter((chat) => {
+          const missingPreview =
+            !chat.last_message && !chat.last_media_type && !chat.has_last_attachment;
+          const lastReadIso = lastReadMap[chat.conversation_id];
+          const readMs = parseTimestampMs(lastReadIso);
+          const lastAtMs = parseTimestampMs(chat.last_at);
+          const alreadyReadUpToLastAt = readMs > 0 && lastAtMs > 0 && lastAtMs <= readMs;
+          const needsUnreadCheck = chat.unread_count === 0 && !alreadyReadUpToLastAt;
+          return missingPreview || needsUnreadCheck;
+        })
+        .slice(0, MAX_HYDRATE);
+
+      for (let i = 0; i < toHydrate.length; i += CONCURRENCY) {
+        const batch = toHydrate.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          batch.map(async (chat) => {
+            try {
+              const msgRes = await getChatMessages('head', userId, '', chat.conversation_id, headAuth);
+              if (!msgRes.success || msgRes.messages.length === 0) return;
+
+              // Find newest message (timestamp-aware, fallback last element)
+              let newest = msgRes.messages[msgRes.messages.length - 1];
+              let newestMs = parseTimestampMs(newest.created_at);
+              for (const m of msgRes.messages) {
+                const ms = parseTimestampMs(m.created_at);
+                if (ms > newestMs) {
+                  newest = m;
+                  newestMs = ms;
+                }
+              }
+
+              if (!chat.last_message && !chat.last_media_type && !chat.has_last_attachment) {
+                chat.last_message = String(newest.body ?? '').trim();
+                if (newest.media_type) {
+                  chat.last_media_type = newest.media_type;
+                } else if (newest.media_url) {
+                  chat.has_last_attachment = true;
+                }
+              }
+              if (newest.created_at && (!chat.last_at || newestMs > parseTimestampMs(chat.last_at))) {
+                chat.last_at = newest.created_at;
+              }
+
+              const lastReadIso = lastReadMap[chat.conversation_id];
+              const readMs = parseTimestampMs(lastReadIso);
+              if (readMs > 0) {
+                // Count incoming messages newer than the last time Head opened this chat
+                const unread = msgRes.messages.filter(
+                  (m) => m.is_mine === false && parseTimestampMs(m.created_at) > readMs
+                ).length;
+                chat.unread_count = unread;
+              } else if (chat.unread_count === 0) {
+                // Never opened on this device: count incoming messages from other participants
+                const unread = msgRes.messages.filter((m) => m.is_mine === false).length;
+                chat.unread_count = unread;
+              }
+            } catch {
+              // Keep base chat row if individual preview fetch fails
+            }
+          })
+        );
+      }
+
+      chats.sort((a, b) => parseTimestampMs(b.last_at) - parseTimestampMs(a.last_at));
+    }
+
     return { success: true, chats };
   } catch (err) {
     return {
@@ -172,9 +695,15 @@ export async function getChatMessages(
   role: UserRole,
   userId: string,
   pin: string,
-  conversationId: string
+  conversationId: string,
+  headAuth?: HeadChatAuth
 ): Promise<ChatMessagesResult> {
-  if (!userId || !pin || !conversationId) {
+  if (
+    !userId ||
+    !conversationId ||
+    (role !== 'head' && !pin) ||
+    (role === 'head' && !headAuth?.accessToken)
+  ) {
     return {
       success: false,
       messages: [],
@@ -182,16 +711,27 @@ export async function getChatMessages(
     };
   }
 
-  const rpcName =
-    role === 'teacher' ? 'get_teacher_chat_messages' : 'get_parent_chat_messages';
-
   try {
-    const { data, error } = await gatewayRpc(rpcName, {
-      ...getAuthArgs(role, userId, pin),
-      p_conversation_id: conversationId,
-    });
+    const { data, error } =
+      role === 'head'
+        ? await gatewayAction('head_get_chat_messages', {
+            access_token: headAuth!.accessToken,
+            head_id: userId,
+            school_id: headAuth!.schoolId,
+            conversation_id: conversationId,
+          })
+        : await gatewayRpc(
+            role === 'teacher' ? 'get_teacher_chat_messages' : 'get_parent_chat_messages',
+            {
+              ...getAuthArgs(role, userId, pin),
+              p_conversation_id: conversationId,
+            }
+          );
 
     if (error) {
+      if (role === 'head' && isUnknownActionError(error)) {
+        return { success: false, messages: [], error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+      }
       return {
         success: false,
         messages: [],
@@ -230,12 +770,40 @@ export async function getChatMessages(
     }
 
     const messages: ChatMessageItem[] = [];
+    const relativePathsToResolve: { index: number; path: string }[] = [];
+
     rawMessages.forEach((item: any, idx: number) => {
       if (!item || typeof item !== 'object') return;
       const body = String(item.body ?? item.message ?? '');
       const createdAt = String(item.created_at ?? '').trim();
-      const senderName = String(item.sender_name ?? '').trim();
+      const senderRole = String(
+        item.sender_role ?? item.sender_type ?? item.role ?? item.author_role ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      let senderName = String(item.sender_name ?? '').trim();
+      if (isBlankOrUnknownName(senderName) && isHeadChatKind('', senderRole)) {
+        senderName = 'Principal Office';
+      }
       const id = String(item.id ?? item.message_id ?? `${createdAt}-${idx}`).trim();
+
+      const mediaType = normalizeMediaType(
+        item.media_type ?? item.attachment_type ?? item.media_kind
+      );
+      const rawMediaUrl = String(item.media_url ?? item.attachment_url ?? '').trim();
+      let safeMediaUrl: string | null = null;
+      if (rawMediaUrl) {
+        if (isSafeMediaUrl(rawMediaUrl)) {
+          safeMediaUrl = rawMediaUrl;
+        } else if (isSafeRelativeStoragePath(rawMediaUrl)) {
+          const cached = signedReadUrlCache.get(rawMediaUrl);
+          if (cached && isSafeMediaUrl(cached)) {
+            safeMediaUrl = cached;
+          } else if (!readUrlActionMissing) {
+            relativePathsToResolve.push({ index: messages.length, path: rawMediaUrl });
+          }
+        }
+      }
 
       let isMine: boolean | undefined;
       if (typeof item.is_mine === 'boolean') {
@@ -244,8 +812,15 @@ export async function getChatMessages(
         isMine = item.isMine;
       } else if (typeof item.mine === 'boolean') {
         isMine = item.mine;
-      } else if (item.sender_id && String(item.sender_id).trim() === userId) {
+      } else if (role === 'head' && senderRole && isHeadChatKind('', senderRole)) {
         isMine = true;
+      } else if (item.sender_id && String(item.sender_id).trim() === userId) {
+        const roleMismatch =
+          senderRole &&
+          ((role === 'parent' && !senderRole.includes('parent')) ||
+            (role === 'teacher' && !senderRole.includes('teacher')) ||
+            (role === 'head' && !isHeadChatKind('', senderRole)));
+        isMine = !roleMismatch;
       } else if (item.sender_id && String(item.sender_id).trim().length > 0) {
         isMine = false;
       }
@@ -253,11 +828,47 @@ export async function getChatMessages(
       messages.push({
         id,
         sender_name: senderName,
+        ...(senderRole ? { sender_role: senderRole } : {}),
         body,
         created_at: createdAt,
         is_mine: isMine,
+        ...(safeMediaUrl ? { media_url: safeMediaUrl } : {}),
+        ...(mediaType ? { media_type: mediaType } : {}),
       });
     });
+
+    if (relativePathsToResolve.length > 0 && !readUrlActionMissing) {
+      await Promise.all(
+        relativePathsToResolve.map(async ({ index, path }) => {
+          try {
+            const { data: readData, error: readErr } = await gatewayCreateChatMediaReadUrl({
+              role,
+              user_id: userId,
+              pin,
+              conversation_id: conversationId,
+              bucket: CHAT_MEDIA_BUCKET,
+              path,
+            });
+            if (readErr) {
+              if (isUnknownActionError(readErr)) {
+                readUrlActionMissing = true;
+              }
+              return;
+            }
+            const readRow = extractFirstRow(readData);
+            const signedUrl = String(
+              readRow?.signed_url ?? readRow?.url ?? readRow?.read_url ?? ''
+            ).trim();
+            if (isSafeMediaUrl(signedUrl)) {
+              signedReadUrlCache.set(path, signedUrl);
+              messages[index].media_url = signedUrl;
+            }
+          } catch {
+            // Keep message visible without media if read-URL signing fails
+          }
+        })
+      );
+    }
 
     return { success: true, messages };
   } catch (err) {
@@ -272,39 +883,236 @@ export async function getChatMessages(
 }
 
 /**
- * Send a message in a conversation.
+ * Upload an image or video attachment to the scoped chat-media bucket path via the gateway.
+ */
+export async function uploadChatMedia(params: {
+  role: UserRole;
+  userId: string;
+  pin: string;
+  schoolId?: string;
+  conversationId: string;
+  file: File;
+  mediaType: ChatMediaType;
+  ext: string;
+  contentType: string;
+  headAccessToken?: string;
+}): Promise<ChatMediaUploadResult> {
+  const {
+    role,
+    userId,
+    pin,
+    schoolId,
+    conversationId,
+    file,
+    mediaType,
+    ext,
+    contentType,
+    headAccessToken,
+  } = params;
+
+  if (
+    !userId ||
+    !conversationId ||
+    (role !== 'head' && !pin) ||
+    (role === 'head' && !headAccessToken)
+  ) {
+    return {
+      success: false,
+      error: 'Please sign in again before sending photos or videos.',
+    };
+  }
+
+  const safeSchool = sanitizePathSegment(schoolId || 'school', 'school');
+  const safeConv = sanitizePathSegment(conversationId, 'conv');
+  const safeUser = sanitizePathSegment(userId, 'user');
+  const safeExt = sanitizePathSegment(ext, mediaType === 'video' ? 'mp4' : 'jpg').toLowerCase();
+  const objectPath = `${safeSchool}/${safeConv}/${safeUser}/${Date.now()}-${randomPathToken()}.${safeExt}`;
+
+  try {
+    const { data, error } = await gatewayCreateChatMediaUploadUrl({
+      role,
+      user_id: userId,
+      pin: role === 'head' ? '' : pin,
+      ...(role === 'head' ? { access_token: headAccessToken } : {}),
+      school_id: schoolId || null,
+      conversation_id: conversationId,
+      bucket: CHAT_MEDIA_BUCKET,
+      path: objectPath,
+      content_type: contentType,
+      media_type: mediaType,
+      file_size: file.size,
+    });
+
+    if (error) {
+      if (isUnknownActionError(error)) {
+        return {
+          success: false,
+          notEnabled: true,
+          error: MEDIA_NOT_ENABLED_ERROR,
+        };
+      }
+      return {
+        success: false,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not upload this file right now. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (row && (row.success === false || row.ok === false)) {
+      const code = String(row.error ?? '').toLowerCase();
+      if (code.includes('bucket') || code.includes('not_found') || code.includes('disabled')) {
+        return {
+          success: false,
+          notEnabled: true,
+          error: MEDIA_NOT_ENABLED_ERROR,
+        };
+      }
+      return {
+        success: false,
+        error: 'Could not upload this file right now. Please try again.',
+      };
+    }
+
+    const signedUploadUrl = String(
+      row?.signed_url ?? row?.upload_url ?? row?.signedUrl ?? ''
+    ).trim();
+    const returnedPath = String(row?.path ?? objectPath).trim();
+    const resolvedMediaUrl = String(
+      row?.media_url ?? row?.public_url ?? row?.read_url ?? row?.url ?? ''
+    ).trim();
+
+    if (!isSafeMediaUrl(signedUploadUrl)) {
+      return {
+        success: false,
+        notEnabled: true,
+        error: MEDIA_NOT_ENABLED_ERROR,
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), MEDIA_UPLOAD_TIMEOUT_MS);
+    let putRes: Response;
+    try {
+      putRes = await fetch(signedUploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': contentType,
+        },
+        body: file,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!putRes.ok) {
+      return {
+        success: false,
+        error:
+          putRes.status === 413
+            ? mediaType === 'video'
+              ? 'This video is too large. Maximum video size is 25 MB.'
+              : 'This photo is too large. Maximum photo size is 10 MB.'
+            : 'Could not finish uploading this file. Please try again.',
+      };
+    }
+
+    if (isSafeMediaUrl(resolvedMediaUrl)) {
+      return {
+        success: true,
+        media_url: resolvedMediaUrl,
+        media_type: mediaType,
+        path: returnedPath,
+      };
+    }
+
+    return {
+      success: false,
+      error: 'Upload finished, but the file link could not be prepared. Please try again.',
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not upload this file right now. Please try again.',
+    };
+  }
+}
+
+/**
+ * Send a message (text, media, or media with caption) in a conversation.
  */
 export async function sendChatMessage(
   role: UserRole,
   userId: string,
   pin: string,
   conversationId: string,
-  body: string
+  body: string,
+  media?: { media_url: string; media_type: ChatMediaType },
+  headAuth?: HeadChatAuth
 ): Promise<{ success: boolean; error?: string }> {
   const cleanBody = String(body ?? '').trim();
-  if (!userId || !pin || !conversationId || !cleanBody) {
+  const hasMedia = Boolean(media?.media_url && media?.media_type);
+
+  if (hasMedia && !isSafeMediaUrl(media!.media_url)) {
     return {
       success: false,
-      error: 'Please write a message before sending.',
+      error: 'Could not attach this file safely. Please try again.',
     };
   }
 
-  const rpcName =
-    role === 'teacher' ? 'send_teacher_chat_message' : 'send_parent_chat_message';
+  if (
+    !userId ||
+    !conversationId ||
+    (!cleanBody && !hasMedia) ||
+    (role !== 'head' && !pin) ||
+    (role === 'head' && !headAuth?.accessToken)
+  ) {
+    return {
+      success: false,
+      error: 'Please write a message or choose a photo or video before sending.',
+    };
+  }
 
   try {
-    const { data, error } = await gatewayRpc(rpcName, {
-      ...getAuthArgs(role, userId, pin),
-      p_conversation_id: conversationId,
-      p_body: cleanBody,
-    });
+    const { data, error } =
+      role === 'head'
+        ? await gatewayAction('head_send_chat_message', {
+            access_token: headAuth!.accessToken,
+            head_id: userId,
+            school_id: headAuth!.schoolId,
+            conversation_id: conversationId,
+            body: cleanBody,
+            ...(hasMedia
+              ? { media_url: media!.media_url, media_type: media!.media_type }
+              : {}),
+          })
+        : await gatewayRpc(
+            role === 'teacher' ? 'send_teacher_chat_message' : 'send_parent_chat_message',
+            {
+              ...getAuthArgs(role, userId, pin),
+              p_conversation_id: conversationId,
+              p_body: cleanBody,
+              ...(hasMedia
+                ? { p_media_url: media!.media_url, p_media_type: media!.media_type }
+                : {}),
+            }
+          );
 
     if (error) {
+      if (role === 'head' && isUnknownActionError(error)) {
+        return { success: false, error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+      }
       return {
         success: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not send your message. Please try again.',
+          : hasMedia
+            ? 'Could not send this attachment right now. Please try again.'
+            : 'Could not send your message. Please try again.',
       };
     }
 
@@ -315,14 +1123,18 @@ export async function sendChatMessage(
 
     return {
       success: false,
-      error: 'Could not send your message. Please try again.',
+      error: hasMedia
+        ? 'Could not send this attachment right now. Please try again.'
+        : 'Could not send your message. Please try again.',
     };
   } catch (err) {
     return {
       success: false,
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
-        : 'Could not send your message. Please try again.',
+        : hasMedia
+          ? 'Could not send this attachment right now. Please try again.'
+          : 'Could not send your message. Please try again.',
     };
   }
 }
@@ -333,9 +1145,10 @@ export async function sendChatMessage(
 export async function getChatContacts(
   role: UserRole,
   userId: string,
-  pin: string
+  pin: string,
+  headAuth?: HeadChatAuth
 ): Promise<ChatContactsResult> {
-  if (!userId || !pin) {
+  if (!userId || (role !== 'head' && !pin) || (role === 'head' && !headAuth?.accessToken)) {
     return {
       success: false,
       contacts: [],
@@ -343,12 +1156,22 @@ export async function getChatContacts(
     };
   }
 
-  const rpcName =
-    role === 'teacher' ? 'get_teacher_chat_contacts' : 'get_parent_chat_contacts';
-
   try {
-    const { data, error } = await gatewayRpc(rpcName, getAuthArgs(role, userId, pin));
+    const { data, error } =
+      role === 'head'
+        ? await gatewayAction('head_get_chat_contacts', {
+            access_token: headAuth!.accessToken,
+            head_id: userId,
+            school_id: headAuth!.schoolId,
+          })
+        : await gatewayRpc(
+            role === 'teacher' ? 'get_teacher_chat_contacts' : 'get_parent_chat_contacts',
+            getAuthArgs(role, userId, pin)
+          );
     if (error) {
+      if (role === 'head' && isUnknownActionError(error)) {
+        return { success: false, contacts: [], error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+      }
       return {
         success: false,
         contacts: [],
@@ -393,10 +1216,29 @@ export async function getChatContacts(
     const contacts: ChatContactItem[] = [];
     rawContacts.forEach((item: any) => {
       if (!item || typeof item !== 'object') return;
+      let itemRole = String(
+        item.role ?? item.user_role ?? item.contact_role ?? item.type ?? item.user_type ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      if (role === 'head' && itemRole !== 'teacher' && itemRole !== 'parent') {
+        if (item.is_teacher === true || Boolean(item.teacher_id) || Boolean(item.subject_name)) {
+          itemRole = 'teacher';
+        } else if (
+          item.is_parent === true ||
+          Boolean(item.parent_id) ||
+          Boolean(item.student_name) ||
+          Boolean(item.child_name)
+        ) {
+          itemRole = 'parent';
+        }
+      }
       const id = String(
         role === 'teacher'
           ? item.parent_id ?? item.id ?? ''
-          : item.teacher_id ?? item.id ?? ''
+          : role === 'parent'
+            ? item.teacher_id ?? item.id ?? ''
+            : item.id ?? item.teacher_id ?? item.parent_id ?? ''
       ).trim();
       const name = String(
         item.name ?? item.parent_name ?? item.teacher_name ?? ''
@@ -404,6 +1246,7 @@ export async function getChatContacts(
       if (!id || !name) return;
 
       const subtitleParts = [
+        itemRole === 'teacher' ? 'Teacher' : itemRole === 'parent' ? 'Parent' : '',
         item.subtitle,
         item.student_name,
         item.child_name,
@@ -416,6 +1259,7 @@ export async function getChatContacts(
       contacts.push({
         id,
         name,
+        ...(itemRole ? { role: itemRole } : {}),
         ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
       });
     });
@@ -428,6 +1272,94 @@ export async function getChatContacts(
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
         : 'Could not load contacts. Please try again.',
+    };
+  }
+}
+
+/**
+ * Head / Principal: start or open direct chat with a teacher or parent.
+ */
+export async function startHeadDirectChat(
+  headId: string,
+  headAuth: HeadChatAuth,
+  targetRole: 'teacher' | 'parent',
+  targetId: string,
+  targetName: string
+): Promise<StartChatResult> {
+  if (!headId || !headAuth?.accessToken || !targetId) {
+    return { success: false, error: 'Could not open this chat. Please try again.' };
+  }
+
+  try {
+    const { data, error } = await gatewayAction('head_start_chat', {
+      access_token: headAuth.accessToken,
+      head_id: headId,
+      school_id: headAuth.schoolId,
+      target_role: targetRole,
+      target_id: targetId,
+      participant_type: targetRole,
+      participant_id: targetId,
+      created_by_type: 'head',
+      created_by_id: headId,
+    });
+
+    if (error) {
+      if (isUnknownActionError(error)) {
+        return { success: false, error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+      }
+      const serverMsg =
+        (typeof error === 'string' && error.trim()) ||
+        (typeof error.message === 'string' && error.message.trim()) ||
+        (typeof error.error === 'string' && error.error.trim()) ||
+        (typeof error.details === 'string' && error.details.trim()) ||
+        (typeof error.detail === 'string' && error.detail.trim()) ||
+        (typeof error.hint === 'string' && error.hint.trim()) ||
+        (typeof error.reason === 'string' && error.reason.trim()) ||
+        (typeof error.msg === 'string' && error.msg.trim()) ||
+        '';
+      return {
+        success: false,
+        error:
+          serverMsg && serverMsg !== CONNECTION_ERROR_MESSAGE
+            ? serverMsg
+            : isConnectionError(error)
+              ? CONNECTION_ERROR_MESSAGE
+              : 'Could not open this chat. Please try again.',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!row || row.success === false || row.ok === false) {
+      const serverMsg =
+        (row && typeof row.message === 'string' && row.message.trim()) ||
+        (row && typeof row.error === 'string' && row.error.trim()) ||
+        (row && typeof row.details === 'string' && row.details.trim()) ||
+        (row && typeof row.detail === 'string' && row.detail.trim()) ||
+        (row && typeof row.hint === 'string' && row.hint.trim()) ||
+        (row && typeof row.reason === 'string' && row.reason.trim()) ||
+        '';
+      return {
+        success: false,
+        error: serverMsg || 'Could not open this chat. Please try again.',
+      };
+    }
+
+    const conversation = mapStartConversation(
+      row,
+      targetName || (targetRole === 'teacher' ? 'Teacher' : 'Parent'),
+      'direct'
+    );
+    if (!conversation) {
+      return { success: false, error: 'Could not open this chat. Please try again.' };
+    }
+
+    return { success: true, conversation };
+  } catch (err) {
+    return {
+      success: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not open this chat. Please try again.',
     };
   }
 }

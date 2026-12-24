@@ -9,6 +9,9 @@ import { RoleChoiceScreen } from './components/auth/RoleChoiceScreen';
 import { ParentJoinScreen } from './components/parent/ParentJoinScreen';
 import { ParentPinLoginScreen } from './components/parent/ParentPinLoginScreen';
 import { ParentHomeScreen } from './components/parent/ParentHomeScreen';
+import { HeadLoginScreen } from './components/head/HeadLoginScreen';
+import { HeadShell } from './components/head/HeadShell';
+import { HeadToastBanner, ToastMessage } from './components/head/HeadUI';
 import { TodayAttendanceScreen } from './components/attendance/TodayAttendanceScreen';
 import { TimetableScreen } from './components/timetable/TimetableScreen';
 import { HistoryScreen } from './components/history/HistoryScreen';
@@ -19,6 +22,7 @@ import {
   AnnouncementItem,
   ClassLeaveApplication,
   DEFAULT_SCHOOL_FUNCTIONS,
+  HeadSession,
   IncomingTransferRequest,
   OutgoingTransferRequest,
   ParentSession,
@@ -49,7 +53,13 @@ import {
   getStoredParentSession,
 } from './services/parentService';
 import {
+  clearHeadSession,
+  getStoredHeadSession,
+  headLogout,
+} from './services/headService';
+import {
   activateAccount,
+  fromHeadSession,
   fromParentSession,
   fromTeacherSession,
   getAccountKey,
@@ -108,7 +118,8 @@ type AddingAccountStep =
   | 'teacher_join'
   | 'teacher_login'
   | 'parent_join'
-  | 'parent_login';
+  | 'parent_login'
+  | 'head_login';
 
 export default function App() {
   const [role, setRole] = useState<UserRole | null>(PREVIEW_MODE ? 'teacher' : null);
@@ -118,6 +129,7 @@ export default function App() {
   const [authMode, setAuthMode] = useState<'login' | 'join'>('login');
   const [parentSession, setParentSession] = useState<ParentSession | null>(null);
   const [parentAuthMode, setParentAuthMode] = useState<'login' | 'join'>('login');
+  const [headSession, setHeadSession] = useState<HeadSession | null>(null);
   const [isAddingChild, setIsAddingChild] = useState<boolean>(false);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
   const [activeAccountKey, setActiveAccountKeyState] = useState<string | null>(null);
@@ -135,13 +147,27 @@ export default function App() {
   const [showTeacherNotifications, setShowTeacherNotifications] = useState<boolean>(false);
   const [teacherNotifLastSeen, setTeacherNotifLastSeen] = useState<string | null>(null);
   const [schoolFunctions, setSchoolFunctions] = useState<SchoolFunctions>(DEFAULT_SCHOOL_FUNCTIONS);
+  const [appToast, setAppToast] = useState<ToastMessage | null>(null);
+
+  const showAppToast = useCallback((type: ToastMessage['type'], text: string) => {
+    setAppToast({ id: Date.now(), type, text });
+  }, []);
+
+  useEffect(() => {
+    if (!appToast) return;
+    const ms = appToast.type === 'error' ? 5000 : 3500;
+    const t = setTimeout(() => setAppToast(null), ms);
+    return () => clearTimeout(t);
+  }, [appToast]);
 
   // Effective teacher session (in preview mode, guaranteed to use the preview session)
   const activeSession = session || (PREVIEW_MODE ? PREVIEW_TEACHER_SESSION : null);
   const activeSchoolId =
-    !PREVIEW_MODE && role === 'parent'
-      ? parentSession?.school_id || ''
-      : activeSession?.schoolId || '';
+    !PREVIEW_MODE && role === 'head'
+      ? headSession?.schoolId || ''
+      : !PREVIEW_MODE && role === 'parent'
+        ? parentSession?.school_id || ''
+        : activeSession?.schoolId || '';
   const teacherNotifSeenKey = activeSession
     ? `teacher_app_notif_last_seen_${activeSession.teacherId}`
     : '';
@@ -167,10 +193,19 @@ export default function App() {
           setSavedAccounts(accounts);
           setActiveAccountKeyState(getAccountKey(activeAccount.role, activeAccount.id));
 
+          if (activated.headSession) {
+            setRole('head');
+            setHeadSession(activated.headSession);
+            setSession(null);
+            setParentSession(null);
+            return;
+          }
+
           if (activated.teacherSession) {
             setRole('teacher');
             setSession(activated.teacherSession);
             setParentSession(null);
+            setHeadSession(null);
             void registerTeacherPushIfGranted(
               activated.teacherSession.teacherId,
               activated.teacherSession.pin || ''
@@ -182,6 +217,7 @@ export default function App() {
             setRole('parent');
             setParentSession(activated.parentSession);
             setSession(null);
+            setHeadSession(null);
             void registerParentPushIfGranted(
               activated.parentSession.parent_id,
               activated.parentSession.pin
@@ -441,10 +477,16 @@ export default function App() {
     setIsAddingChild(false);
     setTeacherChatUnread(0);
 
-    if (activated.teacherSession) {
+    if (activated.headSession) {
+      setRole('head');
+      setHeadSession(activated.headSession);
+      setSession(null);
+      setParentSession(null);
+    } else if (activated.teacherSession) {
       setRole('teacher');
       setSession(activated.teacherSession);
       setParentSession(null);
+      setHeadSession(null);
       setCurrentTab('today');
       void registerTeacherPushIfGranted(
         activated.teacherSession.teacherId,
@@ -455,6 +497,7 @@ export default function App() {
       setRole('parent');
       setParentSession(activated.parentSession);
       setSession(null);
+      setHeadSession(null);
       void registerParentPushIfGranted(
         activated.parentSession.parent_id,
         activated.parentSession.pin
@@ -475,10 +518,16 @@ export default function App() {
     setAddingAccount(null);
     setIsAddingChild(false);
 
-    if (activated.teacherSession) {
+    if (activated.headSession) {
+      setRole('head');
+      setHeadSession(activated.headSession);
+      setSession(null);
+      setParentSession(null);
+    } else if (activated.teacherSession) {
       setRole('teacher');
       setSession(activated.teacherSession);
       setParentSession(null);
+      setHeadSession(null);
       setCurrentTab('today');
       void registerTeacherPushIfGranted(
         activated.teacherSession.teacherId,
@@ -488,6 +537,7 @@ export default function App() {
       setRole('parent');
       setParentSession(activated.parentSession);
       setSession(null);
+      setHeadSession(null);
       void registerParentPushIfGranted(
         activated.parentSession.parent_id,
         activated.parentSession.pin
@@ -500,29 +550,15 @@ export default function App() {
     const remaining = savedAccounts.filter(
       (a) => getAccountKey(a.role, a.id) !== targetKey
     );
+    const removedLabel =
+      account.name ||
+      (account.role === 'head'
+        ? 'Principal'
+        : account.role === 'parent'
+          ? 'Parent'
+          : 'Teacher');
 
-    if (account.role === 'teacher' && account.id && account.pin) {
-      const hasOtherTeacher = remaining.some((a) => a.role === 'teacher');
-      try {
-        await Promise.race([
-          removeTeacherPushTokenBestEffort(account.id, account.pin, !hasOtherTeacher),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-      } catch {
-        // Best-effort only; never block account removal
-      }
-    } else if (account.role === 'parent' && account.id && account.pin) {
-      const hasOtherParent = remaining.some((a) => a.role === 'parent');
-      try {
-        await Promise.race([
-          removeParentPushTokenOnLogout(account.id, account.pin, !hasOtherParent),
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-      } catch {
-        // Best-effort only; never block account removal
-      }
-    }
-
+    // Update local store and navigate IMMEDIATELY (never stall UI on network logout)
     const { accounts, removedWasActive, nextActive } = removeAccountFromStore(
       account.role,
       account.id
@@ -532,27 +568,40 @@ export default function App() {
     if (accounts.length === 0 || !nextActive) {
       clearSession();
       clearParentSession();
+      clearHeadSession();
       setActiveAccountKeyState(null);
       setSession(null);
       setParentSession(null);
+      setHeadSession(null);
       setRole(null);
       setIsAddingChild(false);
       setAddingAccount(null);
       setShowAccountsModal(false);
-      return;
-    }
-
-    if (removedWasActive) {
+      showAppToast('info', `Signed out ${removedLabel}.`);
+    } else if (removedWasActive) {
       const activated = activateAccount(nextActive);
+      const nextLabel =
+        nextActive.name ||
+        (nextActive.role === 'head'
+          ? 'Principal'
+          : nextActive.role === 'parent'
+            ? 'Parent'
+            : 'Teacher');
       setActiveAccountKeyState(getAccountKey(nextActive.role, nextActive.id));
       setIsAddingChild(false);
       setAddingAccount(null);
       setShowAccountsModal(false);
 
-      if (activated.teacherSession) {
+      if (activated.headSession) {
+        setRole('head');
+        setHeadSession(activated.headSession);
+        setSession(null);
+        setParentSession(null);
+      } else if (activated.teacherSession) {
         setRole('teacher');
         setSession(activated.teacherSession);
         setParentSession(null);
+        setHeadSession(null);
         setCurrentTab('today');
         void registerTeacherPushIfGranted(
           activated.teacherSession.teacherId,
@@ -562,11 +611,32 @@ export default function App() {
         setRole('parent');
         setParentSession(activated.parentSession);
         setSession(null);
+        setHeadSession(null);
         void registerParentPushIfGranted(
           activated.parentSession.parent_id,
           activated.parentSession.pin
         );
       }
+      showAppToast('info', `Signed out ${removedLabel}. Switched to ${nextLabel}.`);
+    } else {
+      showAppToast('info', `Removed ${removedLabel}.`);
+    }
+
+    // Best-effort remote logout / push token cleanup in the background
+    if (account.role === 'head' && account.headSession) {
+      void headLogout(account.headSession).catch(() => {
+        // Ignore remote logout errors; local session is already cleared
+      });
+    } else if (account.role === 'teacher' && account.id && account.pin) {
+      const hasOtherTeacher = remaining.some((a) => a.role === 'teacher');
+      void removeTeacherPushTokenBestEffort(account.id, account.pin, !hasOtherTeacher).catch(
+        () => {}
+      );
+    } else if (account.role === 'parent' && account.id && account.pin) {
+      const hasOtherParent = remaining.some((a) => a.role === 'parent');
+      void removeParentPushTokenOnLogout(account.id, account.pin, !hasOtherParent).catch(
+        () => {}
+      );
     }
   };
 
@@ -629,6 +699,11 @@ export default function App() {
     setParentAuthMode(remembered ? 'login' : 'join');
   };
 
+  const handleSelectHeadRole = () => {
+    setRole('head');
+    setHeadSession(null);
+  };
+
   const handleBackToRoleChoiceFromTeacher = () => {
     clearRememberedTeacher();
     setSession(null);
@@ -639,6 +714,11 @@ export default function App() {
     clearRememberedParent();
     setParentSession(null);
     setIsAddingChild(false);
+    setRole(null);
+  };
+
+  const handleBackToRoleChoiceFromHead = () => {
+    setHeadSession(null);
     setRole(null);
   };
 
@@ -661,6 +741,46 @@ export default function App() {
     setIsAddingChild(false);
     setRole(null);
   };
+
+  const handleHeadLoggedIn = (newSession: HeadSession) => {
+    commitAccountSession(fromHeadSession(newSession));
+  };
+
+  const handleHeadLogout = async () => {
+    const current = headSession || getStoredHeadSession();
+    if (current?.headId) {
+      await handleRemoveAccount(fromHeadSession(current));
+      return;
+    }
+    clearHeadSession();
+    setHeadSession(null);
+    setRole(null);
+  };
+
+  const handleHeadFunctionsUpdated = useCallback((fns: SchoolFunctions) => {
+    setSchoolFunctions(fns);
+  }, []);
+
+  const handleHeadTimezoneUpdated = useCallback((timezone: string) => {
+    const trimmed = timezone.trim();
+    if (!trimmed) return;
+    setHeadSession((prev) =>
+      prev ? { ...prev, schoolTimezone: trimmed } : prev
+    );
+    setSavedAccounts((prev) =>
+      prev.map((acc) =>
+        acc.role === 'head' && acc.headSession && headSession && acc.id === headSession.headId
+          ? {
+              ...acc,
+              headSession: {
+                ...acc.headSession,
+                schoolTimezone: trimmed,
+              },
+            }
+          : acc
+      )
+    );
+  }, [headSession]);
 
   if (initializing) {
     return (
@@ -708,6 +828,7 @@ export default function App() {
           <RoleChoiceScreen
             onSelectTeacher={() => setAddingAccount('teacher_join')}
             onSelectParent={() => setAddingAccount('parent_join')}
+            onSelectHead={() => setAddingAccount('head_login')}
           />
         )}
 
@@ -744,6 +865,13 @@ export default function App() {
             onBackToRoleChoice={() => setAddingAccount('role_choice')}
           />
         )}
+
+        {addingAccount === 'head_login' && (
+          <HeadLoginScreen
+            onLoggedIn={handleHeadLoggedIn}
+            onBackToRoleChoice={() => setAddingAccount('role_choice')}
+          />
+        )}
       </IPhoneFrame>
     );
   }
@@ -760,7 +888,50 @@ export default function App() {
         <RoleChoiceScreen
           onSelectTeacher={handleSelectTeacherRole}
           onSelectParent={handleSelectParentRole}
+          onSelectHead={handleSelectHeadRole}
         />
+        <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
+      </IPhoneFrame>
+    );
+  }
+
+  // Isolated Head / Principal flow
+  if (!PREVIEW_MODE && role === 'head') {
+    return (
+      <IPhoneFrame schoolTimezone={headSession?.schoolTimezone}>
+        {!supabaseReady && (
+          <SupabaseMissingBanner
+            onRetrySuccess={() => setSupabaseReady(true)}
+          />
+        )}
+        {headSession ? (
+          <HeadShell
+            key={headSession.headId}
+            session={headSession}
+            schoolFunctions={schoolFunctions}
+            onFunctionsUpdated={handleHeadFunctionsUpdated}
+            onTimezoneUpdated={handleHeadTimezoneUpdated}
+            onOpenAccounts={() => setShowAccountsModal(true)}
+            onLogout={handleHeadLogout}
+          />
+        ) : (
+          <HeadLoginScreen
+            onLoggedIn={handleHeadLoggedIn}
+            onBackToRoleChoice={handleBackToRoleChoiceFromHead}
+          />
+        )}
+
+        {showAccountsModal && headSession && (
+          <AccountsModal
+            accounts={savedAccounts}
+            activeKey={activeAccountKey}
+            onSwitchAccount={handleSwitchAccount}
+            onAddAccount={handleOpenAddAccount}
+            onRemoveAccount={handleRemoveAccount}
+            onClose={() => setShowAccountsModal(false)}
+          />
+        )}
+        <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
       </IPhoneFrame>
     );
   }
@@ -824,6 +995,7 @@ export default function App() {
             onClose={() => setShowAccountsModal(false)}
           />
         )}
+        <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
       </IPhoneFrame>
     );
   }
@@ -1013,6 +1185,7 @@ export default function App() {
             userId={activeSession.teacherId}
             pin={activeSession.pin || getStoredSession()?.pin || ''}
             userName={activeSession.teacherName}
+            schoolId={activeSession.schoolId}
             mode="tab"
             onUnreadChange={setTeacherChatUnread}
           />
@@ -1036,6 +1209,7 @@ export default function App() {
         onTabChange={setCurrentTab}
         chatUnreadCount={teacherChatUnread}
       />
+      <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
     </IPhoneFrame>
   );
 }

@@ -1,15 +1,17 @@
 import React from 'react';
-import { GraduationCap, Users, ArrowRight } from 'lucide-react';
+import { GraduationCap, Users, Building2, ArrowRight } from 'lucide-react';
 import { AmelinaLogo } from '../common/AmelinaLogo';
 
 interface RoleChoiceScreenProps {
   onSelectTeacher: () => void;
   onSelectParent: () => void;
+  onSelectHead: () => void;
 }
 
 export const RoleChoiceScreen: React.FC<RoleChoiceScreenProps> = ({
   onSelectTeacher,
   onSelectParent,
+  onSelectHead,
 }) => {
   return (
     <div className="flex-1 flex flex-col justify-center p-6 overflow-y-auto bg-white dark:bg-[#1D0410]">
@@ -69,6 +71,27 @@ export const RoleChoiceScreen: React.FC<RoleChoiceScreenProps> = ({
             </div>
           </div>
           <ArrowRight className="w-5 h-5 shrink-0 text-neutral-500 dark:text-neutral-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onSelectHead}
+          className="w-full min-h-[76px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-[#C9A227]/60 hover:border-[#C9A227] shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+              <Building2 className="w-6 h-6 stroke-[2]" />
+            </div>
+            <div className="text-left min-w-0">
+              <span className="text-base font-bold block tracking-tight">
+                Head / Principal
+              </span>
+              <span className="text-xs text-neutral-500 dark:text-neutral-400 block">
+                Manage school, staff, fees & settings
+              </span>
+            </div>
+          </div>
+          <ArrowRight className="w-5 h-5 shrink-0 text-[#C9A227]" />
         </button>
       </div>
     </div>

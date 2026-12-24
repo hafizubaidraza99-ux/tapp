@@ -10,10 +10,15 @@ import {
   Building2,
   UserRound,
   ChevronRight,
+  Image as ImageIcon,
+  Video as VideoIcon,
+  Paperclip,
+  Search,
 } from 'lucide-react';
 import {
   ChatContactItem,
   ChatConversationItem,
+  ChatMessageItem,
   TeachingClassOption,
   UserRole,
 } from '../../types';
@@ -21,9 +26,12 @@ import {
   getChats,
   getChatContacts,
   getTotalUnreadCount,
+  isHeadChatKind,
+  markHeadChatRead,
   startTeacherHeadChat,
   startTeacherParentChat,
   startParentTeacherChat,
+  startHeadDirectChat,
   getTeacherTeachingClasses,
   createClassGroup,
 } from '../../services/chatService';
@@ -35,6 +43,8 @@ interface ChatScreenProps {
   userId: string;
   pin: string;
   userName: string;
+  schoolId?: string;
+  headAccessToken?: string;
   mode?: 'tab' | 'modal';
   onUnreadChange?: (count: number) => void;
   onClose?: () => void;
@@ -45,6 +55,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   userId,
   pin,
   userName,
+  schoolId,
+  headAccessToken,
   mode = 'tab',
   onUnreadChange,
   onClose,
@@ -65,6 +77,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const [contactsError, setContactsError] = useState<string | null>(null);
   const [startingContactId, setStartingContactId] = useState<string | null>(null);
   const [startChatError, setStartChatError] = useState<string | null>(null);
+  const [contactSearch, setContactSearch] = useState<string>('');
 
   // Teacher-only Create Class Group sheet
   const [showGroupSheet, setShowGroupSheet] = useState<boolean>(false);
@@ -85,7 +98,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       }
       setChatsError(null);
       try {
-        const res = await getChats(role, userId, pin);
+        const headAuth =
+          role === 'head' && headAccessToken && schoolId
+            ? { schoolId, accessToken: headAccessToken }
+            : undefined;
+        const res = await getChats(role, userId, pin, headAuth);
         if (res.success) {
           setChats(res.chats);
           onUnreadChange?.(getTotalUnreadCount(res.chats));
@@ -99,7 +116,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         setRefreshingChats(false);
       }
     },
-    [role, userId, pin, onUnreadChange]
+    [role, userId, pin, schoolId, headAccessToken, onUnreadChange]
   );
 
   useEffect(() => {
@@ -113,12 +130,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   const openContactsSheet = async () => {
     setShowContacts(true);
+    setContactSearch('');
     setContactsError(null);
     setStartChatError(null);
     setStartingContactId(null);
     setLoadingContacts(true);
     try {
-      const res = await getChatContacts(role, userId, pin);
+      const headAuth =
+        role === 'head' && headAccessToken && schoolId
+          ? { schoolId, accessToken: headAccessToken }
+          : undefined;
+      const res = await getChatContacts(role, userId, pin, headAuth);
       if (res.success) {
         setContacts(res.contacts);
       } else {
@@ -158,9 +180,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     setStartChatError(null);
     try {
       const res =
-        role === 'teacher'
-          ? await startTeacherParentChat(userId, pin, contact.id, contact.name)
-          : await startParentTeacherChat(userId, pin, contact.id, contact.name);
+        role === 'head' && headAccessToken && schoolId
+          ? await startHeadDirectChat(
+              userId,
+              { schoolId, accessToken: headAccessToken },
+              contact.role === 'teacher' ? 'teacher' : 'parent',
+              contact.id,
+              contact.name
+            )
+          : role === 'teacher'
+            ? await startTeacherParentChat(userId, pin, contact.id, contact.name)
+            : await startParentTeacherChat(userId, pin, contact.id, contact.name);
 
       if (res.success && res.conversation) {
         setShowContacts(false);
@@ -242,6 +272,40 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       setCreatingGroup(false);
     }
   };
+
+  const handleOpenConversation = useCallback(
+    (chat: ChatConversationItem) => {
+      if (role === 'head' && schoolId) {
+        markHeadChatRead(schoolId, userId, chat.conversation_id, chat.last_at || undefined);
+        setChats((prev) => {
+          const next = prev.map((c) =>
+            c.conversation_id === chat.conversation_id ? { ...c, unread_count: 0 } : c
+          );
+          onUnreadChange?.(getTotalUnreadCount(next));
+          return next;
+        });
+      }
+      setActiveConversation({ ...chat, unread_count: 0 });
+    },
+    [role, schoolId, userId, onUnreadChange]
+  );
+
+  const handleActiveMessagesLoaded = useCallback(
+    (messages: ChatMessageItem[]) => {
+      if (role !== 'head' || !schoolId || !activeConversation) return;
+      let latestIso = activeConversation.last_at || undefined;
+      let latestMs = latestIso ? Date.parse(latestIso) : 0;
+      for (const m of messages) {
+        const ms = m.created_at ? Date.parse(m.created_at) : 0;
+        if (Number.isFinite(ms) && ms > latestMs) {
+          latestMs = ms;
+          latestIso = m.created_at;
+        }
+      }
+      markHeadChatRead(schoolId, userId, activeConversation.conversation_id, latestIso);
+    },
+    [role, schoolId, userId, activeConversation]
+  );
 
   const handleCloseConversation = () => {
     setActiveConversation(null);
@@ -358,17 +422,29 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           <div className="space-y-2.5">
             {chats.map((chat) => {
               const isGroup = isGroupChatKind(chat.kind);
+              const isHead = isHeadChatKind(chat.kind, chat.other_role);
               const timeLabel = formatChatTimestamp(chat.last_at);
+              const showMediaPreview =
+                !chat.last_message &&
+                (chat.last_media_type === 'image' ||
+                  chat.last_media_type === 'video' ||
+                  Boolean(chat.has_last_attachment));
+              const showPrincipalSubtitle =
+                isHead &&
+                !chat.title.toLowerCase().includes('principal') &&
+                !chat.title.toLowerCase().includes('head');
               return (
                 <button
                   key={chat.conversation_id}
                   type="button"
-                  onClick={() => setActiveConversation(chat)}
+                  onClick={() => handleOpenConversation(chat)}
                   className="w-full min-h-[68px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center gap-3 text-left transition-all active:scale-[0.98]"
                 >
                   <div className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-white/10 text-[#C9A227] flex items-center justify-center shrink-0">
                     {isGroup ? (
                       <Users className="w-5 h-5" />
+                    ) : isHead ? (
+                      <Building2 className="w-5 h-5" />
                     ) : (
                       <MessageSquare className="w-5 h-5" />
                     )}
@@ -386,10 +462,37 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 mt-0.5">
-                      <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate">
-                        {chat.last_message || 'No messages yet'}
+                    {showPrincipalSubtitle && (
+                      <p className="text-[10px] font-semibold text-[#C9A227] leading-tight mt-0.5">
+                        Principal Office
                       </p>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      {showMediaPreview ? (
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate flex items-center gap-1">
+                          {chat.last_media_type === 'video' ? (
+                            <>
+                              <VideoIcon className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
+                              <span>Video</span>
+                            </>
+                          ) : chat.last_media_type === 'image' ? (
+                            <>
+                              <ImageIcon className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
+                              <span>Photo</span>
+                            </>
+                          ) : (
+                            <>
+                              <Paperclip className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
+                              <span>Attachment</span>
+                            </>
+                          )}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate">
+                          {chat.last_message || 'No messages yet'}
+                        </p>
+                      )}
                       {chat.unread_count > 0 && (
                         <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
                           {chat.unread_count > 99 ? '99+' : chat.unread_count}
@@ -428,6 +531,45 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               <div className="mb-3 p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2 shrink-0">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{startChatError}</span>
+              </div>
+            )}
+
+            {!loadingContacts && !contactsError && contacts.length > 0 && (
+              <div className="mb-3 space-y-1.5 shrink-0">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder="Search contacts..."
+                    className="w-full min-h-[40px] pl-9 pr-9 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
+                  />
+                  {contactSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setContactSearch('')}
+                      aria-label="Clear search"
+                      className="w-7 h-7 rounded-full text-neutral-500 hover:bg-neutral-200 dark:hover:bg-white/10 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 px-1">
+                  Showing{' '}
+                  {
+                    contacts.filter((c) => {
+                      const q = contactSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        c.name.toLowerCase().includes(q) ||
+                        (c.subtitle || '').toLowerCase().includes(q)
+                      );
+                    }).length
+                  }{' '}
+                  of {contacts.length}
+                </p>
               </div>
             )}
 
@@ -474,10 +616,27 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
                   {role === 'teacher'
                     ? 'No parents available to message yet.'
-                    : 'No teachers available to message yet.'}
+                    : role === 'head'
+                      ? 'No teachers or parents available to message yet.'
+                      : 'No teachers available to message yet.'}
                 </div>
-              ) : (
-                contacts.map((contact) => {
+              ) : (() => {
+                const q = contactSearch.trim().toLowerCase();
+                const filteredContacts = q
+                  ? contacts.filter(
+                      (c) =>
+                        c.name.toLowerCase().includes(q) ||
+                        (c.subtitle || '').toLowerCase().includes(q)
+                    )
+                  : contacts;
+                if (filteredContacts.length === 0) {
+                  return (
+                    <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                      No results for &ldquo;{contactSearch.trim()}&rdquo;
+                    </div>
+                  );
+                }
+                return filteredContacts.map((contact) => {
                   const isStarting = startingContactId === contact.id;
                   return (
                     <button
@@ -509,8 +668,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       )}
                     </button>
                   );
-                })
-              )}
+                });
+              })()}
             </div>
           </div>
         </div>
@@ -652,8 +811,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           userId={userId}
           pin={pin}
           userName={userName}
+          schoolId={schoolId}
+          headAccessToken={headAccessToken}
           conversation={activeConversation}
           onBack={handleCloseConversation}
+          onMessagesLoaded={role === 'head' ? handleActiveMessagesLoaded : undefined}
         />
       )}
     </div>

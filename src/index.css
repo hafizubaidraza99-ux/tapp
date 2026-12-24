@@ -41,4 +41,20 @@
   transform: scale(0.97);
   opacity: 0.88;
 }
+/* Hide visible scrollbars globally while preserving scrolling */
+html,
+body,
+#root,
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
 
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+#root::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
