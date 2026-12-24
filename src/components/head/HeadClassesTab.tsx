@@ -40,6 +40,9 @@ import {
   getHeadStudents,
   getHeadTeachers,
   moveHeadStudent,
+  peekHeadClassesCache,
+  peekHeadStudentsCache,
+  peekHeadTeachersCache,
   revokeHeadStudentParentCode,
   upsertHeadClass,
   upsertHeadStudent,
@@ -90,17 +93,21 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
   session,
   onToast,
 }) => {
+  const initialClasses = peekHeadClassesCache(session);
+  const initialTeachers = peekHeadTeachersCache(session);
+  const initialAllStudents = peekHeadStudentsCache(session);
+
   const [viewMode, setViewMode] = useState<'classes' | 'students'>('classes');
-  const [classes, setClasses] = useState<HeadClassItem[]>([]);
-  const [teachers, setTeachers] = useState<HeadTeacherItem[]>([]);
-  const [loadingClasses, setLoadingClasses] = useState<boolean>(true);
+  const [classes, setClasses] = useState<HeadClassItem[]>(initialClasses || []);
+  const [teachers, setTeachers] = useState<HeadTeacherItem[]>(initialTeachers || []);
+  const [loadingClasses, setLoadingClasses] = useState<boolean>(!initialClasses);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [classesError, setClassesError] = useState<string | null>(null);
   const [classesNotDeployed, setClassesNotDeployed] = useState<boolean>(false);
   const [classSearch, setClassSearch] = useState<string>('');
 
   // All Students view
-  const [allStudents, setAllStudents] = useState<HeadStudentItem[]>([]);
+  const [allStudents, setAllStudents] = useState<HeadStudentItem[]>(initialAllStudents || []);
   const [loadingAllStudents, setLoadingAllStudents] = useState<boolean>(false);
   const [allStudentsError, setAllStudentsError] = useState<string | null>(null);
   const [allStudentsNotDeployed, setAllStudentsNotDeployed] = useState<boolean>(false);
@@ -179,19 +186,29 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
 
   const loadClasses = useCallback(
     async (manual = false) => {
-      if (manual) setRefreshing(true);
-      else setLoadingClasses(true);
+      const cached = peekHeadClassesCache(session);
+      if (manual) {
+        setRefreshing(true);
+      } else if (cached) {
+        setClasses(cached);
+        const cachedTeachers = peekHeadTeachersCache(session);
+        if (cachedTeachers) setTeachers(cachedTeachers);
+        setLoadingClasses(false);
+      } else {
+        setLoadingClasses(true);
+      }
       setClassesError(null);
       setClassesNotDeployed(false);
 
+      const force = manual;
       const [cRes, tRes] = await Promise.all([
-        getHeadClasses(session),
-        getHeadTeachers(session),
+        getHeadClasses(session, { force }),
+        getHeadTeachers(session, { force }),
       ]);
 
       if (cRes.ok && cRes.data) {
         setClasses(cRes.data);
-      } else {
+      } else if (!cached || manual) {
         setClasses([]);
         setClassesNotDeployed(Boolean(cRes.notDeployed));
         setClassesError(cRes.error || 'Could not load classes.');
@@ -208,13 +225,19 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
   );
 
   const loadAllStudents = useCallback(async () => {
-    setLoadingAllStudents(true);
+    const cached = peekHeadStudentsCache(session);
+    if (cached) {
+      setAllStudents(cached);
+      setLoadingAllStudents(false);
+    } else {
+      setLoadingAllStudents(true);
+    }
     setAllStudentsError(null);
     setAllStudentsNotDeployed(false);
     const res = await getHeadStudents(session);
     if (res.ok && res.data) {
       setAllStudents(res.data);
-    } else {
+    } else if (!cached) {
       setAllStudents([]);
       setAllStudentsNotDeployed(Boolean(res.notDeployed));
       setAllStudentsError(res.error || 'Could not load students.');
@@ -224,14 +247,20 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
 
   const loadStudents = useCallback(
     async (classId: string) => {
-      setLoadingStudents(true);
+      const cached = peekHeadStudentsCache(session, classId);
+      if (cached) {
+        setStudents(cached);
+        setLoadingStudents(false);
+      } else {
+        setLoadingStudents(true);
+      }
       setStudentsError(null);
       setStudentsNotDeployed(false);
 
       const res = await getHeadStudents(session, classId);
       if (res.ok && res.data) {
         setStudents(res.data);
-      } else {
+      } else if (!cached) {
         setStudents([]);
         setStudentsNotDeployed(Boolean(res.notDeployed));
         setStudentsError(res.error || 'Could not load students.');

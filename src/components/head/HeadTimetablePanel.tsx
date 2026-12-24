@@ -30,6 +30,10 @@ import {
   getHeadTeacherSubjects,
   getHeadTimetable,
   getHeadTimetableEditor,
+  peekHeadClassesCache,
+  peekHeadSubjectsCache,
+  peekHeadTeachersCache,
+  peekHeadTimetableCache,
   saveHeadPaperTimetable,
   saveHeadPeriods,
   saveHeadTimetableDay,
@@ -65,15 +69,20 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
   session,
   onToast,
 }) => {
+  const initialClasses = peekHeadClassesCache(session);
+  const initialTeachers = peekHeadTeachersCache(session);
+  const initialSubjects = peekHeadSubjectsCache(session);
+  const initialTodayTT = peekHeadTimetableCache(session, 'today', getTodayIso());
+
   const [mode, setMode] = useState<TimetableMode>('today');
-  const [classes, setClasses] = useState<HeadClassItem[]>([]);
-  const [teachers, setTeachers] = useState<HeadTeacherItem[]>([]);
-  const [subjects, setSubjects] = useState<HeadSubjectItem[]>([]);
+  const [classes, setClasses] = useState<HeadClassItem[]>(initialClasses || []);
+  const [teachers, setTeachers] = useState<HeadTeacherItem[]>(initialTeachers || []);
+  const [subjects, setSubjects] = useState<HeadSubjectItem[]>(initialSubjects || []);
 
   // Today / Week view
-  const [entries, setEntries] = useState<HeadTimetableEntry[]>([]);
-  const [covers, setCovers] = useState<HeadCoverEntry[]>([]);
-  const [loadingView, setLoadingView] = useState<boolean>(true);
+  const [entries, setEntries] = useState<HeadTimetableEntry[]>(initialTodayTT?.entries || []);
+  const [covers, setCovers] = useState<HeadCoverEntry[]>(initialTodayTT?.covers || []);
+  const [loadingView, setLoadingView] = useState<boolean>(!initialTodayTT);
   const [viewError, setViewError] = useState<string | null>(null);
   const [viewNotDeployed, setViewNotDeployed] = useState<boolean>(false);
   const [coverBusyKey, setCoverBusyKey] = useState<string | null>(null);
@@ -148,14 +157,22 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
 
   const loadTodayOrWeek = useCallback(async () => {
     if (mode !== 'today' && mode !== 'week') return;
-    setLoadingView(true);
+    const today = getTodayIso();
+    const cached = peekHeadTimetableCache(session, mode, today);
+    if (cached) {
+      setEntries(cached.entries);
+      setCovers(cached.covers);
+      setLoadingView(false);
+    } else {
+      setLoadingView(true);
+    }
     setViewError(null);
     setViewNotDeployed(false);
-    const res = await getHeadTimetable(session, mode, getTodayIso());
+    const res = await getHeadTimetable(session, mode, today);
     if (res.ok && res.data) {
       setEntries(res.data.entries);
       setCovers(res.data.covers);
-    } else {
+    } else if (!cached) {
       setEntries([]);
       setCovers([]);
       setViewNotDeployed(Boolean(res.notDeployed));

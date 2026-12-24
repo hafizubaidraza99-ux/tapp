@@ -28,6 +28,7 @@ import {
   getTotalUnreadCount,
   isHeadChatKind,
   markHeadChatRead,
+  peekChatsCache,
   startTeacherHeadChat,
   startTeacherParentChat,
   startParentTeacherChat,
@@ -61,8 +62,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   onUnreadChange,
   onClose,
 }) => {
-  const [chats, setChats] = useState<ChatConversationItem[]>([]);
-  const [loadingChats, setLoadingChats] = useState<boolean>(true);
+  const initialChats = peekChatsCache(role, userId, schoolId);
+  const [chats, setChats] = useState<ChatConversationItem[]>(initialChats || []);
+  const [loadingChats, setLoadingChats] = useState<boolean>(!initialChats);
   const [refreshingChats, setRefreshingChats] = useState<boolean>(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
 
@@ -91,8 +93,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   const loadChats = useCallback(
     async (isManualRefresh = false) => {
+      const cached = peekChatsCache(role, userId, schoolId);
       if (isManualRefresh) {
         setRefreshingChats(true);
+      } else if (cached) {
+        setChats(cached);
+        setLoadingChats(false);
+        onUnreadChange?.(getTotalUnreadCount(cached));
       } else {
         setLoadingChats(true);
       }
@@ -102,15 +109,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           role === 'head' && headAccessToken && schoolId
             ? { schoolId, accessToken: headAccessToken }
             : undefined;
-        const res = await getChats(role, userId, pin, headAuth);
+        const res = await getChats(role, userId, pin, headAuth, {
+          force: isManualRefresh,
+        });
         if (res.success) {
           setChats(res.chats);
           onUnreadChange?.(getTotalUnreadCount(res.chats));
-        } else {
+        } else if (!cached || isManualRefresh) {
           setChatsError(res.error || 'Could not load your chats. Please try again.');
         }
       } catch {
-        setChatsError('Could not load your chats. Please try again.');
+        if (!cached || isManualRefresh) {
+          setChatsError('Could not load your chats. Please try again.');
+        }
       } finally {
         setLoadingChats(false);
         setRefreshingChats(false);
@@ -124,9 +135,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     setShowContacts(false);
     setShowGroupSheet(false);
     setSelectedClass(null);
-    setChats([]);
+    const cached = peekChatsCache(role, userId, schoolId);
+    setChats(cached || []);
     void loadChats(false);
-  }, [loadChats]);
+  }, [loadChats, role, userId, schoolId]);
 
   const openContactsSheet = async () => {
     setShowContacts(true);

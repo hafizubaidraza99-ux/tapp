@@ -28,6 +28,9 @@ import {
   getHeadAttendance,
   getHeadDashboard,
   getHeadFees,
+  peekHeadAttendanceCache,
+  peekHeadDashboardCache,
+  peekHeadFeesCache,
   setHeadTeacherAttendance,
 } from '../../services/headService';
 import {
@@ -71,11 +74,23 @@ export const HeadHomeTab: React.FC<HeadHomeTabProps> = ({
   onPendingLeaveCount,
   onToast,
 }) => {
-  const [stats, setStats] = useState<HeadDashboardStats | null>(null);
-  const [teacherRows, setTeacherRows] = useState<HeadTeacherAttendanceRow[]>([]);
-  const [classRows, setClassRows] = useState<HeadClassAttendanceSummary[]>([]);
-  const [feeSummary, setFeeSummary] = useState<HeadFeeSummary | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const initialToday = getTodayIso();
+  const initialMonth = new Date().toISOString().slice(0, 7);
+  const initialDashboard = peekHeadDashboardCache(session, initialToday);
+  const initialAttendance = peekHeadAttendanceCache(session, initialToday);
+  const initialFees = peekHeadFeesCache(session, { month: initialMonth });
+
+  const [stats, setStats] = useState<HeadDashboardStats | null>(initialDashboard);
+  const [teacherRows, setTeacherRows] = useState<HeadTeacherAttendanceRow[]>(
+    initialAttendance?.teachers || []
+  );
+  const [classRows, setClassRows] = useState<HeadClassAttendanceSummary[]>(
+    initialAttendance?.classes || []
+  );
+  const [feeSummary, setFeeSummary] = useState<HeadFeeSummary | null>(
+    initialFees?.summary || null
+  );
+  const [loading, setLoading] = useState<boolean>(!initialDashboard);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notDeployed, setNotDeployed] = useState<boolean>(false);
@@ -100,26 +115,41 @@ export const HeadHomeTab: React.FC<HeadHomeTabProps> = ({
 
   const loadDashboard = useCallback(
     async (manual = false) => {
-      if (manual) setRefreshing(true);
-      else setLoading(true);
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const cached = peekHeadDashboardCache(session, todayIso);
+      if (manual) {
+        setRefreshing(true);
+      } else if (cached) {
+        setStats(cached);
+        setLoading(false);
+        const cachedAtt = peekHeadAttendanceCache(session, todayIso);
+        if (cachedAtt) {
+          setTeacherRows(cachedAtt.teachers);
+          setClassRows(cachedAtt.classes);
+        }
+        const cachedFees = peekHeadFeesCache(session, { month: currentMonth });
+        if (cachedFees) setFeeSummary(cachedFees.summary);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       setNotDeployed(false);
 
-      const currentMonth = new Date().toISOString().slice(0, 7);
+      const force = manual;
       const [dRes, aRes, fRes] = await Promise.all([
-        getHeadDashboard(session, todayIso),
+        getHeadDashboard(session, todayIso, { force }),
         schoolFunctions.teacher_attendance || schoolFunctions.student_attendance
-          ? getHeadAttendance(session, todayIso)
+          ? getHeadAttendance(session, todayIso, { force })
           : Promise.resolve(null),
         schoolFunctions.fees
-          ? getHeadFees(session, { month: currentMonth })
+          ? getHeadFees(session, { month: currentMonth }, { force })
           : Promise.resolve(null),
       ]);
 
       if (dRes.ok && dRes.data) {
         setStats(dRes.data);
         onPendingLeaveCount(dRes.data.pending_leave_count);
-      } else {
+      } else if (!cached || manual) {
         setStats(null);
         setNotDeployed(Boolean(dRes.notDeployed));
         setError(dRes.error || 'Could not load dashboard summary.');

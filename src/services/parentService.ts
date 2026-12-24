@@ -1,4 +1,5 @@
 import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
+import { fetchDeduped, getCached, invalidateCachePrefix } from '../lib/requestCache';
 import {
   AnnouncementItem,
   ApplyStudentLeaveResult,
@@ -342,13 +343,51 @@ export async function loginParentWithPin(
   }
 }
 
+function parentScope(parentId: string): string {
+  return `parent:${parentId}`;
+}
+
+export function peekParentChildrenCache(
+  parentId: string
+): { children: ParentChild[]; schoolName?: string } | null {
+  if (!parentId) return null;
+  const hit = getCached<{ children: ParentChild[]; schoolName?: string; error?: string }>(
+    `${parentScope(parentId)}:children`
+  );
+  return hit && !hit.value.error ? hit.value : null;
+}
+
+export function peekParentChildAttendanceCache(
+  parentId: string,
+  studentId: string,
+  limit: number = 60
+): ChildAttendanceRow[] | null {
+  if (!parentId || !studentId) return null;
+  const hit = getCached<{ records: ChildAttendanceRow[]; error?: string }>(
+    `${parentScope(parentId)}:attendance:${studentId}:${limit}`
+  );
+  return hit && !hit.value.error ? hit.value.records : null;
+}
+
+export function peekParentChildFeesCache(
+  parentId: string,
+  studentId: string
+): ChildFeeChallan[] | null {
+  if (!parentId || !studentId) return null;
+  const hit = getCached<{ challans: ChildFeeChallan[]; error?: string }>(
+    `${parentScope(parentId)}:fees:${studentId}`
+  );
+  return hit && !hit.value.error ? hit.value.challans : null;
+}
+
 /**
  * Fetch linked children for the signed-in parent:
  * Calls RPC get_my_children({ p_parent_id, p_pin }).
  */
 export async function getMyChildren(
   parentId: string,
-  pin: string
+  pin: string,
+  options?: { force?: boolean }
 ): Promise<{
   children: ParentChild[];
   schoolName?: string;
@@ -361,7 +400,10 @@ export async function getMyChildren(
     };
   }
 
-  try {
+  return fetchDeduped(
+    `${parentScope(parentId)}:children`,
+    async () => {
+      try {
     const { data, error } = await gatewayRpc('get_my_children', {
       p_parent_id: parentId,
       p_pin: pin,
@@ -401,14 +443,17 @@ export async function getMyChildren(
     });
 
     return { children, schoolName };
-  } catch (err: any) {
-    return {
-      children: [],
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not load your children. Please try again.',
-    };
-  }
+      } catch (err: any) {
+        return {
+          children: [],
+          error: isConnectionError(err)
+            ? CONNECTION_ERROR_MESSAGE
+            : 'Could not load your children. Please try again.',
+        };
+      }
+    },
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => !r.error }
+  );
 }
 
 /**
@@ -428,7 +473,10 @@ export async function getChildAttendance(
     return { records: [] };
   }
 
-  try {
+  return fetchDeduped(
+    `${parentScope(parentId)}:attendance:${studentId}:${limit}`,
+    async () => {
+      try {
     const { data, error } = await gatewayRpc('get_child_attendance', {
       p_parent_id: parentId,
       p_pin: pin,
@@ -464,14 +512,17 @@ export async function getChildAttendance(
     records.sort((a, b) => b.date.localeCompare(a.date));
 
     return { records };
-  } catch (err: any) {
-    return {
-      records: [],
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not load attendance records. Please try again.',
-    };
-  }
+      } catch (err: any) {
+        return {
+          records: [],
+          error: isConnectionError(err)
+            ? CONNECTION_ERROR_MESSAGE
+            : 'Could not load attendance records. Please try again.',
+        };
+      }
+    },
+    { ttlMs: 30_000, shouldCache: (r) => !r.error }
+  );
 }
 
 function normalizeFeeStatus(raw: unknown): ParentFeeStatus {
@@ -571,7 +622,10 @@ export async function getMyChildFees(
     return { challans: [] };
   }
 
-  try {
+  return fetchDeduped(
+    `${parentScope(session.parent_id)}:fees:${studentId}`,
+    async () => {
+      try {
     const { data, error } = await gatewayRpc('get_my_child_fees', {
       p_parent_id: session.parent_id,
       p_pin: session.pin,
@@ -628,16 +682,19 @@ export async function getMyChildFees(
     challans.sort((a, b) => b.month.localeCompare(a.month));
 
     return { challans };
-  } catch (err: any) {
-    const connErr = isConnectionError(err);
-    return {
-      challans: [],
-      error: connErr
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not load fee details. Please try again.',
-      isConnectionError: connErr,
-    };
-  }
+      } catch (err: any) {
+        const connErr = isConnectionError(err);
+        return {
+          challans: [],
+          error: connErr
+            ? CONNECTION_ERROR_MESSAGE
+            : 'Could not load fee details. Please try again.',
+          isConnectionError: connErr,
+        };
+      }
+    },
+    { ttlMs: 30_000, shouldCache: (r) => !r.error }
+  );
 }
 
 /**
@@ -686,6 +743,7 @@ export async function parentFeeDone(
     }
 
     const returnedStatus = normalizeFeeStatus(row.out_status ?? row.status ?? 'parent_done');
+    invalidateCachePrefix(`${parentScope(session.parent_id)}:fees:`);
 
     return {
       success: true,
@@ -775,7 +833,10 @@ export async function getParentAnnouncements(
     return { announcements: [] };
   }
 
-  try {
+  return fetchDeduped(
+    `${parentScope(parentId)}:announcements:${limit}`,
+    async () => {
+      try {
     const { data, error } = await gatewayRpc('get_parent_announcements', {
       p_parent_id: parentId,
       p_pin: pin,
@@ -817,10 +878,13 @@ export async function getParentAnnouncements(
     });
 
     return { announcements };
-  } catch (err) {
-    console.warn('Error loading parent announcements:', err);
-    return { announcements: [] };
-  }
+      } catch (err) {
+        console.warn('Error loading parent announcements:', err);
+        return { announcements: [] };
+      }
+    },
+    { ttlMs: 45_000 }
+  );
 }
 
 function normalizeMonthlyFeeStatus(raw: unknown): ParentMonthlyReportFeeStatus {
@@ -844,7 +908,10 @@ export async function getParentMonthlyReport(
     return { month: '', children: [] };
   }
 
-  try {
+  return fetchDeduped(
+    `${parentScope(parentId)}:monthly_report`,
+    async () => {
+      try {
     const { data, error } = await gatewayRpc('get_parent_monthly_report', {
       p_parent_id: parentId,
       p_pin: pin,
@@ -891,10 +958,13 @@ export async function getParentMonthlyReport(
       month: rawMonth || children[0]?.month || '',
       children,
     };
-  } catch (err) {
-    console.warn('Error loading parent monthly report:', err);
-    return { month: '', children: [] };
-  }
+      } catch (err) {
+        console.warn('Error loading parent monthly report:', err);
+        return { month: '', children: [] };
+      }
+    },
+    { ttlMs: 60_000 }
+  );
 }
 
 function normalizeLeaveStatus(raw: unknown): LeaveApplicationStatus {
@@ -923,7 +993,10 @@ export async function getMyLeaveApplications(
     };
   }
 
-  try {
+  return fetchDeduped(
+    `${parentScope(parentId)}:leave_apps`,
+    async () => {
+      try {
     const { data, error } = await gatewayRpc('get_my_leave_applications', {
       p_parent_id: parentId,
       p_pin: pin,
@@ -995,18 +1068,21 @@ export async function getMyLeaveApplications(
           : null,
       applications,
     };
-  } catch (err) {
-    return {
-      ok: false,
-      max_days: 0,
-      approval_required: true,
-      leave_receiver: null,
-      applications: [],
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not load leave applications. Please try again.',
-    };
-  }
+      } catch (err) {
+        return {
+          ok: false,
+          max_days: 0,
+          approval_required: true,
+          leave_receiver: null,
+          applications: [],
+          error: isConnectionError(err)
+            ? CONNECTION_ERROR_MESSAGE
+            : 'Could not load leave applications. Please try again.',
+        };
+      }
+    },
+    { ttlMs: 30_000, shouldCache: (r) => r.ok }
+  );
 }
 
 /**
@@ -1057,6 +1133,7 @@ export async function applyStudentLeave(params: {
 
     if (row.ok === true) {
       const rawDays = Number(row.days ?? 1);
+      invalidateCachePrefix(`${parentScope(params.parentId)}:leave_apps`);
       return {
         ok: true,
         application_id: row.application_id ? String(row.application_id) : undefined,

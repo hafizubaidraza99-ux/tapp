@@ -37,6 +37,8 @@ import {
   getParentAnnouncements,
   getParentMonthlyReport,
   getMyLeaveApplications,
+  peekParentChildAttendanceCache,
+  peekParentChildFeesCache,
 } from '../../services/parentService';
 import { getChats, getTotalUnreadCount } from '../../services/chatService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
@@ -345,21 +347,31 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         setLoadingAttendance(false);
         return;
       }
-      setLoadingAttendance(true);
+      const cached = peekParentChildAttendanceCache(session.parent_id, studentId, 60);
+      if (cached) {
+        setAttendanceRecords(cached);
+        setLoadingAttendance(false);
+      } else {
+        setLoadingAttendance(true);
+      }
       setAttendanceError(null);
       try {
         const res = await getChildAttendance(session.parent_id, session.pin, studentId, 60);
         if (reqId !== attendanceReqIdRef.current) return;
         if (res.error) {
-          setAttendanceError(res.error);
-          setAttendanceRecords([]);
+          if (!cached) {
+            setAttendanceError(res.error);
+            setAttendanceRecords([]);
+          }
         } else {
           setAttendanceRecords(res.records);
         }
       } catch {
         if (reqId !== attendanceReqIdRef.current) return;
-        setAttendanceError(CONNECTION_ERROR_MESSAGE);
-        setAttendanceRecords([]);
+        if (!cached) {
+          setAttendanceError(CONNECTION_ERROR_MESSAGE);
+          setAttendanceRecords([]);
+        }
       } finally {
         if (reqId === attendanceReqIdRef.current) {
           setLoadingAttendance(false);
@@ -378,21 +390,31 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         setLoadingFees(false);
         return;
       }
-      setLoadingFees(true);
+      const cached = peekParentChildFeesCache(session.parent_id, studentId);
+      if (cached) {
+        setFeeChallans(cached);
+        setLoadingFees(false);
+      } else {
+        setLoadingFees(true);
+      }
       setFeesError(null);
       try {
         const res = await getMyChildFees(session, studentId);
         if (reqId !== feesReqIdRef.current) return;
         if (res.error) {
-          setFeesError(res.error);
-          setFeeChallans([]);
+          if (!cached) {
+            setFeesError(res.error);
+            setFeeChallans([]);
+          }
         } else {
           setFeeChallans(res.challans);
         }
       } catch {
         if (reqId !== feesReqIdRef.current) return;
-        setFeesError(CONNECTION_ERROR_MESSAGE);
-        setFeeChallans([]);
+        if (!cached) {
+          setFeesError(CONNECTION_ERROR_MESSAGE);
+          setFeeChallans([]);
+        }
       } finally {
         if (reqId === feesReqIdRef.current) {
           setLoadingFees(false);
@@ -459,36 +481,45 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   }, [session.parent_id, session.pin]);
 
   useEffect(() => {
-    loadChildren();
-    loadAnnouncements();
-    loadLeaveNotifications();
-    loadMonthlyReport();
-    loadChatUnread();
+    void loadChildren();
+    const timer = setTimeout(() => {
+      void loadAnnouncements();
+      void loadLeaveNotifications();
+      void loadMonthlyReport();
+      void loadChatUnread();
+    }, 150);
+    return () => clearTimeout(timer);
   }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport, loadChatUnread]);
 
   useEffect(() => {
-    setFeeChallans([]);
     setFeesError(null);
     setConfirmingChallan(null);
     setFeeDoneError(null);
-    setAttendanceRecords([]);
     setAttendanceError(null);
 
     if (selectedStudentId) {
-      loadAttendance(selectedStudentId);
+      const cachedAtt = peekParentChildAttendanceCache(session.parent_id, selectedStudentId, 60);
+      setAttendanceRecords(cachedAtt || []);
+      const cachedFees = schoolFunctions.fees
+        ? peekParentChildFeesCache(session.parent_id, selectedStudentId)
+        : null;
+      setFeeChallans(cachedFees || []);
+
+      void loadAttendance(selectedStudentId);
       if (schoolFunctions.fees) {
-        loadFees(selectedStudentId);
+        void loadFees(selectedStudentId);
       }
+    } else {
+      setAttendanceRecords([]);
+      setFeeChallans([]);
     }
-  }, [selectedStudentId, loadAttendance, loadFees, schoolFunctions.fees]);
+  }, [selectedStudentId, loadAttendance, loadFees, schoolFunctions.fees, session.parent_id]);
 
   const handleSelectChild = (studentId: string) => {
     if (studentId === selectedStudentId) return;
-    setFeeChallans([]);
     setFeesError(null);
     setConfirmingChallan(null);
     setFeeDoneError(null);
-    setAttendanceRecords([]);
     setAttendanceError(null);
     setSelectedStudentId(studentId);
   };

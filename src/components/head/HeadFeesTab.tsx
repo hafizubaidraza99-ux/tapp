@@ -24,6 +24,8 @@ import {
   getHeadClasses,
   getHeadFees,
   markHeadFeePaid,
+  peekHeadClassesCache,
+  peekHeadFeesCache,
   undoHeadFeePaid,
 } from '../../services/headService';
 import { HeadFeeDesignPanel } from './HeadFeeDesignPanel';
@@ -84,17 +86,25 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
   session,
   onToast,
 }) => {
-  const [summary, setSummary] = useState<HeadFeeSummary | null>(null);
-  const [challans, setChallans] = useState<HeadFeeChallan[]>([]);
-  const [classes, setClasses] = useState<HeadClassItem[]>([]);
-  const [feeSections, setFeeSections] = useState<HeadClassFeeSection[] | undefined>(undefined);
-  const [challanDesign, setChallanDesign] = useState<HeadFeeChallanDesign | undefined>(undefined);
-  const [loading, setLoading] = useState<boolean>(true);
+  const initialMonth = new Date().toISOString().slice(0, 7);
+  const initialFees = peekHeadFeesCache(session, { month: initialMonth });
+  const initialClasses = peekHeadClassesCache(session);
+
+  const [summary, setSummary] = useState<HeadFeeSummary | null>(initialFees?.summary || null);
+  const [challans, setChallans] = useState<HeadFeeChallan[]>(initialFees?.challans || []);
+  const [classes, setClasses] = useState<HeadClassItem[]>(initialClasses || []);
+  const [feeSections, setFeeSections] = useState<HeadClassFeeSection[] | undefined>(
+    initialFees?.fee_sections
+  );
+  const [challanDesign, setChallanDesign] = useState<HeadFeeChallanDesign | undefined>(
+    initialFees?.design
+  );
+  const [loading, setLoading] = useState<boolean>(!initialFees);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notDeployed, setNotDeployed] = useState<boolean>(false);
 
-  const [month, setMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState<string>(initialMonth);
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [classFilter, setClassFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -118,18 +128,30 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
 
   const loadFees = useCallback(
     async (manual = false) => {
-      if (manual) setRefreshing(true);
-      else setLoading(true);
+      const filters = {
+        ...(month ? { month } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+        ...(classFilter ? { class_id: classFilter } : {}),
+      };
+      const cached = peekHeadFeesCache(session, filters);
+      if (manual) {
+        setRefreshing(true);
+      } else if (cached) {
+        setSummary(cached.summary);
+        setChallans(cached.challans);
+        if (cached.fee_sections) setFeeSections(cached.fee_sections);
+        if (cached.design) setChallanDesign(cached.design);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       setNotDeployed(false);
 
+      const force = manual;
       const [fRes, cRes] = await Promise.all([
-        getHeadFees(session, {
-          ...(month ? { month } : {}),
-          ...(statusFilter ? { status: statusFilter } : {}),
-          ...(classFilter ? { class_id: classFilter } : {}),
-        }),
-        getHeadClasses(session),
+        getHeadFees(session, filters, { force }),
+        getHeadClasses(session, { force }),
       ]);
 
       if (fRes.ok && fRes.data) {
@@ -137,7 +159,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
         setChallans(fRes.data.challans);
         if (fRes.data.fee_sections) setFeeSections(fRes.data.fee_sections);
         if (fRes.data.design) setChallanDesign(fRes.data.design);
-      } else {
+      } else if (!cached || manual) {
         setSummary(null);
         setChallans([]);
         setNotDeployed(Boolean(fRes.notDeployed));

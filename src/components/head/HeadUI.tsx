@@ -118,9 +118,14 @@ export const HeadConfirmDialog: React.FC<{
 };
 
 export const HeadLoadingState: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => (
-  <div className="py-14 flex flex-col items-center justify-center text-center">
-    <Loader2 className="w-6 h-6 text-[#1D0410] dark:text-[#C9A227] animate-spin mb-2.5" />
-    <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{label}</p>
+  <div className="py-2 space-y-2.5 animate-pulse" aria-label={label} role="status">
+    <div className="h-20 rounded-2xl bg-neutral-200/80 dark:bg-[#2A0719]/80" />
+    <div className="grid grid-cols-2 gap-2.5">
+      <div className="h-16 rounded-2xl bg-neutral-200/70 dark:bg-[#2A0719]/70" />
+      <div className="h-16 rounded-2xl bg-neutral-200/70 dark:bg-[#2A0719]/70" />
+    </div>
+    <div className="h-14 rounded-2xl bg-neutral-200/60 dark:bg-[#2A0719]/60" />
+    <p className="sr-only">{label}</p>
   </div>
 );
 

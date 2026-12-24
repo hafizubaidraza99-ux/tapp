@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ArrowLeft, Bell } from 'lucide-react';
 import { IPhoneFrame } from './components/layout/IPhoneFrame';
 import { Header } from './components/layout/Header';
 import { TabBar } from './components/layout/TabBar';
 import { JoinScreen } from './components/auth/JoinScreen';
 import { PinLoginScreen } from './components/auth/PinLoginScreen';
+import { PinLockScreen } from './components/auth/PinLockScreen';
 import { RoleChoiceScreen } from './components/auth/RoleChoiceScreen';
 import { ParentJoinScreen } from './components/parent/ParentJoinScreen';
 import { ParentPinLoginScreen } from './components/parent/ParentPinLoginScreen';
@@ -65,8 +66,14 @@ import {
   getAccountKey,
   migrateAndLoadAccounts,
   removeAccountFromStore,
+  setActiveAccountKey,
   upsertAccount,
 } from './services/accountService';
+import {
+  BACKGROUND_LOCK_THRESHOLD_MS,
+  removeLocalAppPin,
+  setLocalAppPin,
+} from './services/appLockService';
 import {
   registerParentPushIfGranted,
   registerTeacherPushIfGranted,
@@ -81,6 +88,7 @@ import { AccountAvatarButton } from './components/common/AccountAvatarButton';
 import { AccountsModal } from './components/common/AccountsModal';
 import { AmelinaLogo } from './components/common/AmelinaLogo';
 import { initSupabase } from './lib/supabase';
+import { clearAllCache } from './lib/requestCache';
 import {
   hasUnseenTodayAnnouncement,
   getSeenTimestampForAnnouncements,
@@ -148,6 +156,11 @@ export default function App() {
   const [teacherNotifLastSeen, setTeacherNotifLastSeen] = useState<string | null>(null);
   const [schoolFunctions, setSchoolFunctions] = useState<SchoolFunctions>(DEFAULT_SCHOOL_FUNCTIONS);
   const [appToast, setAppToast] = useState<ToastMessage | null>(null);
+  // In-memory only app lock state (NEVER persisted so every cold start locks again)
+  const [appUnlocked, setAppUnlocked] = useState<boolean>(PREVIEW_MODE);
+  const [lockedAccount, setLockedAccount] = useState<SavedAccount | null>(null);
+  const hiddenAtRef = useRef<number | null>(null);
+  const currentUnlockedAccountRef = useRef<SavedAccount | null>(null);
 
   const showAppToast = useCallback((type: ToastMessage['type'], text: string) => {
     setAppToast({ id: Date.now(), type, text });
@@ -174,10 +187,9 @@ export default function App() {
 
   // HOOK 1: Initialize Supabase, migrate single session into multi-account store, and restore active account
   useEffect(() => {
-    async function bootstrap() {
+    function bootstrap() {
       try {
-        const res = await initSupabase();
-        setSupabaseReady(res.configured);
+        void initSupabase().then((res) => setSupabaseReady(res.configured));
 
         // When PREVIEW_MODE is active, bypass stored session / authMode logic
         if (PREVIEW_MODE) {
@@ -189,41 +201,16 @@ export default function App() {
 
         const { accounts, activeAccount } = migrateAndLoadAccounts();
         if (activeAccount) {
-          const activated = activateAccount(activeAccount);
+          // Cold start with a saved account: show PIN lock BEFORE showing or fetching any account data
           setSavedAccounts(accounts);
           setActiveAccountKeyState(getAccountKey(activeAccount.role, activeAccount.id));
-
-          if (activated.headSession) {
-            setRole('head');
-            setHeadSession(activated.headSession);
-            setSession(null);
-            setParentSession(null);
-            return;
-          }
-
-          if (activated.teacherSession) {
-            setRole('teacher');
-            setSession(activated.teacherSession);
-            setParentSession(null);
-            setHeadSession(null);
-            void registerTeacherPushIfGranted(
-              activated.teacherSession.teacherId,
-              activated.teacherSession.pin || ''
-            );
-            return;
-          }
-
-          if (activated.parentSession) {
-            setRole('parent');
-            setParentSession(activated.parentSession);
-            setSession(null);
-            setHeadSession(null);
-            void registerParentPushIfGranted(
-              activated.parentSession.parent_id,
-              activated.parentSession.pin
-            );
-            return;
-          }
+          setRole(activeAccount.role);
+          setLockedAccount(activeAccount);
+          setAppUnlocked(false);
+          setSession(null);
+          setParentSession(null);
+          setHeadSession(null);
+          return;
         }
 
         const rememberedTeacher = getRememberedTeacher();
@@ -280,6 +267,82 @@ export default function App() {
   // Setup foreground message handler once on mount
   useEffect(() => {
     setupForegroundMessageHandler();
+  }, []);
+
+  // Track currently unlocked account in a ref for background lock listeners
+  useEffect(() => {
+    if (PREVIEW_MODE || !appUnlocked) {
+      currentUnlockedAccountRef.current = null;
+      return;
+    }
+    if (role === 'head' && headSession) {
+      currentUnlockedAccountRef.current = fromHeadSession(headSession);
+    } else if (role === 'teacher' && session) {
+      currentUnlockedAccountRef.current = fromTeacherSession(session);
+    } else if (role === 'parent' && parentSession) {
+      currentUnlockedAccountRef.current = fromParentSession(parentSession);
+    } else {
+      currentUnlockedAccountRef.current = null;
+    }
+  }, [appUnlocked, role, headSession, session, parentSession]);
+
+  // Lock on background return (>= 5s hidden) and bfcache pageshow restore
+  useEffect(() => {
+    if (PREVIEW_MODE) return;
+
+    const lockNow = () => {
+      const current = currentUnlockedAccountRef.current;
+      if (!current) return;
+      setLockedAccount(current);
+      setAppUnlocked(false);
+      setSession(null);
+      setParentSession(null);
+      setHeadSession(null);
+      setShowAccountsModal(false);
+      setShowNotificationModal(false);
+      setShowTeacherNotifications(false);
+      setAddingAccount(null);
+      setIsAddingChild(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        const hiddenAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        if (hiddenAt !== null && Date.now() - hiddenAt >= BACKGROUND_LOCK_THRESHOLD_MS) {
+          lockNow();
+        }
+      }
+    };
+
+    const handlePageHide = () => {
+      hiddenAtRef.current = Date.now();
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        hiddenAtRef.current = null;
+        lockNow();
+        return;
+      }
+      const hiddenAt = hiddenAtRef.current;
+      if (hiddenAt !== null && Date.now() - hiddenAt >= BACKGROUND_LOCK_THRESHOLD_MS) {
+        hiddenAtRef.current = null;
+        lockNow();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, []);
 
   // Fetch & cache school feature flags whenever active account or school changes
@@ -471,11 +534,20 @@ export default function App() {
     const { accounts, activeAccount } = upsertAccount(saved, true);
     const activated = activateAccount(activeAccount);
     setSavedAccounts(accounts);
-    setActiveAccountKeyState(getAccountKey(activeAccount.role, activeAccount.id));
+    const key = getAccountKey(activeAccount.role, activeAccount.id);
+    setActiveAccountKeyState(key);
+    // Fresh login/join is already authenticated — do not immediately lock
+    setAppUnlocked(true);
+    setLockedAccount(null);
     setAddingAccount(null);
     setShowAccountsModal(false);
     setIsAddingChild(false);
     setTeacherChatUnread(0);
+
+    // Save salted SHA-256 hash for offline fallback (Teacher/Parent only; Head creates app PIN on first reopen)
+    if ((activeAccount.role === 'teacher' || activeAccount.role === 'parent') && activeAccount.pin) {
+      void setLocalAppPin(key, activeAccount.pin).catch(() => {});
+    }
 
     if (activated.headSession) {
       setRole('head');
@@ -512,6 +584,7 @@ export default function App() {
       return;
     }
 
+    clearAllCache();
     const activated = activateAccount(account);
     setActiveAccountKeyState(key);
     setShowAccountsModal(false);
@@ -566,10 +639,14 @@ export default function App() {
     setSavedAccounts(accounts);
 
     if (accounts.length === 0 || !nextActive) {
+      clearAllCache();
       clearSession();
       clearParentSession();
       clearHeadSession();
+      removeLocalAppPin(targetKey);
       setActiveAccountKeyState(null);
+      setLockedAccount(null);
+      setAppUnlocked(false);
       setSession(null);
       setParentSession(null);
       setHeadSession(null);
@@ -578,7 +655,21 @@ export default function App() {
       setAddingAccount(null);
       setShowAccountsModal(false);
       showAppToast('info', `Signed out ${removedLabel}.`);
+    } else if (removedWasActive && !appUnlocked) {
+      // Removing the active account from the lock screen: keep locked on the next saved account
+      clearAllCache();
+      removeLocalAppPin(targetKey);
+      setActiveAccountKeyState(getAccountKey(nextActive.role, nextActive.id));
+      setRole(nextActive.role);
+      setLockedAccount(nextActive);
+      setAppUnlocked(false);
+      setSession(null);
+      setParentSession(null);
+      setHeadSession(null);
+      showAppToast('info', `Removed ${removedLabel}.`);
     } else if (removedWasActive) {
+      clearAllCache();
+      removeLocalAppPin(targetKey);
       const activated = activateAccount(nextActive);
       const nextLabel =
         nextActive.name ||
@@ -619,6 +710,7 @@ export default function App() {
       }
       showAppToast('info', `Signed out ${removedLabel}. Switched to ${nextLabel}.`);
     } else {
+      removeLocalAppPin(targetKey);
       showAppToast('info', `Removed ${removedLabel}.`);
     }
 
@@ -645,6 +737,87 @@ export default function App() {
     setAddingAccount('role_choice');
   };
 
+  const handleAppUnlocked = (
+    account: SavedAccount,
+    refreshed?: { teacherSession?: TeacherSession; parentSession?: ParentSession }
+  ) => {
+    const key = getAccountKey(account.role, account.id);
+    if (key !== activeAccountKey) {
+      clearAllCache();
+    }
+
+    let nextSaved = account;
+    if (refreshed?.teacherSession) {
+      const mergedTeacher: TeacherSession = {
+        ...account.teacherSession,
+        ...refreshed.teacherSession,
+        whatsappNumber:
+          account.teacherSession?.whatsappNumber || refreshed.teacherSession.whatsappNumber,
+        isHeadTeacher:
+          account.teacherSession?.isHeadTeacher ?? refreshed.teacherSession.isHeadTeacher,
+        classId: account.teacherSession?.classId ?? refreshed.teacherSession.classId,
+        workingDays: account.teacherSession?.workingDays || refreshed.teacherSession.workingDays,
+      };
+      nextSaved = fromTeacherSession(mergedTeacher);
+    } else if (refreshed?.parentSession) {
+      const mergedParent: ParentSession = {
+        ...account.parentSession,
+        ...refreshed.parentSession,
+        phone: account.parentSession?.phone || refreshed.parentSession.phone,
+        school_name: account.parentSession?.school_name || refreshed.parentSession.school_name,
+      };
+      nextSaved = fromParentSession(mergedParent);
+    }
+
+    const { accounts, activeAccount } = upsertAccount(nextSaved, true);
+    const activated = activateAccount(activeAccount);
+    setSavedAccounts(accounts);
+    setActiveAccountKeyState(getAccountKey(activeAccount.role, activeAccount.id));
+    setLockedAccount(null);
+    setAppUnlocked(true);
+    setAddingAccount(null);
+    setShowAccountsModal(false);
+    setIsAddingChild(false);
+
+    if (activated.headSession) {
+      setRole('head');
+      setHeadSession(activated.headSession);
+      setSession(null);
+      setParentSession(null);
+    } else if (activated.teacherSession) {
+      setRole('teacher');
+      setSession(activated.teacherSession);
+      setParentSession(null);
+      setHeadSession(null);
+      void registerTeacherPushIfGranted(
+        activated.teacherSession.teacherId,
+        activated.teacherSession.pin || ''
+      );
+    } else if (activated.parentSession) {
+      setRole('parent');
+      setParentSession(activated.parentSession);
+      setSession(null);
+      setHeadSession(null);
+      void registerParentPushIfGranted(
+        activated.parentSession.parent_id,
+        activated.parentSession.pin
+      );
+    }
+  };
+
+  const handleSwitchLockedAccount = (account: SavedAccount) => {
+    const key = getAccountKey(account.role, account.id);
+    setActiveAccountKey(key);
+    setActiveAccountKeyState(key);
+    setRole(account.role);
+    setLockedAccount(account);
+    setAppUnlocked(false);
+  };
+
+  const handleForgotPinFromLock = (account: SavedAccount) => {
+    void handleRemoveAccount(account);
+  };
+
   const handleTeacherPinChanged = (newPin: string) => {
     if (!activeSession) return;
     const updatedSession: TeacherSession = { ...activeSession, pin: newPin };
@@ -653,6 +826,7 @@ export default function App() {
       saveSession(updatedSession);
       const { accounts } = upsertAccount(fromTeacherSession(updatedSession), false);
       setSavedAccounts(accounts);
+      void setLocalAppPin(getAccountKey('teacher', activeSession.teacherId), newPin).catch(() => {});
     }
   };
 
@@ -796,6 +970,27 @@ export default function App() {
             Loading secure connection...
           </p>
         </div>
+      </IPhoneFrame>
+    );
+  }
+
+  // App PIN Lock screen (shown BEFORE any account data is displayed or fetched)
+  if (!PREVIEW_MODE && !appUnlocked && lockedAccount) {
+    return (
+      <IPhoneFrame>
+        {!supabaseReady && (
+          <SupabaseMissingBanner
+            onRetrySuccess={() => setSupabaseReady(true)}
+          />
+        )}
+        <PinLockScreen
+          account={lockedAccount}
+          accounts={savedAccounts}
+          onUnlocked={handleAppUnlocked}
+          onSwitchAccount={handleSwitchLockedAccount}
+          onForgotPin={handleForgotPinFromLock}
+        />
+        <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
       </IPhoneFrame>
     );
   }

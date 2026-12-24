@@ -44,7 +44,8 @@ import {
   StudentParentStatus,
   TeacherCodeStatus,
 } from '../types';
-import { getSchoolFunctions } from './schoolService';
+import { getSchoolFunctions, invalidateSchoolCache } from './schoolService';
+import { fetchDeduped, getCached, invalidateCachePrefix } from '../lib/requestCache';
 
 export const HEAD_SESSION_STORAGE_KEY = 'head_app_session';
 export const REMEMBERED_HEAD_EMAIL_KEY = 'head_app_remembered_email';
@@ -367,6 +368,160 @@ function authArgs(session: HeadSession, extra: Record<string, any> = {}): Record
   };
 }
 
+function headScope(session: HeadSession): string {
+  return `head:${session.schoolId}:${session.headId}`;
+}
+
+export function invalidateHeadScope(session: HeadSession): void {
+  invalidateCachePrefix(`${headScope(session)}:`);
+}
+
+const MUTATION_INVALIDATIONS: Record<string, string[]> = {
+  head_set_teacher_attendance: ['attendance:', 'dashboard:'],
+  head_upsert_teacher: ['teachers', 'dashboard:', 'attendance:', 'timetable:'],
+  head_delete_teacher: ['teachers', 'dashboard:', 'attendance:', 'timetable:'],
+  head_generate_teacher_code: ['teachers'],
+  head_revoke_teacher_code: ['teachers'],
+  head_upsert_class: ['classes', 'dashboard:', 'attendance:', 'students:', 'timetable:'],
+  head_delete_class: ['classes', 'dashboard:', 'attendance:', 'students:', 'timetable:'],
+  head_upsert_student: ['students:', 'classes', 'dashboard:', 'attendance:', 'fees:'],
+  head_move_student: ['students:', 'classes', 'dashboard:', 'attendance:', 'fees:'],
+  head_delete_student: ['students:', 'classes', 'dashboard:', 'attendance:', 'fees:'],
+  head_generate_student_parent_code: ['students:'],
+  head_revoke_student_parent_code: ['students:'],
+  head_save_fee_sections: ['fees:'],
+  head_update_challan_design: ['fees:'],
+  head_generate_challans: ['fees:', 'dashboard:'],
+  head_mark_fee_paid: ['fees:', 'dashboard:'],
+  head_undo_fee_paid: ['fees:', 'dashboard:'],
+  head_void_fee_challan: ['fees:', 'dashboard:'],
+  head_create_announcement: ['announcements'],
+  head_delete_announcement: ['announcements'],
+  head_decide_leave: ['leave:', 'dashboard:'],
+  head_upsert_subject: ['subjects', 'timetable:'],
+  head_delete_subject: ['subjects', 'timetable:'],
+  head_assign_teacher_subject: ['timetable:', 'teachers'],
+  head_remove_teacher_subject: ['timetable:', 'teachers'],
+  head_save_periods: ['periods', 'timetable:'],
+  head_save_timetable_day: ['timetable:'],
+  head_set_cover: ['timetable:'],
+  head_save_paper_timetable: ['timetable:'],
+  head_decide_half_leave: ['half_leaves', 'attendance:', 'dashboard:'],
+  head_update_settings: ['settings', 'dashboard:'],
+  head_update_functions: ['settings', 'dashboard:'],
+};
+
+function applyMutationInvalidations(action: string, session: HeadSession): void {
+  const prefixes = MUTATION_INVALIDATIONS[action];
+  if (!prefixes || prefixes.length === 0) return;
+  const scope = headScope(session);
+  for (const p of prefixes) {
+    invalidateCachePrefix(`${scope}:${p}`);
+  }
+  if (action === 'head_update_settings' || action === 'head_update_functions') {
+    invalidateSchoolCache(session.schoolId);
+  }
+}
+
+export function peekHeadDashboardCache(
+  session: HeadSession,
+  date?: string
+): HeadDashboardStats | null {
+  const hit = getCached<HeadResult<HeadDashboardStats>>(
+    `${headScope(session)}:dashboard:${date || 'today'}`
+  );
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadAttendanceCache(
+  session: HeadSession,
+  date: string
+): {
+  date: string;
+  teachers: HeadTeacherAttendanceRow[];
+  classes: HeadClassAttendanceSummary[];
+} | null {
+  const hit = getCached<
+    HeadResult<{
+      date: string;
+      teachers: HeadTeacherAttendanceRow[];
+      classes: HeadClassAttendanceSummary[];
+    }>
+  >(`${headScope(session)}:attendance:${date}`);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadTeachersCache(session: HeadSession): HeadTeacherItem[] | null {
+  const hit = getCached<HeadResult<HeadTeacherItem[]>>(`${headScope(session)}:teachers`);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadClassesCache(session: HeadSession): HeadClassItem[] | null {
+  const hit = getCached<HeadResult<HeadClassItem[]>>(`${headScope(session)}:classes`);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadStudentsCache(
+  session: HeadSession,
+  classId?: string
+): HeadStudentItem[] | null {
+  const hit = getCached<HeadResult<HeadStudentItem[]>>(
+    `${headScope(session)}:students:${classId || 'all'}`
+  );
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadFeesCache(
+  session: HeadSession,
+  filters: { month?: string; status?: string; class_id?: string } = {}
+): {
+  summary: HeadFeeSummary;
+  challans: HeadFeeChallan[];
+  fee_sections?: HeadClassFeeSection[];
+  design?: HeadFeeChallanDesign;
+} | null {
+  const key = `${headScope(session)}:fees:${filters.month || ''}:${filters.status || ''}:${filters.class_id || ''}`;
+  const hit = getCached<
+    HeadResult<{
+      summary: HeadFeeSummary;
+      challans: HeadFeeChallan[];
+      fee_sections?: HeadClassFeeSection[];
+      design?: HeadFeeChallanDesign;
+    }>
+  >(key);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadTimetableCache(
+  session: HeadSession,
+  mode: 'today' | 'week',
+  date?: string
+): { date: string; entries: HeadTimetableEntry[]; covers: HeadCoverEntry[] } | null {
+  const hit = getCached<
+    HeadResult<{ date: string; entries: HeadTimetableEntry[]; covers: HeadCoverEntry[] }>
+  >(`${headScope(session)}:timetable:${mode}:${date || ''}`);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadSubjectsCache(session: HeadSession): HeadSubjectItem[] | null {
+  const hit = getCached<HeadResult<HeadSubjectItem[]>>(`${headScope(session)}:subjects`);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
+export function peekHeadSettingsCache(
+  session: HeadSession
+): { settings: HeadSchoolSettings; loadedFromServer: boolean } | null {
+  const hit = getCached<{ settings: HeadSchoolSettings; loadedFromServer: boolean }>(
+    `${headScope(session)}:settings`
+  );
+  return hit ? hit.value : null;
+}
+
+export function peekHeadHalfLeavesCache(session: HeadSession): HeadHalfLeaveItem[] | null {
+  const hit = getCached<HeadResult<HeadHalfLeaveItem[]>>(`${headScope(session)}:half_leaves`);
+  return hit && hit.value.ok && hit.value.data ? hit.value.data : null;
+}
+
 async function callHeadAction<T>(
   action: string,
   session: HeadSession,
@@ -401,6 +556,7 @@ async function callHeadAction<T>(
         error: readableErr || fallbackError,
       };
     }
+    applyMutationInvalidations(action, session);
     return { ok: true, row, raw: data };
   } catch (err) {
     return mapGatewayFailure(action, err, fallbackError);
@@ -679,6 +835,7 @@ export async function headLogin(
 }
 
 export async function headLogout(session: HeadSession): Promise<void> {
+  invalidateHeadScope(session);
   try {
     await gatewayAction('head_logout', authArgs(session));
   } catch {
@@ -692,51 +849,58 @@ export async function headLogout(session: HeadSession): Promise<void> {
 
 export async function getHeadDashboard(
   session: HeadSession,
-  date?: string
+  date?: string,
+  options?: { force?: boolean }
 ): Promise<HeadResult<HeadDashboardStats>> {
-  const res = await callHeadAction<HeadDashboardStats>(
-    'head_get_dashboard',
-    session,
-    date ? { date } : {},
-    'Could not load dashboard summary.'
-  );
-  if (!res.ok) return res as HeadResult<HeadDashboardStats>;
-  const r = res.row || {};
-  const stats = r.stats && typeof r.stats === 'object' ? r.stats : r;
-  return {
-    ok: true,
-    data: {
-      date: String(stats.date ?? date ?? new Date().toISOString().slice(0, 10)),
-      teachers_total: toNum(stats.teachers_total),
-      teachers_present: toNum(stats.teachers_present),
-      teachers_absent: toNum(stats.teachers_absent),
-      teachers_late: toNum(stats.teachers_late),
-      teachers_no_reply: toNum(stats.teachers_no_reply),
-      teachers_pending: toNum(stats.teachers_pending),
-      students_total: toNum(stats.students_total),
-      students_present: toNum(stats.students_present),
-      students_absent: toNum(stats.students_absent),
-      students_late: toNum(stats.students_late),
-      classes_total: toNum(stats.classes_total),
-      fees_collected: toNum(stats.fees_collected),
-      fees_pending: toNum(stats.fees_pending),
-      fees_overdue: toNum(stats.fees_overdue),
-      ...(firstFiniteNum(stats.fees_total_challans, stats.total_challans) !== undefined
-        ? { fees_total_challans: firstFiniteNum(stats.fees_total_challans, stats.total_challans) }
-        : {}),
-      ...(firstFiniteNum(stats.fees_waiting_confirmation, stats.waiting_confirmation, stats.parent_done_amount) !== undefined
-        ? {
-            fees_waiting_confirmation: firstFiniteNum(
-              stats.fees_waiting_confirmation,
-              stats.waiting_confirmation,
-              stats.parent_done_amount
-            ),
-          }
-        : {}),
-      pending_leave_count: toNum(stats.pending_leave_count),
-      unread_chats_count: toNum(stats.unread_chats_count),
+  return fetchDeduped(
+    `${headScope(session)}:dashboard:${date || 'today'}`,
+    async () => {
+      const res = await callHeadAction<HeadDashboardStats>(
+        'head_get_dashboard',
+        session,
+        date ? { date } : {},
+        'Could not load dashboard summary.'
+      );
+      if (!res.ok) return res as HeadResult<HeadDashboardStats>;
+      const r = res.row || {};
+      const stats = r.stats && typeof r.stats === 'object' ? r.stats : r;
+      return {
+        ok: true,
+        data: {
+          date: String(stats.date ?? date ?? new Date().toISOString().slice(0, 10)),
+          teachers_total: toNum(stats.teachers_total),
+          teachers_present: toNum(stats.teachers_present),
+          teachers_absent: toNum(stats.teachers_absent),
+          teachers_late: toNum(stats.teachers_late),
+          teachers_no_reply: toNum(stats.teachers_no_reply),
+          teachers_pending: toNum(stats.teachers_pending),
+          students_total: toNum(stats.students_total),
+          students_present: toNum(stats.students_present),
+          students_absent: toNum(stats.students_absent),
+          students_late: toNum(stats.students_late),
+          classes_total: toNum(stats.classes_total),
+          fees_collected: toNum(stats.fees_collected),
+          fees_pending: toNum(stats.fees_pending),
+          fees_overdue: toNum(stats.fees_overdue),
+          ...(firstFiniteNum(stats.fees_total_challans, stats.total_challans) !== undefined
+            ? { fees_total_challans: firstFiniteNum(stats.fees_total_challans, stats.total_challans) }
+            : {}),
+          ...(firstFiniteNum(stats.fees_waiting_confirmation, stats.waiting_confirmation, stats.parent_done_amount) !== undefined
+            ? {
+                fees_waiting_confirmation: firstFiniteNum(
+                  stats.fees_waiting_confirmation,
+                  stats.waiting_confirmation,
+                  stats.parent_done_amount
+                ),
+              }
+            : {}),
+          pending_leave_count: toNum(stats.pending_leave_count),
+          unread_chats_count: toNum(stats.unread_chats_count),
+        },
+      };
     },
-  };
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
 }
 
 // ================================
@@ -744,6 +908,24 @@ export async function getHeadDashboard(
 // ================================
 
 export async function getHeadAttendance(
+  session: HeadSession,
+  date: string,
+  options?: { force?: boolean }
+): Promise<
+  HeadResult<{
+    date: string;
+    teachers: HeadTeacherAttendanceRow[];
+    classes: HeadClassAttendanceSummary[];
+  }>
+> {
+  return fetchDeduped(
+    `${headScope(session)}:attendance:${date}`,
+    () => fetchHeadAttendanceInternal(session, date),
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadAttendanceInternal(
   session: HeadSession,
   date: string
 ): Promise<
@@ -1030,6 +1212,17 @@ export async function setHeadTeacherAttendance(
 // ================================
 
 export async function getHeadTeachers(
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadTeacherItem[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:teachers`,
+    () => fetchHeadTeachersInternal(session),
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadTeachersInternal(
   session: HeadSession
 ): Promise<HeadResult<HeadTeacherItem[]>> {
   const res = await callHeadAction<HeadTeacherItem[]>(
@@ -1271,6 +1464,17 @@ export async function deleteHeadTeacher(
 // ================================
 
 export async function getHeadClasses(
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadClassItem[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:classes`,
+    () => fetchHeadClassesInternal(session),
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadClassesInternal(
   session: HeadSession
 ): Promise<HeadResult<HeadClassItem[]>> {
   const res = await callHeadAction<HeadClassItem[]>(
@@ -1347,6 +1551,18 @@ export async function deleteHeadClass(
 }
 
 export async function getHeadStudents(
+  session: HeadSession,
+  classId?: string,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadStudentItem[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:students:${classId || 'all'}`,
+    () => fetchHeadStudentsInternal(session, classId),
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadStudentsInternal(
   session: HeadSession,
   classId?: string
 ): Promise<HeadResult<HeadStudentItem[]>> {
@@ -1522,6 +1738,26 @@ function parseChallanDesignFromRow(raw: Record<string, any> | null | undefined):
 }
 
 export async function getHeadFees(
+  session: HeadSession,
+  filters: { month?: string; status?: string; class_id?: string } = {},
+  options?: { force?: boolean }
+): Promise<
+  HeadResult<{
+    summary: HeadFeeSummary;
+    challans: HeadFeeChallan[];
+    fee_sections?: HeadClassFeeSection[];
+    design?: HeadFeeChallanDesign;
+  }>
+> {
+  const key = `${headScope(session)}:fees:${filters.month || ''}:${filters.status || ''}:${filters.class_id || ''}`;
+  return fetchDeduped(
+    key,
+    () => fetchHeadFeesInternal(session, filters),
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadFeesInternal(
   session: HeadSession,
   filters: { month?: string; status?: string; class_id?: string } = {}
 ): Promise<
@@ -1805,6 +2041,17 @@ export async function voidHeadFeeChallan(
 // ================================
 
 export async function getHeadAnnouncements(
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadAnnouncementItem[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:announcements`,
+    () => fetchHeadAnnouncementsInternal(session),
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadAnnouncementsInternal(
   session: HeadSession
 ): Promise<HeadResult<HeadAnnouncementItem[]>> {
   const res = await callHeadAction<HeadAnnouncementItem[]>(
@@ -1902,6 +2149,18 @@ export async function deleteHeadAnnouncement(
 
 export async function getHeadLeaveApplications(
   session: HeadSession,
+  status?: string,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadLeaveApplication[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:leave:${status || 'all'}`,
+    () => fetchHeadLeaveApplicationsInternal(session, status),
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadLeaveApplicationsInternal(
+  session: HeadSession,
   status?: string
 ): Promise<HeadResult<HeadLeaveApplication[]>> {
   const res = await callHeadAction<HeadLeaveApplication[]>(
@@ -1957,6 +2216,19 @@ export async function decideHeadLeave(
 // ================================
 
 export async function getHeadTimetable(
+  session: HeadSession,
+  mode: 'today' | 'week',
+  date?: string,
+  options?: { force?: boolean }
+): Promise<HeadResult<{ date: string; entries: HeadTimetableEntry[]; covers: HeadCoverEntry[] }>> {
+  return fetchDeduped(
+    `${headScope(session)}:timetable:${mode}:${date || ''}`,
+    () => fetchHeadTimetableInternal(session, mode, date),
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadTimetableInternal(
   session: HeadSession,
   mode: 'today' | 'week',
   date?: string
@@ -2257,7 +2529,22 @@ export function buildDefaultHeadSettings(
 }
 
 export async function getHeadFullSettings(
-  session: HeadSession
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<{
+  settings: HeadSchoolSettings;
+  loadedFromServer: boolean;
+}> {
+  return fetchDeduped(
+    `${headScope(session)}:settings`,
+    () => fetchHeadFullSettingsInternal(session, options?.force),
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => r.loadedFromServer }
+  );
+}
+
+async function fetchHeadFullSettingsInternal(
+  session: HeadSession,
+  force?: boolean
 ): Promise<{
   settings: HeadSchoolSettings;
   loadedFromServer: boolean;
@@ -2266,7 +2553,7 @@ export async function getHeadFullSettings(
   try {
     const [settingsRes, fns] = await Promise.all([
       gatewayGetSchoolSettings(session.schoolId),
-      getSchoolFunctions(session.schoolId),
+      getSchoolFunctions(session.schoolId, { force }),
     ]);
 
     const root = Array.isArray(settingsRes.data) ? settingsRes.data[0] : settingsRes.data;
@@ -2779,6 +3066,17 @@ export async function getHeadStudentAttendance(
 // ================================
 
 export async function getHeadSubjects(
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadSubjectItem[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:subjects`,
+    () => fetchHeadSubjectsInternal(session),
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadSubjectsInternal(
   session: HeadSession
 ): Promise<HeadResult<HeadSubjectItem[]>> {
   const res = await callHeadAction<any>(
@@ -2920,6 +3218,17 @@ export function buildDefaultPeriods(count = 6): HeadPeriodTiming[] {
 }
 
 export async function getHeadPeriods(
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadPeriodTiming[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:periods`,
+    () => fetchHeadPeriodsInternal(session),
+    { ttlMs: 60_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadPeriodsInternal(
   session: HeadSession
 ): Promise<HeadResult<HeadPeriodTiming[]>> {
   const res = await callHeadAction<any>(
@@ -3110,6 +3419,17 @@ export async function saveHeadPaperTimetable(
 // ================================
 
 export async function getHeadHalfLeaves(
+  session: HeadSession,
+  options?: { force?: boolean }
+): Promise<HeadResult<HeadHalfLeaveItem[]>> {
+  return fetchDeduped(
+    `${headScope(session)}:half_leaves`,
+    () => fetchHeadHalfLeavesInternal(session),
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => r.ok }
+  );
+}
+
+async function fetchHeadHalfLeavesInternal(
   session: HeadSession
 ): Promise<HeadResult<HeadHalfLeaveItem[]>> {
   const res = await callHeadAction<any>(

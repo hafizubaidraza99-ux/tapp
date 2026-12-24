@@ -29,6 +29,9 @@ import {
   getHeadAttendanceWeek,
   getHeadFullSettings,
   getHeadHalfLeaves,
+  peekHeadAttendanceCache,
+  peekHeadHalfLeavesCache,
+  peekHeadSettingsCache,
   setHeadTeacherAttendance,
 } from '../../services/headService';
 import {
@@ -108,12 +111,23 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
   schoolFunctions,
   onToast,
 }) => {
+  const initialDate = getTodayIso();
+  const initialAtt = peekHeadAttendanceCache(session, initialDate);
+  const initialSettings = peekHeadSettingsCache(session);
+  const initialHalf = peekHeadHalfLeavesCache(session);
+
   const [viewMode, setViewMode] = useState<'daily' | 'week'>('daily');
-  const [date, setDate] = useState<string>(getTodayIso());
-  const [teachers, setTeachers] = useState<HeadTeacherAttendanceRow[]>([]);
-  const [classes, setClasses] = useState<HeadClassAttendanceSummary[]>([]);
-  const [settings, setSettings] = useState<HeadSchoolSettings | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [date, setDate] = useState<string>(initialDate);
+  const [teachers, setTeachers] = useState<HeadTeacherAttendanceRow[]>(
+    initialAtt?.teachers || []
+  );
+  const [classes, setClasses] = useState<HeadClassAttendanceSummary[]>(
+    initialAtt?.classes || []
+  );
+  const [settings, setSettings] = useState<HeadSchoolSettings | null>(
+    initialSettings?.settings || null
+  );
+  const [loading, setLoading] = useState<boolean>(!initialAtt);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notDeployed, setNotDeployed] = useState<boolean>(false);
@@ -124,7 +138,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
   const [updatingStatus, setUpdatingStatus] = useState<boolean>(false);
 
   // Half-leave requests
-  const [halfLeaves, setHalfLeaves] = useState<HeadHalfLeaveItem[]>([]);
+  const [halfLeaves, setHalfLeaves] = useState<HeadHalfLeaveItem[]>(initialHalf || []);
   const [halfLeavesError, setHalfLeavesError] = useState<string | null>(null);
   const [halfLeavesNotDeployed, setHalfLeavesNotDeployed] = useState<boolean>(false);
   const [confirmHalfLeave, setConfirmHalfLeave] = useState<{
@@ -142,37 +156,52 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
 
   const loadAttendance = useCallback(
     async (manual = false) => {
-      if (manual) setRefreshing(true);
-      else setLoading(true);
+      const cached = peekHeadAttendanceCache(session, date);
+      if (manual) {
+        setRefreshing(true);
+      } else if (cached) {
+        setTeachers(cached.teachers);
+        setClasses(cached.classes);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       setNotDeployed(false);
 
-      const [res, sRes, hRes] = await Promise.all([
-        getHeadAttendance(session, date),
-        getHeadFullSettings(session),
-        getHeadHalfLeaves(session),
-      ]);
+      const force = manual;
+
+      // Secondary non-blocking calls: update banners & half-leave requests independently
+      void getHeadFullSettings(session, { force })
+        .then((sRes) => {
+          setSettings(sRes.settings);
+        })
+        .catch(() => {});
+
+      void getHeadHalfLeaves(session, { force })
+        .then((hRes) => {
+          if (hRes.ok && hRes.data) {
+            setHalfLeaves(hRes.data);
+            setHalfLeavesError(null);
+            setHalfLeavesNotDeployed(false);
+          } else {
+            setHalfLeaves([]);
+            setHalfLeavesNotDeployed(Boolean(hRes.notDeployed));
+            setHalfLeavesError(hRes.error || null);
+          }
+        })
+        .catch(() => {});
+
+      const res = await getHeadAttendance(session, date, { force });
 
       if (res.ok && res.data) {
         setTeachers(res.data.teachers);
         setClasses(res.data.classes);
-      } else {
+      } else if (!cached || manual) {
         setTeachers([]);
         setClasses([]);
         setNotDeployed(Boolean(res.notDeployed));
         setError(res.error || 'Could not load attendance.');
-      }
-
-      setSettings(sRes.settings);
-
-      if (hRes.ok && hRes.data) {
-        setHalfLeaves(hRes.data);
-        setHalfLeavesError(null);
-        setHalfLeavesNotDeployed(false);
-      } else {
-        setHalfLeaves([]);
-        setHalfLeavesNotDeployed(Boolean(hRes.notDeployed));
-        setHalfLeavesError(hRes.error || null);
       }
 
       setLoading(false);

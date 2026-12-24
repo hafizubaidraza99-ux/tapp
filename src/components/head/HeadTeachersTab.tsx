@@ -26,6 +26,8 @@ import {
   getHeadTeachers,
   getTeacherCodeStatuses,
   hashActivationCode,
+  peekHeadClassesCache,
+  peekHeadTeachersCache,
   revokeHeadTeacherActivationCode,
   setTeacherCodeStatus,
   upsertHeadTeacher,
@@ -80,9 +82,12 @@ export const HeadTeachersTab: React.FC<HeadTeachersTabProps> = ({
   openAddTrigger,
   onOpenAddHandled,
 }) => {
-  const [teachers, setTeachers] = useState<HeadTeacherItem[]>([]);
-  const [classes, setClasses] = useState<HeadClassItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const initialTeachers = peekHeadTeachersCache(session);
+  const initialClasses = peekHeadClassesCache(session);
+
+  const [teachers, setTeachers] = useState<HeadTeacherItem[]>(initialTeachers || []);
+  const [classes, setClasses] = useState<HeadClassItem[]>(initialClasses || []);
+  const [loading, setLoading] = useState<boolean>(!initialTeachers);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notDeployed, setNotDeployed] = useState<boolean>(false);
@@ -126,14 +131,24 @@ export const HeadTeachersTab: React.FC<HeadTeachersTabProps> = ({
 
   const loadData = useCallback(
     async (manual = false) => {
-      if (manual) setRefreshing(true);
-      else setLoading(true);
+      const cached = peekHeadTeachersCache(session);
+      if (manual) {
+        setRefreshing(true);
+      } else if (cached) {
+        setTeachers(cached);
+        const cachedClasses = peekHeadClassesCache(session);
+        if (cachedClasses) setClasses(cachedClasses);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       setNotDeployed(false);
 
+      const force = manual;
       const [tRes, cRes] = await Promise.all([
-        getHeadTeachers(session),
-        getHeadClasses(session),
+        getHeadTeachers(session, { force }),
+        getHeadClasses(session, { force }),
       ]);
 
       if (tRes.ok && tRes.data) {
@@ -147,7 +162,7 @@ export const HeadTeachersTab: React.FC<HeadTeachersTabProps> = ({
           }
         });
         setSessionCodeStatuses(getTeacherCodeStatuses(session.schoolId));
-      } else {
+      } else if (!cached || manual) {
         setTeachers([]);
         setNotDeployed(Boolean(tRes.notDeployed));
         setError(tRes.error || 'Could not load teachers.');

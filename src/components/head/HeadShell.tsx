@@ -8,7 +8,7 @@ import {
   HeadTabKey,
   SchoolFunctions,
 } from '../../types';
-import { getChats, getTotalUnreadCount } from '../../services/chatService';
+import { getChats, getTotalUnreadCount, peekChatsCache } from '../../services/chatService';
 import { HeadTabBar } from './HeadTabBar';
 import { HeadHomeTab } from './HeadHomeTab';
 import { HeadAttendanceTab } from './HeadAttendanceTab';
@@ -37,8 +37,13 @@ export const HeadShell: React.FC<HeadShellProps> = ({
 }) => {
   const [currentTab, setCurrentTab] = useState<HeadTabKey>('home');
   const [moreSection, setMoreSection] = useState<HeadMoreSection>('menu');
-  const [chatUnreadCount, setChatUnreadCount] = useState<number>(0);
-  const [chatUnreadLoaded, setChatUnreadLoaded] = useState<boolean>(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState<number>(() => {
+    const cached = peekChatsCache('head', session.headId, session.schoolId);
+    return cached ? getTotalUnreadCount(cached) : 0;
+  });
+  const [chatUnreadLoaded, setChatUnreadLoaded] = useState<boolean>(() => {
+    return peekChatsCache('head', session.headId, session.schoolId) !== null;
+  });
   const [pendingLeaveCount, setPendingLeaveCount] = useState<number>(0);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [openAddTeacherTrigger, setOpenAddTeacherTrigger] = useState<number>(0);
@@ -84,24 +89,33 @@ export const HeadShell: React.FC<HeadShellProps> = ({
     }
   }, [currentTab, moreSection, schoolFunctions]);
 
-  // Best-effort initial unread chat count (uses same hydrated preview+unread logic)
+  // Non-critical background unread chat count: defer briefly so Home paints uncontended
   useEffect(() => {
     let cancelled = false;
-    getChats('head', session.headId, '', {
-      schoolId: session.schoolId,
-      accessToken: session.accessToken,
-    })
-      .then((res) => {
-        if (!cancelled && res.success) {
-          setChatUnreadCount(getTotalUnreadCount(res.chats));
-          setChatUnreadLoaded(true);
-        }
+    const cached = peekChatsCache('head', session.headId, session.schoolId);
+    if (cached) {
+      setChatUnreadCount(getTotalUnreadCount(cached));
+      setChatUnreadLoaded(true);
+    }
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      getChats('head', session.headId, '', {
+        schoolId: session.schoolId,
+        accessToken: session.accessToken,
       })
-      .catch(() => {
-        // Silent best-effort badge fetch
-      });
+        .then((res) => {
+          if (!cancelled && res.success) {
+            setChatUnreadCount(getTotalUnreadCount(res.chats));
+            setChatUnreadLoaded(true);
+          }
+        })
+        .catch(() => {
+          // Silent best-effort badge fetch
+        });
+    }, 250);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [session.headId, session.schoolId, session.accessToken]);
 

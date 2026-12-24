@@ -6,6 +6,7 @@ import {
   isConnectionError,
   CONNECTION_ERROR_MESSAGE,
 } from '../lib/supabase';
+import { fetchDeduped, getCached, invalidateCachePrefix } from '../lib/requestCache';
 import {
   ChatContactItem,
   ChatContactsResult,
@@ -511,14 +512,34 @@ export function getTotalUnreadCount(chats: ChatConversationItem[]): number {
   );
 }
 
+function chatListCacheKey(role: UserRole, userId: string, schoolId?: string): string {
+  return `chat:list:${role}:${schoolId || ''}:${userId}`;
+}
+
+export function peekChatsCache(
+  role: UserRole,
+  userId: string,
+  schoolId?: string
+): ChatConversationItem[] | null {
+  if (!userId) return null;
+  const hit = getCached<ChatListResult>(chatListCacheKey(role, userId, schoolId));
+  return hit && hit.value.success ? hit.value.chats : null;
+}
+
+export function invalidateChatsCache(role: UserRole, userId: string, schoolId?: string): void {
+  if (!userId) return;
+  invalidateCachePrefix(chatListCacheKey(role, userId, schoolId));
+}
+
 /**
- * Fetch chat list for active teacher or parent account.
+ * Fetch chat list for active teacher, parent, or head account.
  */
 export async function getChats(
   role: UserRole,
   userId: string,
   pin: string,
-  headAuth?: HeadChatAuth
+  headAuth?: HeadChatAuth,
+  options?: { force?: boolean }
 ): Promise<ChatListResult> {
   if (!userId || (role !== 'head' && !pin) || (role === 'head' && !headAuth?.accessToken)) {
     return {
@@ -528,6 +549,24 @@ export async function getChats(
     };
   }
 
+  const key = chatListCacheKey(role, userId, headAuth?.schoolId);
+  return fetchDeduped(
+    key,
+    () => fetchChatsInternal(role, userId, pin, headAuth),
+    {
+      ttlMs: 15_000,
+      force: options?.force,
+      shouldCache: (r) => r.success,
+    }
+  );
+}
+
+async function fetchChatsInternal(
+  role: UserRole,
+  userId: string,
+  pin: string,
+  headAuth?: HeadChatAuth
+): Promise<ChatListResult> {
   try {
     const { data, error } =
       role === 'head'
@@ -1118,6 +1157,7 @@ export async function sendChatMessage(
 
     const row = extractFirstRow(data);
     if (isRpcSuccess(row)) {
+      invalidateChatsCache(role, userId, headAuth?.schoolId);
       return { success: true };
     }
 
@@ -1353,6 +1393,7 @@ export async function startHeadDirectChat(
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    invalidateChatsCache('head', headId, headAuth.schoolId);
     return { success: true, conversation };
   } catch (err) {
     return {
@@ -1400,6 +1441,7 @@ export async function startTeacherHeadChat(
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    invalidateChatsCache('teacher', teacherId);
     return { success: true, conversation };
   } catch (err) {
     return {
@@ -1450,6 +1492,7 @@ export async function startTeacherParentChat(
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    invalidateChatsCache('teacher', teacherId);
     return { success: true, conversation };
   } catch (err) {
     return {
@@ -1500,6 +1543,7 @@ export async function startParentTeacherChat(
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    invalidateChatsCache('parent', parentId);
     return { success: true, conversation };
   } catch (err) {
     return {
@@ -1648,6 +1692,7 @@ export async function createClassGroup(
       };
     }
 
+    invalidateChatsCache('teacher', teacherId);
     return { success: true, conversation };
   } catch (err) {
     return {
