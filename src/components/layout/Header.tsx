@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { getCurrentSchoolTime } from '../../utils/dateUtils';
 
@@ -17,6 +17,11 @@ export const Header: React.FC<HeaderProps> = ({
   schoolTimezone,
   rightAction,
 }) => {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((t) => t + 1), 15000);
+    return () => window.clearInterval(id);
+  }, []);
   const schoolTime = getCurrentSchoolTime(schoolTimezone);
 
   return (

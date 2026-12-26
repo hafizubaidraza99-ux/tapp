@@ -390,11 +390,14 @@ function parentScope(parentId: string): string {
 
 export function peekParentChildrenCache(
   parentId: string
-): { children: ParentChild[]; schoolName?: string } | null {
+): { children: ParentChild[]; schoolId?: string; schoolName?: string } | null {
   if (!parentId) return null;
-  const hit = getCached<{ children: ParentChild[]; schoolName?: string; error?: string }>(
-    `${parentScope(parentId)}:children`
-  );
+  const hit = getCached<{
+    children: ParentChild[];
+    schoolId?: string;
+    schoolName?: string;
+    error?: string;
+  }>(`${parentScope(parentId)}:children`);
   return hit && !hit.value.error ? hit.value : null;
 }
 
@@ -431,6 +434,7 @@ export async function getMyChildren(
   options?: { force?: boolean }
 ): Promise<{
   children: ParentChild[];
+  schoolId?: string;
   schoolName?: string;
   error?: string;
 }> {
@@ -461,6 +465,7 @@ export async function getMyChildren(
 
     const rows = Array.isArray(data) ? data : [];
     const children: ParentChild[] = [];
+    let schoolId: string | undefined;
     let schoolName: string | undefined;
 
     rows.forEach((row: any) => {
@@ -468,9 +473,16 @@ export async function getMyChildren(
       const studentId = String(row.out_student_id ?? row.student_id ?? row.id ?? '');
       if (!studentId) return;
 
-      const rowSchoolName = row.out_school_name ?? row.school_name;
-      if (!schoolName && rowSchoolName) {
-        schoolName = String(rowSchoolName);
+      const rowSchoolIdRaw = row.out_school_id ?? row.school_id ?? row.school?.id;
+      const rowSchoolId = rowSchoolIdRaw ? String(rowSchoolIdRaw).trim() : '';
+      if (!schoolId && rowSchoolId) {
+        schoolId = rowSchoolId;
+      }
+
+      const rowSchoolNameRaw = row.out_school_name ?? row.school_name ?? row.school?.name;
+      const rowSchoolName = rowSchoolNameRaw ? String(rowSchoolNameRaw).trim() : '';
+      if (!schoolName && rowSchoolName && !isGenericSchoolName(rowSchoolName)) {
+        schoolName = rowSchoolName;
       }
 
       children.push({
@@ -479,11 +491,14 @@ export async function getMyChildren(
         class_id: row.out_class_id ?? row.class_id ? String(row.out_class_id ?? row.class_id) : undefined,
         class_name: String(row.out_class_name ?? row.class_name ?? ''),
         roll_no: row.out_roll_no ?? row.roll_no ?? null,
-        ...(rowSchoolName ? { school_name: String(rowSchoolName) } : {}),
+        ...(rowSchoolId ? { school_id: rowSchoolId } : {}),
+        ...(rowSchoolName && !isGenericSchoolName(rowSchoolName)
+          ? { school_name: rowSchoolName }
+          : {}),
       });
     });
 
-    return { children, schoolName };
+    return { children, schoolId, schoolName };
       } catch (err: any) {
         return {
           children: [],
@@ -937,14 +952,35 @@ function normalizeMonthlyFeeStatus(raw: unknown): ParentMonthlyReportFeeStatus {
   return null;
 }
 
+function extractReportRemark(item: Record<string, any>): string | null {
+  const candidates = [
+    item.remark,
+    item.teacher_remark,
+    item.monthly_remark,
+    item.head_remark,
+    item.student_remark,
+    item.out_remark,
+    item.remarks,
+    item.note,
+    item.comment,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
 /**
  * Fetch parent monthly report for all linked children:
- * Calls RPC get_parent_monthly_report({ p_parent_id, p_pin }).
+ * Calls RPC get_parent_monthly_report({ p_parent_id, p_pin, p_month? }).
  */
 export async function getParentMonthlyReport(
   parentId: string,
   pin: string,
-  preferredMonth?: string
+  preferredMonth?: string,
+  options?: { force?: boolean }
 ): Promise<ParentMonthlyReport> {
   if (!parentId || !pin) {
     return { month: '', children: [] };
@@ -969,13 +1005,29 @@ export async function getParentMonthlyReport(
 
     if (cleanMonth && error) {
       const errText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
-      if (errText.includes('pgrst202') || errText.includes('could not find the function') || errText.includes('parameter')) {
-        const retry = await gatewayRpc('get_parent_monthly_report', {
+      if (errText.includes('date') || errText.includes('invalid input syntax')) {
+        const retryDate = await gatewayRpc('get_parent_monthly_report', {
           p_parent_id: parentId,
           p_pin: pin,
+          p_month: `${cleanMonth}-01`,
         });
-        data = retry.data;
-        error = retry.error;
+        data = retryDate.data;
+        error = retryDate.error;
+      }
+      if (error) {
+        const retryErrText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
+        if (
+          retryErrText.includes('pgrst202') ||
+          retryErrText.includes('could not find the function') ||
+          retryErrText.includes('parameter')
+        ) {
+          const retry = await gatewayRpc('get_parent_monthly_report', {
+            p_parent_id: parentId,
+            p_pin: pin,
+          });
+          data = retry.data;
+          error = retry.error;
+        }
       }
     }
 
@@ -985,34 +1037,40 @@ export async function getParentMonthlyReport(
     }
 
     const row = extractFirstRow(data);
-    if (!row || row.ok !== true || !Array.isArray(row.children)) {
+    const rawChildren = Array.isArray(row?.children)
+      ? row!.children
+      : Array.isArray(data) && !row?.children && row?.student_id
+        ? data
+        : null;
+
+    if (!rawChildren || (row && row.ok === false)) {
       return { month: '', children: [] };
     }
 
-    const rawMonth = String(row.month ?? '').trim().slice(0, 7);
+    const rawMonth = String(row?.month ?? '').trim().slice(0, 7);
     const children: ParentMonthlyReportChild[] = [];
 
-    row.children.forEach((item: any) => {
+    rawChildren.forEach((item: any) => {
       if (!item || typeof item !== 'object') return;
-      const studentId = String(item.student_id ?? '').trim();
+      const studentId = String(item.student_id ?? item.out_student_id ?? '').trim();
       if (!studentId) return;
 
-      const presentDays = Number(item.present_days ?? 0);
-      const absentDays = Number(item.absent_days ?? 0);
-      const lateDays = Number(item.late_days ?? 0);
-      const itemMonth = String(item.month ?? rawMonth).trim().slice(0, 7);
+      const presentDays = Number(item.present_days ?? item.out_present_days ?? 0);
+      const absentDays = Number(item.absent_days ?? item.out_absent_days ?? 0);
+      const lateDays = Number(item.late_days ?? item.out_late_days ?? 0);
+      const itemMonth = String(item.month ?? item.out_month ?? rawMonth).trim().slice(0, 7);
 
       children.push({
         student_id: studentId,
-        student_name: String(item.student_name ?? 'Student').trim() || 'Student',
-        class_name: String(item.class_name ?? '').trim(),
+        student_name: String(item.student_name ?? item.out_student_name ?? 'Student').trim() || 'Student',
+        class_name: String(item.class_name ?? item.out_class_name ?? '').trim(),
         month: itemMonth,
         present_days: Number.isNaN(presentDays) ? 0 : presentDays,
         absent_days: Number.isNaN(absentDays) ? 0 : absentDays,
         late_days: Number.isNaN(lateDays) ? 0 : lateDays,
-        fee_status: normalizeMonthlyFeeStatus(item.fee_status),
+        fee_status: normalizeMonthlyFeeStatus(item.fee_status ?? item.out_fee_status),
         fee_amount: item.fee_amount === '' || item.fee_amount === undefined ? null : item.fee_amount,
-        remark: typeof item.remark === 'string' && item.remark.trim().length > 0 ? item.remark.trim() : null,
+        remark: extractReportRemark(item),
       });
     });
 
@@ -1025,7 +1083,7 @@ export async function getParentMonthlyReport(
         return { month: '', children: [] };
       }
     },
-    { ttlMs: 60_000 }
+    { ttlMs: 30_000, force: options?.force }
   );
 }
 

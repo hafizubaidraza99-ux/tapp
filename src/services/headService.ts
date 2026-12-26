@@ -44,7 +44,7 @@ import {
   StudentParentStatus,
   TeacherCodeStatus,
 } from '../types';
-import { getSchoolFunctions, invalidateSchoolCache } from './schoolService';
+import { getSchoolFunctions, invalidateSchoolCache, saveSchoolTimezone } from './schoolService';
 import { fetchDeduped, getCached, invalidateCachePrefix } from '../lib/requestCache';
 
 export const HEAD_SESSION_STORAGE_KEY = 'head_app_session';
@@ -2744,6 +2744,9 @@ export async function updateHeadFullSettings(
     'Could not save school settings.'
   );
   if (!res.ok) return res as HeadResult<null>;
+  if (settings.timezone?.trim()) {
+    saveSchoolTimezone(session.schoolId, settings.timezone.trim());
+  }
   invalidateSchoolCache(session.schoolId);
   invalidateCachePrefix(`head:full_settings:${session.schoolId}`);
   return { ok: true, data: null };

@@ -32,6 +32,7 @@ import {
   startTeacherHeadChat,
   startTeacherParentChat,
   startParentTeacherChat,
+  startParentHeadChat,
   startHeadDirectChat,
   getTeacherTeachingClasses,
   createClassGroup,
@@ -208,7 +209,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             )
           : role === 'teacher'
             ? await startTeacherParentChat(userId, pin, contact.id, contact.name)
-            : await startParentTeacherChat(userId, pin, contact.id, contact.name);
+            : contact.role === 'head'
+              ? await startParentHeadChat(userId, pin, contact.name)
+              : await startParentTeacherChat(userId, pin, contact.id, contact.name);
 
       if (res.success && res.conversation) {
         setShowContacts(false);

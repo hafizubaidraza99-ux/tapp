@@ -1,9 +1,27 @@
 import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { TeacherSession } from '../types';
 import { hashActivationCode } from '../utils/cryptoUtils';
+import {
+  getSavedSchoolTimezone,
+  isValidIanaTimezone,
+  saveSchoolTimezone,
+} from './schoolService';
 
 const SESSION_STORAGE_KEY = 'teacher_app_session';
 const UNIFIED_AUTH_ERROR = 'Please check code / phone / PIN.';
+
+function resolveSchoolTimezone(schoolId: string, rawTz?: string | null): string {
+  const saved = getSavedSchoolTimezone(schoolId);
+  if (isValidIanaTimezone(rawTz)) {
+    const trimmed = rawTz.trim();
+    if (trimmed.toUpperCase() === 'UTC' && saved && saved.toUpperCase() !== 'UTC') {
+      return saved;
+    }
+    saveSchoolTimezone(schoolId, trimmed);
+    return trimmed;
+  }
+  return saved || 'UTC';
+}
 
 /**
  * Normalizes phone numbers for matching (removes spaces, dashes, parentheses, leading plus)
@@ -79,7 +97,7 @@ export async function joinTeacherApp(params: {
     }
 
     const schoolName = row.school_name || 'School';
-    const schoolTimezone = row.school_timezone || 'UTC';
+    const schoolTimezone = resolveSchoolTimezone(row.school_id, row.school_timezone);
 
     const session: TeacherSession = {
       teacherId: row.teacher_id,
@@ -156,7 +174,7 @@ export async function loginWithPin(phone: string, pin: string): Promise<{
     }
 
     const schoolName = row.school_name || 'School';
-    const schoolTimezone = row.school_timezone || 'UTC';
+    const schoolTimezone = resolveSchoolTimezone(row.school_id, row.school_timezone);
 
     const session: TeacherSession = {
       teacherId: row.teacher_id,
@@ -314,7 +332,7 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
       whatsappNumber: phone,
       schoolId: row.out_school_id,
       schoolName: row.out_school_name || 'School',
-      schoolTimezone: row.out_school_timezone || 'UTC',
+      schoolTimezone: resolveSchoolTimezone(row.out_school_id, row.out_school_timezone),
       isHeadTeacher: remembered?.isHeadTeacher || false,
       classId: remembered?.classId,
       loginTime: new Date().toISOString(),

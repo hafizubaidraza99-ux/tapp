@@ -32,7 +32,12 @@ import {
   SchoolFunctions,
 } from '../../types';
 import { getTodayAttendance, submitTodayAttendance } from '../../services/attendanceService';
-import { getSchoolDetails, invalidateSchoolCache } from '../../services/schoolService';
+import {
+  getSavedSchoolTimezone,
+  getSchoolDetails,
+  invalidateSchoolCache,
+  isGenericSchoolName,
+} from '../../services/schoolService';
 import {
   getMyAnnouncements,
   getMyClassRemarks,
@@ -94,6 +99,7 @@ interface TodayAttendanceScreenProps {
     incoming: IncomingTransferRequest[],
     outgoing: OutgoingTransferRequest[]
   ) => void;
+  onSchoolMetaResolved?: (meta: { schoolName?: string; timezone?: string }) => void;
 }
 
 export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
@@ -104,6 +110,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   onAnnouncementsLoaded,
   onLeaveApplicationsLoaded,
   onTransferRequestsLoaded,
+  onSchoolMetaResolved,
 }) => {
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [settings, setSettings] = useState<SchoolSettings>({
@@ -149,6 +156,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   const onAnnouncementsLoadedRef = useRef(onAnnouncementsLoaded);
   const onLeaveApplicationsLoadedRef = useRef(onLeaveApplicationsLoaded);
   const onTransferRequestsLoadedRef = useRef(onTransferRequestsLoaded);
+  const onSchoolMetaResolvedRef = useRef(onSchoolMetaResolved);
+  const liveTimezoneRef = useRef(liveTimezone);
   useEffect(() => {
     onAnnouncementsLoadedRef.current = onAnnouncementsLoaded;
   }, [onAnnouncementsLoaded]);
@@ -158,6 +167,12 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   useEffect(() => {
     onTransferRequestsLoadedRef.current = onTransferRequestsLoaded;
   }, [onTransferRequestsLoaded]);
+  useEffect(() => {
+    onSchoolMetaResolvedRef.current = onSchoolMetaResolved;
+  }, [onSchoolMetaResolved]);
+  useEffect(() => {
+    liveTimezoneRef.current = liveTimezone;
+  }, [liveTimezone]);
 
   // Reset per-account states cleanly when switching accounts
   useEffect(() => {
@@ -195,17 +210,34 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         'get_school_details'
       ).catch(() => null);
 
+      const savedTz = getSavedSchoolTimezone(session.schoolId);
+      const serverTz = schoolRes?.timezoneFromServer ? schoolRes.school?.timezone : undefined;
       const resolvedTz =
-        schoolRes?.loadedFromServer && schoolRes.school?.timezone
-          ? schoolRes.school.timezone
-          : liveTimezone || session.schoolTimezone || 'UTC';
+        serverTz && (serverTz.toUpperCase() !== 'UTC' || !savedTz || savedTz.toUpperCase() === 'UTC')
+          ? serverTz
+          : savedTz ||
+            (schoolRes?.loadedFromServer && schoolRes.school?.timezone
+              ? schoolRes.school.timezone
+              : liveTimezoneRef.current || session.schoolTimezone || 'UTC');
 
       if (schoolRes?.loadedFromServer && schoolRes.settings) {
         setSettings(schoolRes.settings);
         setLiveTimezone(resolvedTz);
         setSettingsLoaded(true);
         setSettingsError(false);
+        const resolvedSchoolName =
+          schoolRes.school?.name && !isGenericSchoolName(schoolRes.school.name)
+            ? schoolRes.school.name
+            : undefined;
+        onSchoolMetaResolvedRef.current?.({
+          ...(resolvedSchoolName ? { schoolName: resolvedSchoolName } : {}),
+          ...(resolvedTz ? { timezone: resolvedTz } : {}),
+        });
       } else {
+        if (savedTz && savedTz !== liveTimezoneRef.current) {
+          setLiveTimezone(savedTz);
+          onSchoolMetaResolvedRef.current?.({ timezone: savedTz });
+        }
         setSettingsError(true);
       }
 
@@ -259,7 +291,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       setLoading(false);
       setInitialLoading(false);
     }
-  }, [session.schoolId, session.teacherId, session.schoolTimezone, liveTimezone, schoolFunctions.teacher_attendance]);
+  }, [session.schoolId, session.teacherId, session.schoolTimezone, schoolFunctions.teacher_attendance]);
 
   const loadAnnouncements = useCallback(async () => {
     if (!schoolFunctions.announcements) {

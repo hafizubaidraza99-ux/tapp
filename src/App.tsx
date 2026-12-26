@@ -39,6 +39,7 @@ import {
   clearSession,
   getRememberedTeacher,
   getStoredSession,
+  saveRememberedTeacher,
   saveSession,
 } from './services/authService';
 import {
@@ -50,7 +51,15 @@ import {
 import { getClassStudents } from './services/attendanceService';
 import { getTeacherClassTimetable } from './services/timetableService';
 import { getChats, getTotalUnreadCount } from './services/chatService';
-import { getCachedSchoolFunctions, getSchoolFunctions } from './services/schoolService';
+import {
+  getCachedSchoolFunctions,
+  getSavedSchoolTimezone,
+  getSchoolDetails,
+  getSchoolFunctions,
+  isGenericSchoolName,
+  isValidIanaTimezone,
+  saveSchoolTimezone,
+} from './services/schoolService';
 import { getTodayDateString } from './utils/dateUtils';
 import {
   clearParentSession,
@@ -1086,6 +1095,87 @@ export default function App() {
     []
   );
 
+  const applyTeacherSchoolMeta = useCallback(
+    (meta: { schoolName?: string; timezone?: string }) => {
+      const nextName =
+        meta.schoolName && !isGenericSchoolName(meta.schoolName)
+          ? meta.schoolName.trim()
+          : undefined;
+      const rawTz = meta.timezone?.trim();
+      const nextTz = rawTz && isValidIanaTimezone(rawTz) ? rawTz : undefined;
+
+      if (!nextName && !nextTz) return;
+
+      setSession((prev) => {
+        if (!prev) return prev;
+        const savedTz = getSavedSchoolTimezone(prev.schoolId);
+        let resolvedTz = prev.schoolTimezone;
+        if (nextTz) {
+          if (nextTz.toUpperCase() !== 'UTC' || !savedTz || savedTz.toUpperCase() === 'UTC') {
+            resolvedTz = nextTz;
+            saveSchoolTimezone(prev.schoolId, nextTz);
+          } else if (savedTz) {
+            resolvedTz = savedTz;
+          }
+        } else if (
+          (!resolvedTz || resolvedTz.toUpperCase() === 'UTC') &&
+          savedTz &&
+          savedTz.toUpperCase() !== 'UTC'
+        ) {
+          resolvedTz = savedTz;
+        }
+        const resolvedName = nextName || prev.schoolName;
+        if (resolvedName === prev.schoolName && resolvedTz === prev.schoolTimezone) {
+          return prev;
+        }
+        const updated: TeacherSession = {
+          ...prev,
+          schoolName: resolvedName,
+          schoolTimezone: resolvedTz,
+        };
+        saveSession(updated);
+        saveRememberedTeacher(updated);
+        const { accounts } = upsertAccount(fromTeacherSession(updated), false);
+        setSavedAccounts(accounts);
+        return updated;
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (role !== 'teacher' || !activeSession?.schoolId || (!PREVIEW_MODE && !appUnlocked)) {
+      return;
+    }
+    const savedTz = getSavedSchoolTimezone(activeSession.schoolId);
+    if (
+      savedTz &&
+      savedTz.toUpperCase() !== 'UTC' &&
+      (!activeSession.schoolTimezone || activeSession.schoolTimezone.toUpperCase() === 'UTC')
+    ) {
+      applyTeacherSchoolMeta({ timezone: savedTz });
+    }
+    let cancelled = false;
+    void getSchoolDetails(activeSession.schoolId)
+      .then((res) => {
+        if (cancelled || !res?.loadedFromServer) return;
+        applyTeacherSchoolMeta({
+          schoolName: res.school?.name,
+          timezone: res.timezoneFromServer ? res.school?.timezone : undefined,
+        });
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    role,
+    appUnlocked,
+    activeSession?.schoolId,
+    activeSession?.schoolTimezone,
+    applyTeacherSchoolMeta,
+  ]);
+
   const handleParentSchoolNameResolved = useCallback(
     (schoolName: string) => {
       const trimmed = schoolName.trim();
@@ -1533,6 +1623,7 @@ export default function App() {
             onAnnouncementsLoaded={handleTeacherAnnouncementsLoaded}
             onLeaveApplicationsLoaded={handleTeacherLeaveApplicationsLoaded}
             onTransferRequestsLoaded={handleTeacherTransferRequestsLoaded}
+            onSchoolMetaResolved={applyTeacherSchoolMeta}
           />
         )}
         {currentTab === 'timetable' && (

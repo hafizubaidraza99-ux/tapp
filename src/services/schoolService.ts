@@ -8,6 +8,38 @@ import {
 } from '../types';
 
 const SCHOOL_FUNCTIONS_CACHE_PREFIX = 'amelina_school_functions_';
+const SCHOOL_TIMEZONE_CACHE_PREFIX = 'amelina_school_timezone_';
+
+export function isValidIanaTimezone(tz: unknown): tz is string {
+  if (typeof tz !== 'string') return false;
+  const trimmed = tz.trim();
+  if (!trimmed) return false;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function saveSchoolTimezone(schoolId: string, timezone: string): void {
+  if (!schoolId || !isValidIanaTimezone(timezone)) return;
+  try {
+    localStorage.setItem(`${SCHOOL_TIMEZONE_CACHE_PREFIX}${schoolId}`, timezone.trim());
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getSavedSchoolTimezone(schoolId: string): string | null {
+  if (!schoolId) return null;
+  try {
+    const val = localStorage.getItem(`${SCHOOL_TIMEZONE_CACHE_PREFIX}${schoolId}`);
+    return isValidIanaTimezone(val) ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 export function isGenericSchoolName(name?: string | null): boolean {
   const clean = String(name ?? '').trim().toLowerCase();
@@ -36,6 +68,7 @@ export async function getSchoolDetails(
   school: School | null;
   settings: SchoolSettings;
   loadedFromServer?: boolean;
+  timezoneFromServer?: boolean;
 }> {
   const defaultSettings: SchoolSettings = {
     school_id: schoolId,
@@ -48,10 +81,11 @@ export async function getSchoolDetails(
     vacation_attendance_required: false,
   };
 
+  const fallbackTz = getSavedSchoolTimezone(schoolId) || 'UTC';
   const defaultSchool: School = {
     id: schoolId,
     name: 'School',
-    timezone: 'UTC',
+    timezone: fallbackTz,
     created_at: new Date().toISOString(),
   };
 
@@ -60,6 +94,7 @@ export async function getSchoolDetails(
       school: defaultSchool,
       settings: defaultSettings,
       loadedFromServer: false,
+      timezoneFromServer: false,
     };
   }
 
@@ -78,6 +113,7 @@ export async function getSchoolDetails(
             school: defaultSchool,
             settings: defaultSettings,
             loadedFromServer: false,
+            timezoneFromServer: false,
           };
         }
 
@@ -88,14 +124,27 @@ export async function getSchoolDetails(
             school: defaultSchool,
             settings: defaultSettings,
             loadedFromServer: false,
+            timezoneFromServer: false,
           };
         }
 
+        const nestedSchool = rawRoot.school && typeof rawRoot.school === 'object' ? rawRoot.school : null;
         const nestedSettings =
           rawRoot.settings && typeof rawRoot.settings === 'object'
             ? (rawRoot.settings as Record<string, any>)
             : null;
-        const raw: Record<string, any> = nestedSettings ? { ...rawRoot, ...nestedSettings } : rawRoot;
+        const nestedSettingsSchool =
+          nestedSettings?.school && typeof nestedSettings.school === 'object'
+            ? nestedSettings.school
+            : null;
+        const nestedRow = rawRoot.row && typeof rawRoot.row === 'object' ? rawRoot.row : null;
+        const nestedRowSchool =
+          nestedRow?.school && typeof nestedRow.school === 'object' ? nestedRow.school : null;
+        const raw: Record<string, any> = nestedSettings
+          ? { ...rawRoot, ...nestedSettings }
+          : nestedRow
+            ? { ...rawRoot, ...nestedRow }
+            : rawRoot;
 
         const rawMessage = raw.vacation_message;
         const vacationMessage =
@@ -130,7 +179,14 @@ export async function getSchoolDetails(
         const rawNameCandidates = [
           raw.school_name,
           rawRoot.school_name,
-          rawRoot.school?.name,
+          nestedSchool?.name,
+          nestedSchool?.school_name,
+          nestedSettings?.school_name,
+          nestedSettingsSchool?.name,
+          nestedSettingsSchool?.school_name,
+          nestedRow?.school_name,
+          nestedRowSchool?.name,
+          nestedRowSchool?.school_name,
           raw.name,
         ];
         let resolvedName = 'School';
@@ -141,21 +197,46 @@ export async function getSchoolDetails(
           }
         }
 
-        const rawTimezone =
-          (typeof raw.timezone === 'string' && raw.timezone.trim()) ||
-          (typeof rawRoot.timezone === 'string' && rawRoot.timezone.trim()) ||
-          (typeof rawRoot.school?.timezone === 'string' && rawRoot.school.timezone.trim()) ||
-          'UTC';
+        const tzCandidates = [
+          raw.timezone,
+          raw.school_timezone,
+          rawRoot.timezone,
+          rawRoot.school_timezone,
+          nestedSchool?.timezone,
+          nestedSchool?.school_timezone,
+          nestedSettings?.timezone,
+          nestedSettings?.school_timezone,
+          nestedSettingsSchool?.timezone,
+          nestedSettingsSchool?.school_timezone,
+          nestedRow?.timezone,
+          nestedRow?.school_timezone,
+          nestedRowSchool?.timezone,
+          nestedRowSchool?.school_timezone,
+        ];
+        let serverTimezone: string | null = null;
+        for (const cand of tzCandidates) {
+          if (isValidIanaTimezone(cand)) {
+            serverTimezone = cand.trim();
+            break;
+          }
+        }
+
+        if (serverTimezone) {
+          saveSchoolTimezone(schoolId, serverTimezone);
+        }
+
+        const resolvedTimezone = serverTimezone || getSavedSchoolTimezone(schoolId) || 'UTC';
 
         return {
           school: {
             id: schoolId,
             name: resolvedName,
-            timezone: rawTimezone,
+            timezone: resolvedTimezone,
             created_at: new Date().toISOString(),
           },
           settings,
           loadedFromServer: true,
+          timezoneFromServer: Boolean(serverTimezone),
         };
       } catch (err) {
         console.warn('Error fetching school details:', err);
@@ -163,6 +244,7 @@ export async function getSchoolDetails(
           school: defaultSchool,
           settings: defaultSettings,
           loadedFromServer: false,
+          timezoneFromServer: false,
         };
       }
     },

@@ -1232,22 +1232,59 @@ export async function getChatContacts(
       };
     }
 
-    const rawContacts = Array.isArray(data)
-      ? data
-      : Array.isArray(row?.contacts)
-        ? row.contacts
-        : Array.isArray(row?.parents)
-          ? row.parents
-          : Array.isArray(row?.teachers)
-            ? row.teachers
-            : Array.isArray(row?.items)
-              ? row.items
-              : null;
-
-    if (!rawContacts) {
-      if (row && isRpcSuccess(row)) {
-        return { success: true, contacts: [] };
+    const collectedRaw: any[] = [];
+    const seenRawRefs = new Set<any>();
+    const pushItem = (item: any, inferredRole?: string) => {
+      if (!item || typeof item !== 'object' || seenRawRefs.has(item)) return;
+      seenRawRefs.add(item);
+      if (inferredRole && !item.role && !item.user_role && !item.contact_role && !item.type && !item.user_type) {
+        collectedRaw.push({ ...item, role: inferredRole });
+      } else {
+        collectedRaw.push(item);
       }
+    };
+
+    if (Array.isArray(data)) {
+      data.forEach((it) => pushItem(it));
+    } else if (row && typeof row === 'object') {
+      const arrayFields: Array<[string, string | undefined]> = [
+        ['contacts', undefined],
+        ['teachers', 'teacher'],
+        ['class_teachers', 'teacher'],
+        ['assigned_teachers', 'teacher'],
+        ['head_teachers', 'teacher'],
+        ['heads', 'head'],
+        ['principals', 'head'],
+        ['parents', 'parent'],
+        ['items', undefined],
+      ];
+      let foundAnyList = false;
+      for (const [key, inferredRole] of arrayFields) {
+        const val = row[key];
+        if (Array.isArray(val)) {
+          foundAnyList = true;
+          val.forEach((it) => pushItem(it, inferredRole));
+        }
+      }
+      if (row.principal && typeof row.principal === 'object' && !Array.isArray(row.principal)) {
+        foundAnyList = true;
+        pushItem(row.principal, 'head');
+      }
+      if (row.head && typeof row.head === 'object' && !Array.isArray(row.head)) {
+        foundAnyList = true;
+        pushItem(row.head, 'head');
+      }
+      if (!foundAnyList) {
+        if (isRpcSuccess(row)) {
+          return { success: true, contacts: [] };
+        }
+        return {
+          success: false,
+          contacts: [],
+          error: 'Could not load contacts. Please try again.',
+        };
+      }
+    } else {
       return {
         success: false,
         contacts: [],
@@ -1256,13 +1293,17 @@ export async function getChatContacts(
     }
 
     const contacts: ChatContactItem[] = [];
-    rawContacts.forEach((item: any) => {
+    const seenKeys = new Set<string>();
+    collectedRaw.forEach((item: any) => {
       if (!item || typeof item !== 'object') return;
       let itemRole = String(
         item.role ?? item.user_role ?? item.contact_role ?? item.type ?? item.user_type ?? ''
       )
         .trim()
         .toLowerCase();
+      if (itemRole === 'principal' || itemRole === 'school_head') {
+        itemRole = 'head';
+      }
       if (role === 'head' && itemRole !== 'teacher' && itemRole !== 'parent') {
         if (item.is_teacher === true || Boolean(item.teacher_id) || Boolean(item.subject_name)) {
           itemRole = 'teacher';
@@ -1274,21 +1315,47 @@ export async function getChatContacts(
         ) {
           itemRole = 'parent';
         }
+      } else if (role === 'parent' && itemRole !== 'teacher' && itemRole !== 'head') {
+        if (item.is_principal === true || item.is_head === true || Boolean(item.head_id)) {
+          itemRole = 'head';
+        } else {
+          itemRole = 'teacher';
+        }
       }
       const id = String(
         role === 'teacher'
           ? item.parent_id ?? item.id ?? ''
           : role === 'parent'
-            ? item.teacher_id ?? item.id ?? ''
+            ? itemRole === 'head'
+              ? item.head_id ?? item.id ?? '__principal__'
+              : item.teacher_id ?? item.id ?? ''
             : item.id ?? item.teacher_id ?? item.parent_id ?? ''
       ).trim();
       const name = String(
-        item.name ?? item.parent_name ?? item.teacher_name ?? ''
+        item.name ??
+          item.parent_name ??
+          item.teacher_name ??
+          item.head_name ??
+          (itemRole === 'head' ? 'Principal' : '')
       ).trim();
       if (!id || !name) return;
 
+      const dedupeKey = `${itemRole}:${id}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+
+      const roleLabel =
+        itemRole === 'head'
+          ? 'Principal'
+          : itemRole === 'teacher'
+            ? item.is_head_teacher === true || item.is_class_head === true
+              ? 'Head Teacher'
+              : 'Teacher'
+            : itemRole === 'parent'
+              ? 'Parent'
+              : '';
       const subtitleParts = [
-        itemRole === 'teacher' ? 'Teacher' : itemRole === 'parent' ? 'Parent' : '',
+        roleLabel,
         item.subtitle,
         item.student_name,
         item.child_name,
@@ -1296,7 +1363,7 @@ export async function getChatContacts(
         item.subject_name,
       ]
         .map((v) => (typeof v === 'string' ? v.trim() : ''))
-        .filter(Boolean);
+        .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
 
       contacts.push({
         id,
@@ -1305,6 +1372,16 @@ export async function getChatContacts(
         ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
       });
     });
+
+    // Sort parent contacts: Principal first, then Head Teacher, then other teachers alphabetically
+    if (role === 'parent') {
+      contacts.sort((a, b) => {
+        const rank = (c: ChatContactItem) =>
+          c.role === 'head' ? 0 : (c.subtitle || '').includes('Head Teacher') ? 1 : 2;
+        const diff = rank(a) - rank(b);
+        return diff !== 0 ? diff : a.name.localeCompare(b.name);
+      });
+    }
 
     return { success: true, contacts };
   } catch (err) {
@@ -1559,6 +1636,60 @@ export async function startParentTeacherChat(
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
         : 'Could not open this chat. Please try again.',
+    };
+  }
+}
+
+/**
+ * Parent: start or open direct chat with Principal / School Head.
+ */
+export async function startParentHeadChat(
+  parentId: string,
+  pin: string,
+  headName: string = 'Principal'
+): Promise<StartChatResult> {
+  if (!parentId || !pin) {
+    return { success: false, error: 'Please sign in again to start a chat.' };
+  }
+
+  try {
+    const { data, error } = await gatewayRpc('start_parent_head_chat', {
+      p_parent_id: parentId,
+      p_pin: pin,
+    });
+
+    if (error) {
+      const msg = extractChatErrorMessage(error);
+      return {
+        success: false,
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : msg || 'Could not open Principal chat (start_parent_head_chat not available on server).',
+      };
+    }
+
+    const row = extractFirstRow(data);
+    if (!isRpcSuccess(row)) {
+      const msg = extractChatErrorMessage(row);
+      return {
+        success: false,
+        error: msg || 'Could not open Principal chat. Please try again.',
+      };
+    }
+
+    const conversation = mapStartConversation(row!, headName || 'Principal', 'head');
+    if (!conversation) {
+      return { success: false, error: 'Could not open Principal chat. Please try again.' };
+    }
+
+    invalidateChatsCache('parent', parentId);
+    return { success: true, conversation };
+  } catch (err) {
+    return {
+      success: false,
+      error: isConnectionError(err)
+        ? CONNECTION_ERROR_MESSAGE
+        : 'Could not open Principal chat. Please try again.',
     };
   }
 }

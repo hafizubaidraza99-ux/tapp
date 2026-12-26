@@ -224,6 +224,7 @@ export interface ParentChild {
   class_id?: string;
   class_name: string;
   roll_no?: string | null;
+  school_id?: string;
   school_name?: string;
 }
 

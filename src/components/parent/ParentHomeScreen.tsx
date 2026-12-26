@@ -43,7 +43,7 @@ import {
   saveParentSession,
   saveRememberedParent,
 } from '../../services/parentService';
-import { getSchoolDetails } from '../../services/schoolService';
+import { getSchoolDetails, isGenericSchoolName } from '../../services/schoolService';
 import { getChats, getTotalUnreadCount } from '../../services/chatService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
 import { AmelinaLogo } from '../common/AmelinaLogo';
@@ -208,15 +208,15 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   onAddAnotherChild,
   onSchoolNameResolved,
 }) => {
-  const isGenericSchoolName = (val?: string | null): boolean => {
-    const clean = String(val || '').trim().toLowerCase();
-    return !clean || clean === 'school';
-  };
   const [children, setChildren] = useState<ParentChild[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [schoolName, setSchoolName] = useState<string>(
     !isGenericSchoolName(session.school_name) ? session.school_name : 'School'
   );
+  const schoolNameRef = useRef<string>(schoolName);
+  useEffect(() => {
+    schoolNameRef.current = schoolName;
+  }, [schoolName]);
   const [loadingChildren, setLoadingChildren] = useState<boolean>(true);
   const [childrenError, setChildrenError] = useState<string | null>(null);
 
@@ -366,6 +366,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           const { child, res } = entry.value;
           if (res.error) continue;
           for (const challan of res.challans) {
+            if (challan.school_name && !isGenericSchoolName(challan.school_name)) {
+              applyResolvedSchoolName(challan.school_name);
+            }
             collected.push({
               ...challan,
               student_name: challan.student_name || child.student_name,
@@ -419,7 +422,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           ? getSchoolDetails(session.school_id).catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (schoolRes?.school?.name) {
+      let resolvedNameFromServer = '';
+      if (schoolRes?.school?.name && !isGenericSchoolName(schoolRes.school.name)) {
+        resolvedNameFromServer = schoolRes.school.name;
         applyResolvedSchoolName(schoolRes.school.name);
       }
       if (res.error) {
@@ -429,9 +434,33 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       } else {
         setChildren(res.children);
         childrenRef.current = res.children;
-        if (res.schoolName) {
-          applyResolvedSchoolName(res.schoolName);
+        const childSchoolName =
+          res.schoolName ||
+          res.children.find((c) => !isGenericSchoolName(c.school_name))?.school_name ||
+          '';
+        if (childSchoolName && !isGenericSchoolName(childSchoolName)) {
+          resolvedNameFromServer = childSchoolName;
+          applyResolvedSchoolName(childSchoolName);
         }
+
+        const effectiveSchoolId =
+          res.schoolId ||
+          res.children.find((c) => c.school_id)?.school_id ||
+          session.school_id;
+        if (
+          effectiveSchoolId &&
+          (effectiveSchoolId !== session.school_id ||
+            (isGenericSchoolName(resolvedNameFromServer) && isGenericSchoolName(schoolNameRef.current)))
+        ) {
+          void getSchoolDetails(effectiveSchoolId, { force: true })
+            .then((extraSchoolRes) => {
+              if (extraSchoolRes?.school?.name && !isGenericSchoolName(extraSchoolRes.school.name)) {
+                applyResolvedSchoolName(extraSchoolRes.school.name);
+              }
+            })
+            .catch(() => null);
+        }
+
         setSelectedStudentId((prev) =>
           prev && res.children.some((c) => c.student_id === prev)
             ? prev
@@ -518,6 +547,12 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           }
         } else {
           setFeeChallans(res.challans);
+          const foundSchoolName = res.challans.find(
+            (c) => c.school_name && !isGenericSchoolName(c.school_name)
+          )?.school_name;
+          if (foundSchoolName) {
+            applyResolvedSchoolName(foundSchoolName);
+          }
         }
       } catch {
         if (reqId !== feesReqIdRef.current) return;
@@ -566,14 +601,16 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     }
   }, [session.parent_id, session.pin, schoolFunctions.announcements]);
 
-  const loadMonthlyReport = useCallback(async () => {
+  const loadMonthlyReport = useCallback(async (force = false) => {
     if (!schoolFunctions.monthly_report) {
       setMonthlyReport({ month: '', children: [] });
       return;
     }
     try {
       const currentMonth = getDeviceTodayDateString().slice(0, 7);
-      const report = await getParentMonthlyReport(session.parent_id, session.pin, currentMonth);
+      const report = await getParentMonthlyReport(session.parent_id, session.pin, currentMonth, {
+        force,
+      });
       setMonthlyReport(report);
     } catch {
       // Silent fallback: hide Monthly Report card if call fails
@@ -596,11 +633,25 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     const timer = setTimeout(() => {
       void loadAnnouncements();
       void loadLeaveNotifications();
-      void loadMonthlyReport();
+      void loadMonthlyReport(false);
       void loadChatUnread();
     }, 150);
     return () => clearTimeout(timer);
   }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport, loadChatUnread]);
+
+  useEffect(() => {
+    const handleReturnRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        void loadMonthlyReport(true);
+      }
+    };
+    window.addEventListener('focus', handleReturnRefresh);
+    document.addEventListener('visibilitychange', handleReturnRefresh);
+    return () => {
+      window.removeEventListener('focus', handleReturnRefresh);
+      document.removeEventListener('visibilitychange', handleReturnRefresh);
+    };
+  }, [loadMonthlyReport]);
 
   useEffect(() => {
     setFeesError(null);
@@ -698,6 +749,15 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       return monthlyReport;
     }
     const builtChildren = children.map((child) => {
+      const matchedCurrent =
+        monthlyReport.children.find(
+          (c) =>
+            c.student_id === child.student_id &&
+            String(c.month || '').slice(0, 7) === currentMonthStr
+        ) ||
+        (!monthlyReport.month || monthlyReport.month === currentMonthStr
+          ? monthlyReport.children.find((c) => c.student_id === child.student_id)
+          : undefined);
       const isSelected = selectedChild?.student_id === child.student_id;
       const monthAtt = isSelected
         ? attendanceRecords.filter((r) => String(r.date || '').slice(0, 7) === currentMonthStr)
@@ -725,18 +785,27 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         childChallan?.status === 'pending' ||
         childChallan?.status === 'parent_done'
           ? childChallan.status
-          : null;
+          : matchedCurrent?.fee_status ?? null;
       return {
         student_id: child.student_id,
         student_name: child.student_name,
-        class_name: child.class_name || '',
+        class_name: child.class_name || matchedCurrent?.class_name || '',
         month: currentMonthStr,
-        present_days: presentDays,
-        absent_days: absentDays,
-        late_days: lateDays,
+        present_days:
+          matchedCurrent && matchedCurrent.present_days >= presentDays
+            ? matchedCurrent.present_days
+            : presentDays,
+        absent_days:
+          matchedCurrent && matchedCurrent.absent_days >= absentDays
+            ? matchedCurrent.absent_days
+            : absentDays,
+        late_days:
+          matchedCurrent && matchedCurrent.late_days >= lateDays
+            ? matchedCurrent.late_days
+            : lateDays,
         fee_status: feeStatus,
-        fee_amount: childChallan?.amount ?? null,
-        remark: null,
+        fee_amount: childChallan?.amount ?? matchedCurrent?.fee_amount ?? null,
+        remark: matchedCurrent?.remark ?? null,
       };
     });
     return { month: currentMonthStr, children: builtChildren };
@@ -751,7 +820,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const handleRefresh = () => {
     void loadAnnouncements();
     void loadLeaveNotifications();
-    void loadMonthlyReport();
+    void loadMonthlyReport(true);
     void loadChatUnread();
     if (selectedStudentId && children.length > 0) {
       loadAttendance(selectedStudentId);
