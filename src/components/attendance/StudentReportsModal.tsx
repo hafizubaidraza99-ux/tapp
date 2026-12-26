@@ -414,9 +414,9 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#1D0410] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#0A0A0A] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
         {/* Top Header */}
-        <div className="shrink-0 px-4 py-3 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-4 py-3 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -441,7 +441,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
         </div>
 
         {/* Month Picker (Current month or 1 month back) */}
-        <div className="shrink-0 px-4 py-3 bg-white dark:bg-[#2A0719] border-b border-neutral-200 dark:border-neutral-800 space-y-2">
+        <div className="shrink-0 px-4 py-3 bg-white dark:bg-[#1A1A1A] border-b border-neutral-200 dark:border-neutral-800 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -449,8 +449,8 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
               disabled={bulkApplying}
               className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold transition-colors disabled:opacity-60 ${
                 selectedMonth === previousMonth
-                  ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
-                  : 'bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800'
+                  ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
+                  : 'bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800'
               }`}
             >
               {formatMonthYearLabel(previousMonth)}
@@ -461,8 +461,8 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
               disabled={bulkApplying}
               className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold transition-colors disabled:opacity-60 ${
                 selectedMonth === currentMonth
-                  ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
-                  : 'bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800'
+                  ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
+                  : 'bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-800'
               }`}
             >
               {formatMonthYearLabel(currentMonth)}
@@ -477,7 +477,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
         </div>
 
         {/* Scrollable Student List */}
-        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-3 bg-white dark:bg-[#1D0410]">
+        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-3 bg-white dark:bg-[#0A0A0A]">
           {loading ? (
             <div className="py-12 flex flex-col items-center justify-center text-center">
               <RefreshCw className="w-6 h-6 text-[#1D0410] dark:text-white animate-spin mb-2.5" />
@@ -486,7 +486,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
               </p>
             </div>
           ) : error ? (
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 space-y-3">
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 space-y-3">
               <div className="flex items-start gap-2 text-xs text-neutral-800 dark:text-neutral-200">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{error}</span>
@@ -494,13 +494,13 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
               <button
                 type="button"
                 onClick={() => loadMonthRemarks(selectedMonth)}
-                className="min-h-[44px] px-4 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold"
+                className="min-h-[44px] px-4 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold"
               >
                 Retry
               </button>
             </div>
           ) : students.length === 0 ? (
-            <div className="py-10 px-4 text-center rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
+            <div className="py-10 px-4 text-center rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800">
               <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                 No students in this class.
               </p>
@@ -508,7 +508,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
           ) : (
             <>
               {/* Bulk Remark Section: Same remark for selected students */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-3">
+              <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -536,7 +536,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                   }}
                   disabled={bulkApplying}
                   placeholder="Write remark lines to apply to all ticked students..."
-                  className="w-full p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-300 dark:border-neutral-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white resize-y disabled:opacity-60"
+                  className="w-full p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-300 dark:border-neutral-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white resize-y disabled:opacity-60"
                 />
 
                 {/* Select All / Clear Controls */}
@@ -549,7 +549,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                       type="button"
                       onClick={handleSelectAllStudents}
                       disabled={bulkApplying || selectedIds.length === students.length}
-                      className="min-h-[34px] px-2.5 rounded-lg bg-neutral-100 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white disabled:opacity-50"
+                      className="min-h-[34px] px-2.5 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white disabled:opacity-50"
                     >
                       Select all
                     </button>
@@ -557,7 +557,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                       type="button"
                       onClick={handleClearSelectedStudents}
                       disabled={bulkApplying || selectedIds.length === 0}
-                      className="min-h-[34px] px-2.5 rounded-lg bg-neutral-100 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-300 disabled:opacity-50"
+                      className="min-h-[34px] px-2.5 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-300 disabled:opacity-50"
                     >
                       Clear
                     </button>
@@ -565,7 +565,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                 </div>
 
                 {/* Checkbox List */}
-                <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden bg-neutral-50/70 dark:bg-[#1D0410]/60">
+                <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden bg-neutral-50/70 dark:bg-[#111111]/60">
                   {students.map((student) => {
                     const checked = selectedIds.includes(student.student_id);
                     const hasExisting = Boolean(student.remark && student.remark.trim().length > 0);
@@ -590,8 +590,8 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                             aria-hidden="true"
                             className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                               checked
-                                ? 'bg-[#1D0410] border-[#1D0410] text-white dark:bg-white dark:border-white dark:text-[#1D0410]'
-                                : 'bg-white dark:bg-[#2A0719] border-neutral-400 dark:border-neutral-600'
+                                ? 'bg-[#1D0410] border-[#1D0410] text-white dark:bg-white dark:border-white dark:text-[#0A0A0A]'
+                                : 'bg-white dark:bg-[#1A1A1A] border-neutral-400 dark:border-neutral-600'
                             }`}
                           >
                             {checked && <Check className="w-3.5 h-3.5 stroke-[2.6]" />}
@@ -624,7 +624,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
 
                 {/* Live Selected Names Preview */}
                 {selectedStudents.length > 0 && (
-                  <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed bg-neutral-100 dark:bg-[#1D0410] px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800">
+                  <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed bg-neutral-100 dark:bg-[#0A0A0A] px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800">
                     <span className="font-semibold text-[#1D0410] dark:text-white">
                       Will apply to:
                     </span>{' '}
@@ -666,7 +666,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                   type="button"
                   onClick={handleApplyBulkClick}
                   disabled={!canApplyBulk}
-                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
                 >
                   {bulkApplying ? (
                     <>
@@ -698,7 +698,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                 return (
                   <div
                     key={student.student_id}
-                    className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-2.5"
+                    className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-2.5"
                   >
                     <div className="flex items-baseline justify-between gap-2">
                       <h3 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
@@ -717,7 +717,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                       onChange={(e) => handleDraftChange(student.student_id, e.target.value)}
                       disabled={bulkApplying}
                       placeholder="Write 1-2 lines about this student..."
-                      className="w-full p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-300 dark:border-neutral-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white resize-y disabled:opacity-60"
+                      className="w-full p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-300 dark:border-neutral-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white resize-y disabled:opacity-60"
                     />
 
                     <div className="flex items-center justify-between gap-3">
@@ -737,7 +737,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                         type="button"
                         onClick={() => handleSaveStudent(student.student_id)}
                         disabled={savingId !== null || bulkApplying}
-                        className="min-h-[44px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold shrink-0 transition-all active:scale-[0.98] disabled:opacity-50"
+                        className="min-h-[44px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold shrink-0 transition-all active:scale-[0.98] disabled:opacity-50"
                       >
                         {isSavingThis ? 'Saving...' : 'Save'}
                       </button>
@@ -753,7 +753,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
       {/* Overwrite Confirmation Modal */}
       {pendingOverwrite && pendingOverwrite.length > 0 && (
         <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
 
             <div className="space-y-1.5">
@@ -770,7 +770,7 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
                   : 'selected students already have remarks'}{' '}
                 for {formatMonthYearLabel(selectedMonth)}:
               </p>
-              <p className="text-xs font-semibold text-[#1D0410] dark:text-white bg-neutral-100 dark:bg-[#1D0410] px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800">
+              <p className="text-xs font-semibold text-[#1D0410] dark:text-white bg-neutral-100 dark:bg-[#0A0A0A] px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800">
                 {pendingOverwrite.map((s) => s.student_name).join(', ')}
               </p>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
@@ -782,14 +782,14 @@ export const StudentReportsModal: React.FC<StudentReportsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingOverwrite(null)}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void executeBulkApply(selectedStudents, trimmedBulkRemark)}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold"
               >
                 Overwrite &amp; Apply
               </button>

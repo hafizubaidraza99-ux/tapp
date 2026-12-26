@@ -68,7 +68,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-[#1D0410]">
+    <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-[#0A0A0A]">
       <div>
         {/* iOS App Branding */}
         <div className="text-center mt-4 mb-6">
@@ -78,7 +78,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
               Amelina
             </span>
           </div>
-          <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white border border-[#FFFFFF] flex items-center justify-center text-white dark:text-[#1D0410] shadow-sm">
+          <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white border border-[#FFFFFF] flex items-center justify-center text-white dark:text-[#0A0A0A] shadow-sm">
             <ShieldCheck className="w-9 h-9 stroke-[2]" />
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#1D0410] dark:text-white">
@@ -91,14 +91,14 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
 
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
             <span>{error}</span>
           </div>
         )}
 
         {notice && (
-          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] text-xs text-neutral-800 dark:text-neutral-200">
+          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] text-xs text-neutral-800 dark:text-neutral-200">
             {notice}
           </div>
         )}
@@ -119,7 +119,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 required
-                className="w-full h-12 pl-10 pr-4 text-sm bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white font-mono tracking-wide"
+                className="w-full h-12 pl-10 pr-4 text-sm bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white font-mono tracking-wide"
               />
             </div>
             <p className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-1">
@@ -136,7 +136,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
               placeholder="e.g. SCH-7890"
               value={activationCode}
               onChange={(e) => setActivationCode(e.target.value)}
-              className="w-full h-12 px-4 text-sm bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white font-mono uppercase"
+              className="w-full h-12 px-4 text-sm bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white font-mono uppercase"
             />
           </div>
 
@@ -157,7 +157,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                   required
-                  className="w-full h-12 pl-9 pr-3 text-center text-lg font-mono tracking-widest bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
+                  className="w-full h-12 pl-9 pr-3 text-center text-lg font-mono tracking-widest bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
                 />
               </div>
             </div>
@@ -174,7 +174,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
                 value={confirmPin}
                 onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 required
-                className="w-full h-12 px-3 text-center text-lg font-mono tracking-widest bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
+                className="w-full h-12 px-3 text-center text-lg font-mono tracking-widest bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
               />
             </div>
           </div>
@@ -182,7 +182,7 @@ export const JoinScreen: React.FC<JoinScreenProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className="w-full h-13 mt-3 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 active:scale-[0.98] text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 ios-active"
+            className="w-full h-13 mt-3 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 active:scale-[0.98] text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 ios-active"
           >
             {loading ? (
               <span>Linking Teacher Account...</span>

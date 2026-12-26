@@ -69,7 +69,7 @@ export const HeadLoginScreen: React.FC<HeadLoginScreenProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-white dark:bg-[#1D0410] overflow-y-auto">
+    <div className="flex-1 flex flex-col bg-white dark:bg-[#0A0A0A] overflow-y-auto">
       <div className="shrink-0 px-4 pt-3 pb-2 flex items-center">
         <button
           type="button"
@@ -87,7 +87,7 @@ export const HeadLoginScreen: React.FC<HeadLoginScreenProps> = ({
           <div className="flex justify-center mb-3">
             <AmelinaLogo size="lg" />
           </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1D0410] text-[#C9A227] text-xs font-semibold mb-3">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] text-xs font-semibold mb-3">
             <Building2 className="w-3.5 h-3.5" />
             <span>Head / Principal</span>
           </div>
@@ -121,7 +121,7 @@ export const HeadLoginScreen: React.FC<HeadLoginScreenProps> = ({
                 }}
                 placeholder="principal@school.com"
                 disabled={loading}
-                className="w-full min-h-[48px] h-12 pl-10 pr-4 rounded-2xl bg-neutral-50 dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-[#C9A227] disabled:opacity-60"
+                className="w-full min-h-[48px] h-12 pl-10 pr-4 rounded-2xl bg-neutral-50 dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-[#C9A227] disabled:opacity-60"
               />
             </div>
           </div>
@@ -146,7 +146,7 @@ export const HeadLoginScreen: React.FC<HeadLoginScreenProps> = ({
                 }}
                 placeholder="Enter your password"
                 disabled={loading}
-                className="w-full min-h-[48px] h-12 pl-10 pr-12 rounded-2xl bg-neutral-50 dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-[#C9A227] disabled:opacity-60"
+                className="w-full min-h-[48px] h-12 pl-10 pr-12 rounded-2xl bg-neutral-50 dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-[#C9A227] disabled:opacity-60"
               />
               <button
                 type="button"
@@ -176,7 +176,7 @@ export const HeadLoginScreen: React.FC<HeadLoginScreenProps> = ({
           <button
             type="submit"
             disabled={loading || !email.trim() || !password}
-            className="w-full min-h-[52px] h-[52px] rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
+            className="w-full min-h-[52px] h-[52px] rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
           >
             {loading ? (
               <>

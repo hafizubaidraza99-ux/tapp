@@ -258,7 +258,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
               setSubjectName('');
               setShowForm(true);
             }}
-            className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5"
+            className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             <span>Add Subject</span>
@@ -267,7 +267,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
             type="button"
             onClick={() => void loadAll()}
             aria-label="Refresh subjects"
-            className="w-10 h-10 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center shrink-0"
+            className="w-10 h-10 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center shrink-0"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -281,7 +281,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search subjects..."
-              className="w-full min-h-[40px] pl-9 pr-9 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[40px] pl-9 pr-9 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
             {search && (
               <button
@@ -316,7 +316,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
             {filteredSubjects.map((s) => (
               <div
                 key={s.id}
-                className="px-3.5 py-2.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 shadow-sm"
+                className="px-3.5 py-2.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 shadow-sm"
               >
                 <span className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
                   {s.name}
@@ -330,7 +330,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
                       setShowForm(true);
                     }}
                     aria-label={`Edit ${s.name}`}
-                    className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center"
+                    className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
@@ -350,7 +350,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
       </div>
 
       {/* Who Teaches What */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3">
+      <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3">
         <div className="flex items-center gap-2">
           <UserCheck className="w-4 h-4 text-[#C9A227]" />
           <h3 className="text-sm font-bold text-[#1D0410] dark:text-white">Who Teaches What</h3>
@@ -360,7 +360,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
           value={selectedClassId}
           onChange={(e) => setSelectedClassId(e.target.value)}
           aria-label="Select class"
-          className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+          className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
         >
           {classes.length === 0 ? (
             <option value="">No classes available</option>
@@ -388,7 +388,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
               onChange={(e) => setAssignSubjectId(e.target.value)}
               required
               aria-label="Select subject"
-              className="min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             >
               <option value="">Subject...</option>
               {subjects.map((s) => (
@@ -402,7 +402,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
               onChange={(e) => setAssignTeacherId(e.target.value)}
               required
               aria-label="Select teacher"
-              className="min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             >
               <option value="">Teacher...</option>
               {teachers.map((t) => (
@@ -415,7 +415,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
           <button
             type="submit"
             disabled={!selectedClassId || !assignSubjectId || !assignTeacherId || savingAssign}
-            className="w-full min-h-[40px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+            className="w-full min-h-[40px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             {savingAssign ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
             <span>Assign Teacher</span>
@@ -457,7 +457,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleSaveSubject}
-            className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5"
+            className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -467,7 +467,7 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
                 type="button"
                 disabled={savingSubject}
                 onClick={() => setShowForm(false)}
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -478,21 +478,21 @@ export const HeadSubjectsSection: React.FC<HeadSubjectsSectionProps> = ({
               value={subjectName}
               onChange={(e) => setSubjectName(e.target.value)}
               placeholder="e.g. Mathematics"
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
             />
             <div className="flex gap-2">
               <button
                 type="button"
                 disabled={savingSubject}
                 onClick={() => setShowForm(false)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingSubject}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold disabled:opacity-50"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold disabled:opacity-50"
               >
                 {savingSubject ? 'Saving...' : 'Save'}
               </button>

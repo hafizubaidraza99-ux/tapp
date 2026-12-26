@@ -1,6 +1,7 @@
 import React from 'react';
 import { GraduationCap, Users, Building2, ArrowRight } from 'lucide-react';
 import { AmelinaLogo } from '../common/AmelinaLogo';
+import { ThemeToggleButton } from '../common/ThemeToggleButton';
 
 interface RoleChoiceScreenProps {
   onSelectTeacher: () => void;
@@ -14,7 +15,10 @@ export const RoleChoiceScreen: React.FC<RoleChoiceScreenProps> = ({
   onSelectHead,
 }) => {
   return (
-    <div className="flex-1 flex flex-col justify-center p-6 overflow-y-auto bg-white dark:bg-[#1D0410]">
+    <div className="relative flex-1 flex flex-col justify-center p-6 overflow-y-auto bg-white dark:bg-[#0A0A0A]">
+      <div className="absolute top-4 right-4 z-10">
+        <ThemeToggleButton variant="icon" />
+      </div>
       <div className="text-center mb-8">
         <div className="flex justify-center mb-4">
           <AmelinaLogo size="lg" />
@@ -34,10 +38,10 @@ export const RoleChoiceScreen: React.FC<RoleChoiceScreenProps> = ({
         <button
           type="button"
           onClick={onSelectTeacher}
-          className="w-full min-h-[76px] p-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
+          className="w-full min-h-[76px] p-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-white/15 dark:bg-[#1D0410]/10 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-white/15 dark:bg-[#0A0A0A]/10 flex items-center justify-center shrink-0">
               <GraduationCap className="w-6 h-6 stroke-[2]" />
             </div>
             <div className="text-left min-w-0">
@@ -55,10 +59,10 @@ export const RoleChoiceScreen: React.FC<RoleChoiceScreenProps> = ({
         <button
           type="button"
           onClick={onSelectParent}
-          className="w-full min-h-[76px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 hover:border-[#1D0410] dark:hover:border-white shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
+          className="w-full min-h-[76px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 hover:border-[#1D0410] dark:hover:border-white shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
               <Users className="w-6 h-6 stroke-[2]" />
             </div>
             <div className="text-left min-w-0">
@@ -76,10 +80,10 @@ export const RoleChoiceScreen: React.FC<RoleChoiceScreenProps> = ({
         <button
           type="button"
           onClick={onSelectHead}
-          className="w-full min-h-[76px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-[#C9A227]/60 hover:border-[#C9A227] shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
+          className="w-full min-h-[76px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] text-[#1D0410] dark:text-white border border-[#C9A227]/60 hover:border-[#C9A227] shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.98] ios-active"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
               <Building2 className="w-6 h-6 stroke-[2]" />
             </div>
             <div className="text-left min-w-0">

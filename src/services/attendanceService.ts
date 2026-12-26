@@ -84,6 +84,8 @@ export async function submitTodayAttendance(params: {
   timezone: string;
   cutoffTime: string;
   status: 'present' | 'absent' | 'late';
+  phone?: string;
+  pin?: string;
 }): Promise<{
   success: boolean;
   record?: AttendanceRecord;
@@ -91,8 +93,8 @@ export async function submitTodayAttendance(params: {
   locked?: boolean;
 }> {
   const session = getStoredSession();
-  const phone = session?.whatsappNumber;
-  const pin = session?.pin;
+  const phone = params.phone || session?.whatsappNumber;
+  const pin = params.pin || session?.pin;
 
   if (!phone || !pin) {
     return {

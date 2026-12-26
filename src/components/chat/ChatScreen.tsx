@@ -36,6 +36,8 @@ import {
   getTeacherTeachingClasses,
   createClassGroup,
 } from '../../services/chatService';
+import { getClassStudents } from '../../services/attendanceService';
+import { getTeacherClassTimetable } from '../../services/timetableService';
 import { formatChatTimestamp } from '../../utils/dateUtils';
 import { ChatWindow, isGroupChatKind } from './ChatWindow';
 
@@ -45,6 +47,8 @@ interface ChatScreenProps {
   pin: string;
   userName: string;
   schoolId?: string;
+  schoolTimezone?: string;
+  assignedClassId?: string;
   headAccessToken?: string;
   mode?: 'tab' | 'modal';
   onUnreadChange?: (count: number) => void;
@@ -57,6 +61,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   pin,
   userName,
   schoolId,
+  schoolTimezone,
+  assignedClassId,
   headAccessToken,
   mode = 'tab',
   onUnreadChange,
@@ -226,12 +232,66 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     setCreateGroupError(null);
     setLoadingClasses(true);
     try {
-      const res = await getTeacherTeachingClasses(userId, pin);
-      if (res.success) {
-        setTeachingClasses(res.classes);
+      const [teachingRes, studentsRes, classTtRes] = await Promise.all([
+        getTeacherTeachingClasses(userId, pin),
+        getClassStudents({
+          teacherId: userId,
+          timezone: schoolTimezone || 'UTC',
+          pin,
+        }).catch(() => ({ groups: [] as { classId: string; className: string }[] })),
+        assignedClassId
+          ? getTeacherClassTimetable({
+              schoolId: schoolId || '',
+              teacherId: userId,
+              timezone: schoolTimezone || 'UTC',
+            }).catch(() => ({ className: '', periods: [] }))
+          : Promise.resolve({ className: '', periods: [] }),
+      ]);
+
+      const merged: TeachingClassOption[] = [];
+      const seenKeys = new Set<string>();
+      const coveredClassIds = new Set<string>();
+
+      if (teachingRes.success) {
+        for (const cls of teachingRes.classes) {
+          const key = `${cls.class_id}::${cls.subject_id || ''}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          coveredClassIds.add(cls.class_id);
+          merged.push(cls);
+        }
+      }
+
+      // Include classes assigned via class_teachers / head teacher even if get_teacher_teaching_classes omits them
+      for (const grp of studentsRes.groups || []) {
+        if (!grp.classId || coveredClassIds.has(grp.classId)) continue;
+        coveredClassIds.add(grp.classId);
+        merged.push({
+          class_id: grp.classId,
+          class_name: grp.className || 'Assigned Class',
+          subject_id: '',
+          subject_name: 'Class Teacher',
+        });
+      }
+
+      if (assignedClassId && !coveredClassIds.has(assignedClassId)) {
+        const resolvedName =
+          classTtRes.className && classTtRes.className !== 'Class Timetable'
+            ? classTtRes.className
+            : 'Assigned Class';
+        merged.push({
+          class_id: assignedClassId,
+          class_name: resolvedName,
+          subject_id: '',
+          subject_name: 'Class Teacher',
+        });
+      }
+
+      if (merged.length > 0 || teachingRes.success) {
+        setTeachingClasses(merged);
       } else {
         setTeachingClasses([]);
-        setClassesError(res.error || 'Could not load your classes. Please try again.');
+        setClassesError(teachingRes.error || 'Could not load your classes. Please try again.');
       }
     } catch {
       setTeachingClasses([]);
@@ -325,10 +385,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   };
 
   const content = (
-    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1D0410]">
+    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#0A0A0A]">
       {/* Modal Header (only for Parent full-screen modal mode) */}
       {mode === 'modal' && (
-        <div className="shrink-0 px-4 py-3 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-4 py-3 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -362,7 +422,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           <button
             type="button"
             onClick={() => void openContactsSheet()}
-            className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98]"
+            className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98]"
           >
             <MessageSquarePlus className="w-4 h-4 shrink-0" />
             <span className="whitespace-nowrap">New Chat</span>
@@ -372,7 +432,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             <button
               type="button"
               onClick={() => void openCreateGroupSheet()}
-              className="min-h-[48px] px-3.5 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98]"
+              className="min-h-[48px] px-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] text-[#1D0410] dark:text-white border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98]"
             >
               <Users className="w-4 h-4 text-[#C9A227] shrink-0" />
               <span className="whitespace-nowrap">Create Class Group</span>
@@ -391,7 +451,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               onClick={() => void loadChats(true)}
               disabled={loadingChats || refreshingChats}
               aria-label="Refresh chats"
-              className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center"
+              className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshingChats ? 'animate-spin' : ''}`} />
             </button>
@@ -407,7 +467,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             </p>
           </div>
         ) : chatsError ? (
-          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{chatsError}</span>
@@ -415,13 +475,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             <button
               type="button"
               onClick={() => void loadChats(true)}
-              className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+              className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
             >
               Retry
             </button>
           </div>
         ) : chats.length === 0 ? (
-          <div className="py-12 px-5 text-center rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 space-y-2">
+          <div className="py-12 px-5 text-center rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 space-y-2">
             <MessageSquare className="w-9 h-9 text-[#C9A227] mx-auto stroke-[1.5]" />
             <p className="text-sm font-bold text-[#1D0410] dark:text-white">
               No chats yet
@@ -450,7 +510,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   key={chat.conversation_id}
                   type="button"
                   onClick={() => handleOpenConversation(chat)}
-                  className="w-full min-h-[68px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center gap-3 text-left transition-all active:scale-[0.98]"
+                  className="w-full min-h-[68px] p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center gap-3 text-left transition-all active:scale-[0.98]"
                 >
                   <div className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-white/10 text-[#C9A227] flex items-center justify-center shrink-0">
                     {isGroup ? (
@@ -522,7 +582,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       {/* New Chat Contacts Sheet */}
       {showContacts && (
         <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto mb-3 sm:hidden shrink-0" />
             <div className="flex items-center justify-between gap-3 mb-3 shrink-0">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -533,14 +593,22 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 disabled={Boolean(startingContactId)}
                 onClick={() => setShowContacts(false)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] text-neutral-600 dark:text-neutral-300 flex items-center justify-center"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            {role !== 'head' && (
+              <p className="mb-3 text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0">
+                {role === 'parent'
+                  ? "You can message the school head and teachers of your child's class."
+                  : 'You can message the school head and parents of your assigned or teaching classes.'}
+              </p>
+            )}
+
             {startChatError && (
-              <div className="mb-3 p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2 shrink-0">
+              <div className="mb-3 p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2 shrink-0">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{startChatError}</span>
               </div>
@@ -555,7 +623,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                     value={contactSearch}
                     onChange={(e) => setContactSearch(e.target.value)}
                     placeholder="Search contacts..."
-                    className="w-full min-h-[40px] pl-9 pr-9 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
+                    className="w-full min-h-[40px] pl-9 pr-9 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
                   />
                   {contactSearch && (
                     <button
@@ -592,10 +660,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   type="button"
                   disabled={Boolean(startingContactId)}
                   onClick={() => void handleStartPrincipalChat()}
-                  className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] flex items-center justify-between gap-3 text-left transition-colors disabled:opacity-60"
+                  className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] flex items-center justify-between gap-3 text-left transition-colors disabled:opacity-60"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-white/15 dark:bg-[#1D0410]/10 text-[#C9A227] flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-white/15 dark:bg-[#0A0A0A]/10 text-[#C9A227] flex items-center justify-center shrink-0">
                       <Building2 className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
@@ -614,12 +682,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   Loading contacts...
                 </div>
               ) : contactsError ? (
-                <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+                <div className="p-3.5 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
                   <span>{contactsError}</span>
                   <button
                     type="button"
                     onClick={() => void openContactsSheet()}
-                    className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                    className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
                   >
                     Retry
                   </button>
@@ -656,10 +724,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       type="button"
                       disabled={Boolean(startingContactId)}
                       onClick={() => void handleStartContactChat(contact)}
-                      className="w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-neutral-50 dark:bg-[#1D0410] hover:bg-neutral-100 dark:hover:bg-[#1D0410]/80 border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 text-left transition-colors disabled:opacity-60"
+                      className="w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-neutral-50 dark:bg-[#0A0A0A] hover:bg-neutral-100 dark:hover:bg-[#262626] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 text-left transition-colors disabled:opacity-60"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-neutral-200/80 dark:bg-[#2A0719] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+                        <div className="w-9 h-9 rounded-xl bg-neutral-200/80 dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
                           <UserRound className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
@@ -690,7 +758,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       {/* Teacher-only Create Class Group Sheet */}
       {role === 'teacher' && showGroupSheet && (
         <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto mb-3 sm:hidden shrink-0" />
             <div className="flex items-center justify-between gap-3 mb-3 shrink-0">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -705,7 +773,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   setSelectedClass(null);
                 }}
                 aria-label="Close"
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] text-neutral-600 dark:text-neutral-300 flex items-center justify-center"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -735,12 +803,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       if (createGroupError) setCreateGroupError(null);
                     }}
                     placeholder="Class — Subject"
-                    className="w-full min-h-[44px] h-11 px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
+                    className="w-full min-h-[44px] h-11 px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
                   />
                 </div>
 
                 {createGroupError && (
-                  <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                     <span>{createGroupError}</span>
                   </div>
@@ -754,14 +822,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       setSelectedClass(null);
                       setCreateGroupError(null);
                     }}
-                    className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+                    className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
                   >
                     Back
                   </button>
                   <button
                     type="submit"
                     disabled={creatingGroup || !groupTitle.trim()}
-                    className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50"
+                    className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50"
                   >
                     {creatingGroup ? 'Creating...' : 'Create Group'}
                   </button>
@@ -769,17 +837,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               </form>
             ) : (
               <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 px-0.5 pb-1">
+                  Groups can only be created for your assigned or teaching classes.
+                </p>
                 {loadingClasses ? (
                   <div className="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
                     Loading your classes...
                   </div>
                 ) : classesError ? (
-                  <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
                     <span>{classesError}</span>
                     <button
                       type="button"
                       onClick={() => void openCreateGroupSheet()}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
                     >
                       Retry
                     </button>
@@ -794,7 +865,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       key={`${cls.class_id}-${cls.subject_id}`}
                       type="button"
                       onClick={() => handlePickClass(cls)}
-                      className="w-full min-h-[54px] px-4 py-2.5 rounded-2xl bg-neutral-50 dark:bg-[#1D0410] hover:bg-neutral-100 dark:hover:bg-[#1D0410]/80 border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 text-left transition-colors"
+                      className="w-full min-h-[54px] px-4 py-2.5 rounded-2xl bg-neutral-50 dark:bg-[#0A0A0A] hover:bg-neutral-100 dark:hover:bg-[#262626] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 text-left transition-colors"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
@@ -836,7 +907,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   if (mode === 'modal') {
     return (
       <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-        <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#1D0410] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
+        <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#0A0A0A] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
           {content}
         </div>
       </div>

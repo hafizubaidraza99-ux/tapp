@@ -806,7 +806,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
     return (
       <div
         key={st.id}
-        className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2"
+        className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2"
       >
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1 space-y-1">
@@ -820,7 +820,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 ) : null}
               </p>
               {showClassBadge && clsName && (
-                <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-[10px] font-bold">
                   {clsName}
                 </span>
               )}
@@ -860,7 +860,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                   setTargetClassId(other?.id || '');
                 }}
                 aria-label={`Move ${st.name}`}
-                className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center"
+                className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center"
               >
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </button>
@@ -869,7 +869,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               type="button"
               onClick={() => openEditStudent(st)}
               aria-label={`Edit ${st.name}`}
-              className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center"
+              className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -890,7 +890,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               type="button"
               disabled={busy}
               onClick={() => void handleGenerateParentCode(st)}
-              className="min-h-[32px] px-2.5 rounded-lg bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+              className="min-h-[32px] px-2.5 rounded-lg bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
             >
               {busy ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -939,7 +939,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleSaveStudent}
-            className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3 max-h-[90vh] overflow-y-auto"
+            className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -950,7 +950,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 disabled={savingStudent}
                 onClick={() => setShowStudentForm(false)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -964,7 +964,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 required
                 value={studentClassId}
                 onChange={(e) => setStudentClassId(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
               >
                 <option value="">Select class...</option>
                 {classes.map((c) => (
@@ -984,7 +984,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 required
                 value={studentName}
                 onChange={(e) => setStudentName(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
               />
             </div>
 
@@ -996,7 +996,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="text"
                 value={studentRoll}
                 onChange={(e) => setStudentRoll(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
               />
             </div>
 
@@ -1008,7 +1008,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="text"
                 value={parentName}
                 onChange={(e) => setParentName(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
               />
             </div>
 
@@ -1020,7 +1020,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="tel"
                 value={parentPhone}
                 onChange={(e) => setParentPhone(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
               />
             </div>
 
@@ -1029,14 +1029,14 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="button"
                 disabled={savingStudent}
                 onClick={() => setShowStudentForm(false)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingStudent}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold disabled:opacity-50"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold disabled:opacity-50"
               >
                 {savingStudent ? 'Saving...' : editingStudent ? 'Save Changes' : 'Add Student'}
               </button>
@@ -1049,7 +1049,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleMoveStudent}
-            className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4"
+            className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4"
           >
             <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
               Move {movingStudent.name}
@@ -1058,7 +1058,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               value={targetClassId}
               onChange={(e) => setTargetClassId(e.target.value)}
               required
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
             >
               <option value="">Select destination class...</option>
               {classes
@@ -1074,14 +1074,14 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="button"
                 disabled={movingBusy}
                 onClick={() => setMovingStudent(null)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={movingBusy || !targetClassId}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold disabled:opacity-50"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold disabled:opacity-50"
               >
                 {movingBusy ? 'Moving...' : 'Move Student'}
               </button>
@@ -1092,8 +1092,8 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
 
       {revealParentCode && (
         <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white dark:bg-[#2A0719] rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4 text-center">
-            <div className="w-11 h-11 rounded-2xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center mx-auto">
+          <div className="w-full max-w-sm bg-white dark:bg-[#1A1A1A] rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4 text-center">
+            <div className="w-11 h-11 rounded-2xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center mx-auto">
               <KeyRound className="w-5 h-5" />
             </div>
             <div className="space-y-1">
@@ -1105,14 +1105,14 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 Copy it now — it is shown only once.
               </p>
             </div>
-            <div className="p-4 rounded-2xl bg-neutral-50 dark:bg-[#1D0410] border border-[#C9A227] font-mono text-2xl font-bold tracking-widest text-[#1D0410] dark:text-[#C9A227]">
+            <div className="p-4 rounded-2xl bg-neutral-50 dark:bg-[#0A0A0A] border border-[#C9A227] font-mono text-2xl font-bold tracking-widest text-[#1D0410] dark:text-[#C9A227]">
               {revealParentCode.code}
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => void handleCopyParentCode(revealParentCode.code)}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5"
               >
                 {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                 <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
@@ -1120,7 +1120,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               <button
                 type="button"
                 onClick={() => setRevealParentCode(null)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
               >
                 Done
               </button>
@@ -1151,7 +1151,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
 
       {confirmDeleteStudent && (
         <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5 max-h-[90vh] overflow-y-auto">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5 max-h-[90vh] overflow-y-auto">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
             <div className="space-y-1">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -1268,7 +1268,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="button"
                 disabled={deletingStudent || removeChallansLoading}
                 onClick={() => void handleArchiveStudent()}
-                className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {removeBusyMode === 'archive' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>
@@ -1284,7 +1284,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 type="button"
                 disabled={deletingStudent}
                 onClick={closeRemoveStudentModal}
-                className="w-full min-h-[42px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+                className="w-full min-h-[42px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1303,7 +1303,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
           <button
             type="button"
             onClick={() => setSelectedClass(null)}
-            className="w-10 h-10 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0"
+            className="w-10 h-10 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0"
             aria-label="Back to classes"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -1321,7 +1321,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
           <button
             type="button"
             onClick={() => openAddStudent(selectedClass.id)}
-            className="min-h-[40px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center gap-1 shrink-0"
+            className="min-h-[40px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center gap-1 shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Student</span>
@@ -1329,7 +1329,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
         </div>
 
         {/* Read-only Student Attendance by Class + Date */}
-        <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
           <button
             type="button"
             onClick={() => setShowRosterAtt((v) => !v)}
@@ -1355,13 +1355,13 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                   type="date"
                   value={attDate}
                   onChange={(e) => setAttDate(e.target.value || getTodayIso())}
-                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                 />
                 <button
                   type="button"
                   onClick={() => void loadClassAttendanceRoster(selectedClass.id, attDate)}
                   aria-label="Refresh roster attendance"
-                  className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${attLoading ? 'animate-spin' : ''}`} />
                 </button>
@@ -1396,7 +1396,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                       </p>
                       <p className="text-[9px] text-amber-800 dark:text-amber-200">Late</p>
                     </div>
-                    <div className="p-2 rounded-lg bg-neutral-100 dark:bg-[#1D0410]">
+                    <div className="p-2 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A]">
                       <p className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
                         {Math.max(
                           attRoster.unmarked_count,
@@ -1442,7 +1442,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               value={studentSearch}
               onChange={(e) => setStudentSearch(e.target.value)}
               placeholder="Search students by name or class…"
-              className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
+              className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
             />
             {studentSearch && (
               <button
@@ -1500,8 +1500,8 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
           onClick={() => setViewMode('classes')}
           className={`min-h-[38px] rounded-xl text-xs font-bold border ${
             viewMode === 'classes'
-              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-              : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+              : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
           }`}
         >
           Classes
@@ -1511,8 +1511,8 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
           onClick={() => setViewMode('students')}
           className={`min-h-[38px] rounded-xl text-xs font-bold border ${
             viewMode === 'students'
-              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-              : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+              : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
           }`}
         >
           All Students
@@ -1525,7 +1525,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
             <button
               type="button"
               onClick={() => openAddStudent()}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
             >
               <Plus className="w-4 h-4" />
               <span>Add Student</span>
@@ -1535,7 +1535,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               onClick={() => void loadAllStudents()}
               disabled={loadingAllStudents}
               aria-label="Refresh students"
-              className="w-11 h-11 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center shrink-0"
+              className="w-11 h-11 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center shrink-0"
             >
               <RefreshCw className={`w-4 h-4 ${loadingAllStudents ? 'animate-spin' : ''}`} />
             </button>
@@ -1549,7 +1549,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 value={allStudentSearch}
                 onChange={(e) => setAllStudentSearch(e.target.value)}
                 placeholder="Search students by name or class…"
-                className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
+                className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
               />
               {allStudentSearch && (
                 <button
@@ -1567,7 +1567,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 value={allStudentClassFilter}
                 onChange={(e) => setAllStudentClassFilter(e.target.value)}
                 aria-label="Filter students by class"
-                className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+                className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
               >
                 <option value="">All Classes</option>
                 {classes.map((c) => (
@@ -1616,7 +1616,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
             <button
               type="button"
               onClick={openAddClass}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98]"
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98]"
             >
               <Plus className="w-4 h-4" />
               <span>Add Class</span>
@@ -1626,7 +1626,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               onClick={() => void loadClasses(true)}
               disabled={loadingClasses || refreshing}
               aria-label="Refresh classes"
-              className="w-11 h-11 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 disabled:opacity-50"
+              className="w-11 h-11 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -1640,7 +1640,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                 value={classSearch}
                 onChange={(e) => setClassSearch(e.target.value)}
                 placeholder="Search classes by name or head teacher…"
-                className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
+                className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
               />
               {classSearch && (
                 <button
@@ -1685,14 +1685,14 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
               {filteredClasses.map((cls) => (
                 <div
                   key={cls.id}
-                  className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm p-2 flex items-center gap-2"
+                  className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm p-2 flex items-center gap-2"
                 >
                   <button
                     type="button"
                     onClick={() => handleOpenClass(cls)}
-                    className="flex-1 min-w-0 p-2 text-left flex items-center gap-3 rounded-xl hover:bg-neutral-50 dark:hover:bg-[#1D0410]/40"
+                    className="flex-1 min-w-0 p-2 text-left flex items-center gap-3 rounded-xl hover:bg-neutral-50 dark:hover:bg-[#262626]"
                   >
-                    <div className="w-10 h-10 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
                       <BookOpen className="w-5 h-5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1711,7 +1711,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                       type="button"
                       onClick={() => openEditClass(cls)}
                       aria-label={`Edit ${cls.name}`}
-                      className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -1737,7 +1737,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
             <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
               <form
                 onSubmit={handleSaveClass}
-                className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5"
+                className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -1748,7 +1748,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                     disabled={savingClass}
                     onClick={() => setShowClassForm(false)}
                     aria-label="Close"
-                    className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center"
+                    className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1764,7 +1764,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                     value={className}
                     onChange={(e) => setClassName(e.target.value)}
                     placeholder="e.g. Class 1"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
                   />
                 </div>
 
@@ -1775,7 +1775,7 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                   <select
                     value={headTeacherId}
                     onChange={(e) => setHeadTeacherId(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-sm text-[#1D0410] dark:text-white"
                   >
                     <option value="">None</option>
                     {teachers.map((t) => (
@@ -1791,14 +1791,14 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                     type="button"
                     disabled={savingClass}
                     onClick={() => setShowClassForm(false)}
-                    className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+                    className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={savingClass}
-                    className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold disabled:opacity-50"
+                    className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold disabled:opacity-50"
                   >
                     {savingClass ? 'Saving...' : editingClass ? 'Save Changes' : 'Add Class'}
                   </button>

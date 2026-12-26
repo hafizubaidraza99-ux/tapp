@@ -47,7 +47,7 @@ export const AccountAvatarButton: React.FC<AccountAvatarButtonProps> = ({
       type="button"
       onClick={onClick}
       aria-label="Accounts"
-      className="min-w-[44px] max-w-[84px] h-11 px-2.5 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-bold text-xs flex items-center justify-center shrink-0 transition-colors shadow-sm"
+      className="min-w-[44px] max-w-[84px] h-11 px-2.5 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-bold text-xs flex items-center justify-center shrink-0 transition-colors shadow-sm"
     >
       <span className="truncate">{label}</span>
     </button>

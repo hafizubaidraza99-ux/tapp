@@ -363,13 +363,13 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
           value={month}
           onChange={(e) => setMonth(e.target.value)}
           aria-label="Fee month"
-          className="min-h-[42px] h-10 px-3 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
+          className="min-h-[42px] h-10 px-3 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
         />
         <button
           type="button"
           onClick={() => setConfirmGenerate(true)}
           disabled={!month || generating}
-          className="min-h-[42px] h-10 px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+          className="min-h-[42px] h-10 px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
           {generating ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -386,7 +386,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
           value={classFilter}
           onChange={(e) => setClassFilter(e.target.value)}
           aria-label="Filter by class"
-          className="min-h-[42px] h-10 px-3 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
+          className="min-h-[42px] h-10 px-3 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
         >
           <option value="">All Classes</option>
           {classes.map((c) => (
@@ -400,7 +400,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label="Filter by status"
-            className="flex-1 min-w-0 min-h-[42px] h-10 px-3 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
+            className="flex-1 min-w-0 min-h-[42px] h-10 px-3 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
           >
             <option value="">All Statuses</option>
             <option value="pending">Pending</option>
@@ -413,7 +413,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
             onClick={() => void loadFees(true)}
             disabled={loading || refreshing}
             aria-label="Refresh fees"
-            className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] flex items-center justify-center shrink-0 disabled:opacity-50"
+            className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] flex items-center justify-center shrink-0 disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
@@ -428,7 +428,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search by student name, challan number, or class..."
-          className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs"
+          className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs"
         />
       </div>
 
@@ -444,7 +444,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
         <>
           {summaryStats && (
             <div className="grid grid-cols-2 gap-2">
-              <div className="p-3 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
+              <div className="p-3 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800">
                 <p className="text-[10px] font-semibold text-neutral-500 dark:text-neutral-400">
                   Total
                 </p>
@@ -496,7 +496,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                   key={c.id}
                   type="button"
                   onClick={() => openDetail(c)}
-                  className="w-full p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm text-left flex items-center justify-between gap-3 active:scale-[0.99]"
+                  className="w-full p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm text-left flex items-center justify-between gap-3 active:scale-[0.99]"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
@@ -528,7 +528,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
       {/* Challan Detail Sheet */}
       {selected && (
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5 max-h-[90vh] overflow-y-auto">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-3.5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-[#1D0410] dark:text-white truncate">
@@ -545,7 +545,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                   type="button"
                   onClick={() => void handleShareChallan(selected)}
                   aria-label="Share challan"
-                  className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-[#C9A227] flex items-center justify-center"
+                  className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-[#C9A227] flex items-center justify-center"
                 >
                   <Share2 className="w-4 h-4" />
                 </button>
@@ -554,14 +554,14 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                   disabled={markingPaid || undoing}
                   onClick={() => setSelected(null)}
                   aria-label="Close"
-                  className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center"
+                  className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
+            <div className="p-3.5 rounded-2xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
               {selected.sections?.map((sec, idx) => (
                 <div key={`${sec.name}-${idx}`} className="flex justify-between gap-2">
                   <span className="text-neutral-600 dark:text-neutral-300">{sec.name}</span>
@@ -596,7 +596,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
             )}
 
             {selected.payment_line && (
-              <p className="text-[11px] px-2.5 py-2 rounded-xl bg-neutral-50 dark:bg-[#1D0410] text-neutral-600 dark:text-neutral-300">
+              <p className="text-[11px] px-2.5 py-2 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300">
                 <span className="font-semibold">Payment: </span>
                 {selected.payment_line}
               </p>
@@ -638,7 +638,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                   <select
                     value={paidMethod}
                     onChange={(e) => setPaidMethod(e.target.value as FeePaymentMethod)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
                   >
                     {PAYMENT_METHODS.map((m) => (
                       <option key={m.value} value={m.value}>
@@ -650,7 +650,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmPaidOpen(true)}
-                  className="w-full min-h-[46px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-2"
+                  className="w-full min-h-[46px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-2"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Confirm Paid</span>
@@ -664,7 +664,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
       {/* Confirm Paid Modal with editable method, amount, date, and note */}
       {confirmPaidOpen && selected && (
         <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
             <div className="space-y-1">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
                 Confirm payment
@@ -682,7 +682,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                 <select
                   value={paidMethod}
                   onChange={(e) => setPaidMethod(e.target.value as FeePaymentMethod)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
                 >
                   {PAYMENT_METHODS.map((m) => (
                     <option key={m.value} value={m.value}>
@@ -702,7 +702,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                     min={0}
                     value={paidAmount}
                     onChange={(e) => setPaidAmount(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
                   />
                 </div>
                 <div className="space-y-1">
@@ -713,7 +713,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                     type="date"
                     value={paidDate}
                     onChange={(e) => setPaidDate(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                   />
                 </div>
               </div>
@@ -727,7 +727,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                   value={paidNote}
                   onChange={(e) => setPaidNote(e.target.value)}
                   placeholder="Receipt ref or remark"
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                 />
               </div>
             </div>
@@ -737,7 +737,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                 type="button"
                 disabled={markingPaid}
                 onClick={() => setConfirmPaidOpen(false)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -745,7 +745,7 @@ export const HeadFeesTab: React.FC<HeadFeesTabProps> = ({
                 type="button"
                 disabled={markingPaid}
                 onClick={() => void handleMarkPaid()}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {markingPaid && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{markingPaid ? 'Saving...' : 'Mark Paid'}</span>

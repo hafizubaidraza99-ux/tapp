@@ -24,7 +24,7 @@ export const TabBar: React.FC<TabBarProps> = ({
   ];
 
   return (
-    <nav className="shrink-0 bg-white/95 dark:bg-[#1D0410]/95 backdrop-blur-lg border-t border-neutral-200 dark:border-neutral-800 z-30">
+    <nav className="shrink-0 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-lg border-t border-neutral-200 dark:border-neutral-800 z-30">
       <div className="grid grid-cols-5 items-center gap-1 h-16 px-1.5 py-1.5">
         {tabs.map((tab) => {
           const isActive = currentTab === tab.key;
@@ -36,17 +36,17 @@ export const TabBar: React.FC<TabBarProps> = ({
               onClick={() => onTabChange(tab.key)}
               className={`flex flex-col items-center justify-center min-h-[44px] min-w-[44px] h-full rounded-xl py-1 transition-all duration-150 relative ios-active ${
                 isActive
-                  ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#1D0410] font-semibold shadow-sm'
+                  ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#0A0A0A] font-semibold shadow-sm'
                   : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
               }`}
             >
               <div className="relative">
                 <Icon className={`w-5 h-5 transition-transform ${isActive ? 'scale-105 stroke-[2.2]' : 'stroke-[1.8]'}`} />
                 {tab.key === 'today' && pendingAttention && (
-                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-amber-500 rounded-full ring-2 ring-white dark:ring-[#1D0410] animate-pulse" />
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-amber-500 rounded-full ring-2 ring-white dark:ring-[#0A0A0A] animate-pulse" />
                 )}
                 {tab.key === 'chat' && chatUnreadCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#1D0410] tabular-nums leading-none">
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#0A0A0A] tabular-nums leading-none">
                     {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
                   </span>
                 )}

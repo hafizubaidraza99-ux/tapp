@@ -83,14 +83,14 @@ const AccordionCard: React.FC<AccordionCardProps> = ({
   onToggle,
   children,
 }) => (
-  <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
+  <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
     <button
       type="button"
       onClick={() => onToggle(id)}
       className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="w-8 h-8 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+        <div className="w-8 h-8 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
           <Icon className="w-4 h-4" />
         </div>
         <div className="min-w-0">
@@ -326,7 +326,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             type="text"
             value={draft.school_name}
             onChange={(e) => setDraft({ ...draft, school_name: e.target.value })}
-            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
           />
         </div>
         <div className="space-y-1">
@@ -336,7 +336,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
           <select
             value={draft.timezone}
             onChange={(e) => setDraft({ ...draft, timezone: e.target.value })}
-            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
           >
             {timezoneOptions.map((tz) => (
               <option key={tz} value={tz}>
@@ -365,7 +365,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="time"
               value={draft.send_time}
               onChange={(e) => setDraft({ ...draft, send_time: e.target.value })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
           <div className="space-y-1">
@@ -376,7 +376,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="time"
               value={draft.cutoff_time}
               onChange={(e) => setDraft({ ...draft, cutoff_time: e.target.value })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
         </div>
@@ -392,17 +392,17 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             onChange={(e) =>
               setDraft({ ...draft, reminder_after_minutes: Math.max(0, Number(e.target.value) || 0) })
             }
-            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
           />
         </div>
 
         {/* SINGLE TOGGLE across the entire app */}
-        <label className="flex items-start gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 cursor-pointer">
+        <label className="flex items-start gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 cursor-pointer">
           <input
             type="checkbox"
             checked={draft.keep_no_reply}
             onChange={(e) => setDraft({ ...draft, keep_no_reply: e.target.checked })}
-            className="w-4 h-4 mt-0.5 accent-[#1D0410] shrink-0"
+            className="w-4 h-4 mt-0.5 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
           />
           <div className="min-w-0">
             <span className="text-xs font-bold text-[#1D0410] dark:text-white block">
@@ -439,7 +439,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               onChange={(e) =>
                 setDraft({ ...draft, student_marking_start: e.target.value || null })
               }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
           <div className="space-y-1">
@@ -450,7 +450,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="time"
               value={draft.student_marking_end || ''}
               onChange={(e) => setDraft({ ...draft, student_marking_end: e.target.value || null })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
         </div>
@@ -482,7 +482,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             <label
               className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 cursor-pointer ${
                 draft.cover_mode === 'subject'
-                  ? 'border-[#1D0410] dark:border-[#C9A227] bg-[#1D0410]/5 dark:bg-[#1D0410] text-[#1D0410] dark:text-white'
+                  ? 'border-[#1D0410] dark:border-[#C9A227] bg-[#1D0410]/5 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white'
                   : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
               }`}
             >
@@ -491,14 +491,14 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 name="cover_mode"
                 checked={draft.cover_mode === 'subject'}
                 onChange={() => setDraft({ ...draft, cover_mode: 'subject' })}
-                className="accent-[#1D0410]"
+                className="accent-[#1D0410] dark:accent-[#C9A227]"
               />
               <span>By subject</span>
             </label>
             <label
               className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 cursor-pointer ${
                 draft.cover_mode === 'class'
-                  ? 'border-[#1D0410] dark:border-[#C9A227] bg-[#1D0410]/5 dark:bg-[#1D0410] text-[#1D0410] dark:text-white'
+                  ? 'border-[#1D0410] dark:border-[#C9A227] bg-[#1D0410]/5 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white'
                   : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
               }`}
             >
@@ -507,26 +507,26 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 name="cover_mode"
                 checked={draft.cover_mode === 'class'}
                 onChange={() => setDraft({ ...draft, cover_mode: 'class' })}
-                className="accent-[#1D0410]"
+                className="accent-[#1D0410] dark:accent-[#C9A227]"
               />
               <span>By class teacher</span>
             </label>
           </div>
         </div>
 
-        <label className="flex items-start gap-2.5 p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 cursor-pointer">
+        <label className="flex items-start gap-2.5 p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 cursor-pointer">
           <input
             type="checkbox"
             checked={draft.cover_fallback}
             onChange={(e) => setDraft({ ...draft, cover_fallback: e.target.checked })}
-            className="w-4 h-4 mt-0.5 accent-[#1D0410] shrink-0"
+            className="w-4 h-4 mt-0.5 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
           />
           <span className="text-xs font-medium text-[#1D0410] dark:text-white leading-snug">
             If no relevant teacher is free, assign the period to any free teacher
           </span>
         </label>
 
-        <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 cursor-pointer">
+        <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 cursor-pointer">
           <span className="text-xs font-semibold text-[#1D0410] dark:text-white">
             Teacher half leave needs approval
           </span>
@@ -534,7 +534,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             type="checkbox"
             checked={draft.half_leave_requires_approval}
             onChange={(e) => setDraft({ ...draft, half_leave_requires_approval: e.target.checked })}
-            className="w-4 h-4 accent-[#1D0410] shrink-0"
+            className="w-4 h-4 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
           />
         </label>
       </AccordionCard>
@@ -562,7 +562,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="date"
               value={draft.vacation_start || ''}
               onChange={(e) => setDraft({ ...draft, vacation_start: e.target.value || null })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
           <div className="space-y-1">
@@ -573,7 +573,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="date"
               value={draft.vacation_end || ''}
               onChange={(e) => setDraft({ ...draft, vacation_end: e.target.value || null })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
         </div>
@@ -587,7 +587,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             value={draft.vacation_message || ''}
             onChange={(e) => setDraft({ ...draft, vacation_message: e.target.value || null })}
             placeholder="e.g. Winter vacations"
-            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
           />
         </div>
 
@@ -602,7 +602,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 name="vacation_attendance_required"
                 checked={!draft.vacation_attendance_required}
                 onChange={() => setDraft({ ...draft, vacation_attendance_required: false })}
-                className="accent-[#1D0410]"
+                className="accent-[#1D0410] dark:accent-[#C9A227]"
               />
               <span>No full holiday</span>
             </label>
@@ -612,7 +612,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 name="vacation_attendance_required"
                 checked={draft.vacation_attendance_required}
                 onChange={() => setDraft({ ...draft, vacation_attendance_required: true })}
-                className="accent-[#1D0410]"
+                className="accent-[#1D0410] dark:accent-[#C9A227]"
               />
               <span>Yes attendance no timetable</span>
             </label>
@@ -658,7 +658,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="date"
               value={draft.paper_start || ''}
               onChange={(e) => setDraft({ ...draft, paper_start: e.target.value || null })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
           <div className="space-y-1">
@@ -669,7 +669,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               type="date"
               value={draft.paper_end || ''}
               onChange={(e) => setDraft({ ...draft, paper_end: e.target.value || null })}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
           </div>
         </div>
@@ -689,7 +689,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 paper_periods: Math.min(4, Math.max(1, Number(e.target.value) || 1)),
               })
             }
-            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
           />
         </div>
 
@@ -698,7 +698,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             type="checkbox"
             checked={draft.paper_system_generated}
             onChange={(e) => setDraft({ ...draft, paper_system_generated: e.target.checked })}
-            className="w-4 h-4 accent-[#1D0410] shrink-0"
+            className="w-4 h-4 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
           />
           <span className="text-xs font-medium text-[#1D0410] dark:text-white">
             Paper duty schedule generated automatically
@@ -744,7 +744,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                     e.target.value === 'head_teacher' ? 'head_teacher' : 'principal',
                 })
               }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
             >
               <option value="principal">Principal</option>
               <option value="head_teacher">Head teacher</option>
@@ -761,7 +761,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
               onChange={(e) =>
                 setDraft({ ...draft, leave_max_days: Math.max(1, Number(e.target.value) || 1) })
               }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
             />
           </div>
         </div>
@@ -771,7 +771,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
             type="checkbox"
             checked={draft.leave_approval_required}
             onChange={(e) => setDraft({ ...draft, leave_approval_required: e.target.checked })}
-            className="w-4 h-4 accent-[#1D0410] shrink-0"
+            className="w-4 h-4 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
           />
           <span className="text-xs font-medium text-[#1D0410] dark:text-white">
             Student leave applications require approval
@@ -821,7 +821,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 type="checkbox"
                 checked={draft[item.key]}
                 onChange={(e) => setDraft({ ...draft, [item.key]: e.target.checked })}
-                className="w-4 h-4 accent-[#1D0410] shrink-0"
+                className="w-4 h-4 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
               />
             </label>
           ))}
@@ -865,7 +865,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
                 type="checkbox"
                 checked={draft[item.key]}
                 onChange={(e) => setDraft({ ...draft, [item.key]: e.target.checked })}
-                className="w-4 h-4 accent-[#1D0410] shrink-0"
+                className="w-4 h-4 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
               />
             </label>
           ))}
@@ -878,7 +878,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
           type="button"
           disabled={saving}
           onClick={() => void handleSaveAll()}
-          className="w-full min-h-[46px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+          className="w-full min-h-[46px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
         >
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           <span>{saving ? 'Saving All Settings...' : 'Save All Settings'}</span>
@@ -887,7 +887,7 @@ export const HeadSettingsPanel: React.FC<HeadSettingsPanelProps> = ({
           type="button"
           disabled={saving}
           onClick={() => setConfirmReset(true)}
-          className="w-full min-h-[42px] rounded-xl bg-neutral-100 dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+          className="w-full min-h-[42px] rounded-xl bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Reset Defaults</span>

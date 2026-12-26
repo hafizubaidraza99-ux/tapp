@@ -58,3 +58,23 @@ body::-webkit-scrollbar,
   height: 0 !important;
   display: none !important;
 }
+
+/* Dark mode neutral base (keeps light mode unchanged) */
+html.dark {
+  color-scheme: dark;
+  background-color: #0a0a0a;
+}
+
+html.dark body {
+  background-color: #0a0a0a;
+  color: #ffffff;
+}
+
+html.dark .border-\[\#FFFFFF\] {
+  border-color: #262626;
+}
+
+html.dark .hover\:border-\[\#FFFFFF\]:hover {
+  border-color: #404040;
+}
+

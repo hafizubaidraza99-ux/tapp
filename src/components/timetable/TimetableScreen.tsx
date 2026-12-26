@@ -283,7 +283,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
           }}
           disabled={loading}
           aria-label="Refresh timetable"
-          className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors"
+          className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#262626] transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
@@ -291,13 +291,13 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
 
       {/* Segmented Switcher for My Timetable and My Class (shown ONLY when get_my_class_timetable returns rows) */}
       {hasClassTimetable && (
-        <div className="flex items-center p-1 bg-neutral-100 dark:bg-[#2A0719] rounded-xl border border-neutral-200 dark:border-neutral-800">
+        <div className="flex items-center p-1 bg-neutral-100 dark:bg-[#1A1A1A] rounded-xl border border-neutral-200 dark:border-neutral-800">
           <button
             type="button"
             onClick={() => setActiveView('my')}
             className={`flex-1 min-h-[38px] text-xs font-semibold rounded-lg transition-all ${
               activeView === 'my'
-                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
+                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
                 : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
             }`}
           >
@@ -308,7 +308,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             onClick={() => setActiveView('class')}
             className={`flex-1 min-h-[38px] text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
               activeView === 'class'
-                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
+                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
                 : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
             }`}
           >
@@ -319,7 +319,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
       )}
 
       {error && (
-        <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+        <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
           <span>{error}</span>
         </div>
@@ -334,7 +334,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
               <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-600 dark:text-neutral-400 px-1">
                 Paper Duty Today
               </h3>
-              <div className="rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#2A0719] shadow-sm divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden">
+              <div className="rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden">
                 {paperDuties.map((duty) => (
                   <div
                     key={duty.id}
@@ -357,7 +357,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             </h3>
 
             {defaultPeriods.length === 0 && !loading && (
-              <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-[#FFFFFF]">
+              <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-[#FFFFFF]">
                 <CalendarDays className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                 <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                   No Default Timetable Scheduled
@@ -366,10 +366,10 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             )}
 
             {defaultPeriods.length > 0 && (
-              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#2A0719] shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1D0410] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
+                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
                       <th className="p-3">Period</th>
                       <th className="p-3">Time</th>
                       <th className="p-3">Subject</th>
@@ -378,9 +378,9 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                   </thead>
                   <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                     {defaultPeriods.map((period) => (
-                      <tr key={period.id} className="bg-white dark:bg-[#2A0719] transition-colors hover:bg-neutral-50 dark:hover:bg-[#1D0410]/60">
+                      <tr key={period.id} className="bg-white dark:bg-[#1A1A1A] transition-colors hover:bg-neutral-50 dark:hover:bg-[#262626]">
                         <td className="p-3 font-bold whitespace-nowrap">
-                          <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] shadow-sm">
+                          <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] shadow-sm">
                             P{period.periodNumber}
                           </span>
                         </td>
@@ -412,34 +412,34 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                 aria-label="Arrangement date"
                 value={arrangementDate}
                 onChange={handleArrangementDateChange}
-                className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410]/30 dark:focus:ring-white/30"
+                className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410]/30 dark:focus:ring-white/30"
               />
             </div>
 
             {arrangementsError && !arrangementsLoading && (
-              <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{arrangementsError}</span>
               </div>
             )}
 
             {arrangementsLoading && (
-              <div className="p-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+              <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
                 Loading arrangement periods...
               </div>
             )}
 
             {!arrangementsLoading && !arrangementsError && arrangements.length === 0 && !loading && (
-              <div className="p-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+              <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
                 No arrangement periods on this day.
               </div>
             )}
 
             {!arrangementsLoading && arrangements.length > 0 && (
-              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#2A0719] shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1D0410] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
+                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
                       <th className="p-3">Period</th>
                       <th className="p-3">Time</th>
                       <th className="p-3">Subject</th>
@@ -449,7 +449,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                   </thead>
                   <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                     {arrangements.map((item) => (
-                      <tr key={item.id} className="bg-white dark:bg-[#2A0719] transition-colors hover:bg-neutral-50 dark:hover:bg-[#1D0410]/60">
+                      <tr key={item.id} className="bg-white dark:bg-[#1A1A1A] transition-colors hover:bg-neutral-50 dark:hover:bg-[#262626]">
                         <td className="p-3 font-bold whitespace-nowrap border-l-2 border-l-[#FFFFFF]">
                           <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#DC2626] text-white shadow-sm">
                             P{item.periodNumber}
@@ -505,7 +505,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             </h3>
 
             {classPeriods.length === 0 && !loading && (
-              <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-[#FFFFFF]">
+              <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-[#FFFFFF]">
                 <CalendarDays className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                 <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                   No Class Timetable Available
@@ -514,10 +514,10 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             )}
 
             {classPeriods.length > 0 && (
-              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#2A0719] shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1D0410] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
+                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
                       <th className="p-3">Period</th>
                       <th className="p-3">Time</th>
                       <th className="p-3">Subject</th>
@@ -526,9 +526,9 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                   </thead>
                   <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                     {classPeriods.map((item) => (
-                      <tr key={item.id} className="bg-white dark:bg-[#2A0719] transition-colors hover:bg-neutral-50 dark:hover:bg-[#1D0410]/60">
+                      <tr key={item.id} className="bg-white dark:bg-[#1A1A1A] transition-colors hover:bg-neutral-50 dark:hover:bg-[#262626]">
                         <td className="p-3 font-bold whitespace-nowrap">
-                          <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] shadow-sm">
+                          <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] shadow-sm">
                             P{item.periodNumber}
                           </span>
                         </td>
@@ -560,34 +560,34 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                 aria-label="Class arrangement date"
                 value={classArrangementDate}
                 onChange={handleClassArrangementDateChange}
-                className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410]/30 dark:focus:ring-white/30"
+                className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D0410]/30 dark:focus:ring-white/30"
               />
             </div>
 
             {classArrangementsError && !classArrangementsLoading && (
-              <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{classArrangementsError}</span>
               </div>
             )}
 
             {classArrangementsLoading && (
-              <div className="p-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+              <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
                 Loading class arrangements...
               </div>
             )}
 
             {!classArrangementsLoading && !classArrangementsError && classArrangements.length === 0 && !loading && (
-              <div className="p-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+              <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
                 {isClassDateToday ? 'No arrangements today.' : 'No arrangements on this day.'}
               </div>
             )}
 
             {!classArrangementsLoading && classArrangements.length > 0 && (
-              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#2A0719] shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#1D0410] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
+                    <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
                       <th className="p-3">Period</th>
                       <th className="p-3">Time</th>
                       <th className="p-3">Subject</th>
@@ -601,7 +601,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                       return (
                         <tr
                           key={item.id}
-                          className={`bg-white dark:bg-[#2A0719] transition-colors hover:bg-neutral-50 dark:hover:bg-[#1D0410]/60 ${
+                          className={`bg-white dark:bg-[#1A1A1A] transition-colors hover:bg-neutral-50 dark:hover:bg-[#262626] ${
                             isUncovered ? 'text-neutral-400 dark:text-neutral-500' : ''
                           }`}
                         >
@@ -648,7 +648,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
                           </td>
                           <td className="p-3 font-bold">
                             {isUncovered ? (
-                              <span className="inline-block px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-[#1D0410] text-neutral-500 dark:text-neutral-400 text-[11px] font-bold">
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 text-[11px] font-bold">
                                 Uncovered
                               </span>
                             ) : (

@@ -25,7 +25,7 @@ export const HeadToastBanner: React.FC<{
       ? 'bg-emerald-900 text-white border-emerald-500/40'
       : toast.type === 'error'
         ? 'bg-rose-900 text-white border-rose-400/40'
-        : 'bg-[#1D0410] text-white border-[#C9A227]/60';
+        : 'bg-[#1D0410] dark:bg-[#111111] text-white border-[#C9A227]/60';
 
   return (
     <div
@@ -75,7 +75,7 @@ export const HeadConfirmDialog: React.FC<{
 
   return (
     <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
+      <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
         <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
         <div className="space-y-1.5">
           <h3 className="text-base font-bold text-[#1D0410] dark:text-white">{title}</h3>
@@ -94,7 +94,7 @@ export const HeadConfirmDialog: React.FC<{
             type="button"
             disabled={loading}
             onClick={onCancel}
-            className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+            className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
           >
             Cancel
           </button>
@@ -105,7 +105,7 @@ export const HeadConfirmDialog: React.FC<{
             className={`flex-1 min-h-[44px] h-11 rounded-xl text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 ${
               danger
                 ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:text-[#1D0410] dark:hover:bg-neutral-100'
+                : 'bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:text-[#0A0A0A] dark:hover:bg-neutral-100'
             }`}
           >
             {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -119,12 +119,12 @@ export const HeadConfirmDialog: React.FC<{
 
 export const HeadLoadingState: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => (
   <div className="py-2 space-y-2.5 animate-pulse" aria-label={label} role="status">
-    <div className="h-20 rounded-2xl bg-neutral-200/80 dark:bg-[#2A0719]/80" />
+    <div className="h-20 rounded-2xl bg-neutral-200/80 dark:bg-[#1A1A1A]/80" />
     <div className="grid grid-cols-2 gap-2.5">
-      <div className="h-16 rounded-2xl bg-neutral-200/70 dark:bg-[#2A0719]/70" />
-      <div className="h-16 rounded-2xl bg-neutral-200/70 dark:bg-[#2A0719]/70" />
+      <div className="h-16 rounded-2xl bg-neutral-200/70 dark:bg-[#1A1A1A]/70" />
+      <div className="h-16 rounded-2xl bg-neutral-200/70 dark:bg-[#1A1A1A]/70" />
     </div>
-    <div className="h-14 rounded-2xl bg-neutral-200/60 dark:bg-[#2A0719]/60" />
+    <div className="h-14 rounded-2xl bg-neutral-200/60 dark:bg-[#1A1A1A]/60" />
     <p className="sr-only">{label}</p>
   </div>
 );
@@ -138,7 +138,7 @@ export const HeadErrorState: React.FC<{
     className={`p-4 rounded-2xl border text-xs space-y-3 ${
       notDeployed
         ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
-        : 'bg-white dark:bg-[#2A0719] border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200'
+        : 'bg-white dark:bg-[#1A1A1A] border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200'
     }`}
   >
     <div className="flex items-start gap-2.5">
@@ -158,7 +158,7 @@ export const HeadErrorState: React.FC<{
       <button
         type="button"
         onClick={onRetry}
-        className="min-h-[38px] px-3.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold inline-flex items-center gap-1.5"
+        className="min-h-[38px] px-3.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold inline-flex items-center gap-1.5"
       >
         <RefreshCw className="w-3.5 h-3.5" />
         <span>Retry</span>
@@ -173,7 +173,7 @@ export const HeadEmptyState: React.FC<{
   subtitle?: string;
   action?: React.ReactNode;
 }> = ({ icon: Icon, title, subtitle, action }) => (
-  <div className="py-10 px-5 text-center rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 space-y-2">
+  <div className="py-10 px-5 text-center rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 space-y-2">
     <Icon className="w-8 h-8 text-[#C9A227] mx-auto stroke-[1.5]" />
     <p className="text-sm font-bold text-[#1D0410] dark:text-white">{title}</p>
     {subtitle && (

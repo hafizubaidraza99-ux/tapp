@@ -517,8 +517,8 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
             onClick={() => setMode(tab.key)}
             className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 ${
               mode === tab.key
-                ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-                : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+                ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+                : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
             }`}
           >
             {tab.label}
@@ -551,7 +551,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
             <div className="space-y-3">
               {mode === 'today' && (
                 <div className="grid grid-cols-4 gap-1.5 text-center">
-                  <div className="p-2 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
+                  <div className="p-2 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800">
                     <p className="text-sm font-bold text-[#1D0410] dark:text-white tabular-nums">
                       {coverStats.total}
                     </p>
@@ -674,7 +674,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                   return (
                     <div
                       key={entry.id}
-                      className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2"
+                      className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
@@ -719,7 +719,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                               if (e.target.value) void handleSetCover(entry, e.target.value);
                             }}
                             aria-label={`Set cover for ${heading}`}
-                            className="flex-1 min-h-[34px] px-2 rounded-lg bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-[11px] text-[#1D0410] dark:text-white"
+                            className="flex-1 min-h-[34px] px-2 rounded-lg bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[11px] text-[#1D0410] dark:text-white"
                           >
                             <option value="">
                               {entry.covering_teacher_name
@@ -753,7 +753,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
 
       {/* PERIOD TIMINGS */}
       {mode === 'timings' && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3">
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3">
           {loadingPeriods ? (
             <HeadLoadingState label="Loading period timings..." />
           ) : (
@@ -777,13 +777,13 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                     max={12}
                     value={periodCount}
                     onChange={(e) => handleChangePeriodCount(Number(e.target.value) || 1)}
-                    className="w-24 min-h-[38px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+                    className="w-24 min-h-[38px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => setPeriods(buildDefaultPeriods(periodCount))}
-                  className="min-h-[38px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="min-h-[38px] px-3 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[11px] font-semibold inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset 45m from 08:00</span>
@@ -806,7 +806,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                           )
                         )
                       }
-                      className="col-span-2 min-h-[38px] px-2 rounded-lg bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                      className="col-span-2 min-h-[38px] px-2 rounded-lg bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                     />
                     <input
                       type="time"
@@ -818,7 +818,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                           )
                         )
                       }
-                      className="col-span-2 min-h-[38px] px-2 rounded-lg bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                      className="col-span-2 min-h-[38px] px-2 rounded-lg bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                     />
                   </div>
                 ))}
@@ -828,7 +828,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 type="button"
                 disabled={savingPeriods}
                 onClick={() => void handleSavePeriods()}
-                className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {savingPeriods ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -844,13 +844,13 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
 
       {/* TIMETABLE EDITOR */}
       {mode === 'editor' && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3">
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3">
           <div className="flex items-center gap-2">
             <select
               value={editorClassId}
               onChange={(e) => setEditorClassId(e.target.value)}
               aria-label="Select class"
-              className="flex-1 min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+              className="flex-1 min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
             >
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -862,7 +862,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
               type="button"
               onClick={() => void loadEditor()}
               aria-label="Reload editor"
-              className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center shrink-0"
+              className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center shrink-0"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -876,8 +876,8 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 onClick={() => setEditorWeekday(d.weekday)}
                 className={`min-h-[34px] rounded-lg text-[10px] font-bold border ${
                   editorWeekday === d.weekday
-                    ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-                    : 'bg-neutral-50 dark:bg-[#1D0410] text-neutral-500 border-neutral-300 dark:border-neutral-700'
+                    ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+                    : 'bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 border-neutral-300 dark:border-neutral-700'
                 }`}
               >
                 {d.label}
@@ -910,7 +910,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                         [p.period_number]: e.target.value,
                       }))
                     }
-                    className="flex-1 min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                    className="flex-1 min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                   >
                     <option value="">Free / none</option>
                     {classAssignments.map((a) => (
@@ -930,7 +930,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                     setCopyTargets([]);
                     setShowCopyModal(true);
                   }}
-                  className="min-h-[42px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold inline-flex items-center gap-1"
+                  className="min-h-[42px] px-3 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold inline-flex items-center gap-1"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>Copy Day</span>
@@ -939,7 +939,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                   type="button"
                   disabled={savingEditor || !editorClassId}
                   onClick={() => void handleSaveEditorDay()}
-                  className="flex-1 min-h-[42px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="flex-1 min-h-[42px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {savingEditor ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -956,19 +956,19 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
 
       {/* PAPER TIMETABLE */}
       {mode === 'paper' && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3.5">
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-3.5">
           <div className="flex items-center gap-2">
             <input
               type="date"
               value={paperDate}
               onChange={(e) => setPaperDate(e.target.value || getTodayIso())}
-              className="flex-1 min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+              className="flex-1 min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
             />
             <button
               type="button"
               onClick={() => void loadPaper()}
               aria-label="Reload paper timetable"
-              className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center shrink-0"
+              className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center shrink-0"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -1000,7 +1000,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                         className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                           checked
                             ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200'
-                            : 'bg-neutral-50 dark:bg-[#1D0410] border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white'
+                            : 'bg-neutral-50 dark:bg-[#0A0A0A] border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white'
                         }`}
                       >
                         <input
@@ -1055,7 +1055,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                                 onChange={(e) =>
                                   setPaperGrid((prev) => ({ ...prev, [key]: e.target.value }))
                                 }
-                                className="w-full min-w-[90px] min-h-[34px] px-1.5 rounded-lg bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-[11px] text-[#1D0410] dark:text-white disabled:opacity-40"
+                                className="w-full min-w-[90px] min-h-[34px] px-1.5 rounded-lg bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[11px] text-[#1D0410] dark:text-white disabled:opacity-40"
                               >
                                 <option value="">None</option>
                                 {teachers.map((t) => (
@@ -1109,7 +1109,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                                       [key]: e.target.value,
                                     }))
                                   }
-                                  className="w-full min-w-[90px] min-h-[34px] px-1.5 rounded-lg bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-[11px] text-[#1D0410] dark:text-white"
+                                  className="w-full min-w-[90px] min-h-[34px] px-1.5 rounded-lg bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[11px] text-[#1D0410] dark:text-white"
                                 >
                                   <option value="">None</option>
                                   {teachers.map((t) => (
@@ -1132,7 +1132,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 type="button"
                 disabled={savingPaper}
                 onClick={() => void handleSavePaper()}
-                className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {savingPaper ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1149,7 +1149,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
       {/* Copy weekday modal */}
       {showCopyModal && (
         <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
                 Copy Schedule to Days
@@ -1158,7 +1158,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 type="button"
                 disabled={copying}
                 onClick={() => setShowCopyModal(false)}
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1169,7 +1169,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 return (
                   <label
                     key={d.weekday}
-                    className="p-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 flex items-center gap-2 text-xs font-semibold cursor-pointer"
+                    className="p-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 flex items-center gap-2 text-xs font-semibold cursor-pointer"
                   >
                     <input
                       type="checkbox"
@@ -1181,7 +1181,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                             : prev.filter((w) => w !== d.weekday)
                         )
                       }
-                      className="accent-[#1D0410]"
+                      className="accent-[#1D0410] dark:accent-[#C9A227]"
                     />
                     <span>{d.label}</span>
                   </label>
@@ -1193,7 +1193,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 type="button"
                 disabled={copying}
                 onClick={() => setShowCopyModal(false)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-xs font-semibold"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-xs font-semibold"
               >
                 Cancel
               </button>
@@ -1201,7 +1201,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                 type="button"
                 disabled={copying || copyTargets.length === 0}
                 onClick={() => void handleCopyDay()}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold disabled:opacity-50"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold disabled:opacity-50"
               >
                 {copying ? 'Copying...' : `Copy (${copyTargets.length})`}
               </button>

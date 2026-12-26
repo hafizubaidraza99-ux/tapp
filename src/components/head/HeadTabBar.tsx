@@ -54,7 +54,7 @@ export const HeadTabBar: React.FC<HeadTabBarProps> = ({
   return (
     <nav
       aria-label="Principal navigation"
-      className="shrink-0 bg-white/95 dark:bg-[#1D0410]/95 backdrop-blur-lg border-t border-neutral-200 dark:border-neutral-800 z-30 pb-[env(safe-area-inset-bottom)] overflow-x-hidden"
+      className="shrink-0 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-lg border-t border-neutral-200 dark:border-neutral-800 z-30 pb-[env(safe-area-inset-bottom)] overflow-x-hidden"
     >
       <div className={`grid ${gridColsClass} items-center gap-0.5 h-16 px-1 py-1.5`}>
         {tabs.map((tab) => {
@@ -68,7 +68,7 @@ export const HeadTabBar: React.FC<HeadTabBarProps> = ({
               aria-current={isActive ? 'page' : undefined}
               className={`flex flex-col items-center justify-center min-h-[44px] min-w-0 h-full rounded-xl px-0.5 py-1 transition-all duration-150 relative ios-active ${
                 isActive
-                  ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#1D0410] font-semibold shadow-sm'
+                  ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#0A0A0A] font-semibold shadow-sm'
                   : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
               }`}
             >
@@ -79,12 +79,12 @@ export const HeadTabBar: React.FC<HeadTabBarProps> = ({
                   }`}
                 />
                 {tab.key === 'chat' && chatUnreadCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#1D0410] tabular-nums leading-none">
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#0A0A0A] tabular-nums leading-none">
                     {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
                   </span>
                 )}
                 {tab.key === 'more' && pendingLeaveCount > 0 && (
-                  <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-[#C9A227] ring-2 ring-white dark:ring-[#1D0410]" />
+                  <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-[#C9A227] ring-2 ring-white dark:ring-[#0A0A0A]" />
                 )}
               </div>
               <span className="text-[9px] mt-1 tracking-tight leading-none max-w-full truncate">

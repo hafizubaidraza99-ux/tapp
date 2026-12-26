@@ -20,7 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   const schoolTime = getCurrentSchoolTime(schoolTimezone);
 
   return (
-    <div className="shrink-0 px-4 pt-3 pb-2.5 bg-white/95 dark:bg-[#1D0410]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800">
+    <div className="shrink-0 px-4 pt-3 pb-2.5 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">

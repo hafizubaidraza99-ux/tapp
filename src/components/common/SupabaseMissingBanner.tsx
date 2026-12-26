@@ -28,9 +28,9 @@ export const SupabaseMissingBanner: React.FC<SupabaseMissingBannerProps> = ({ on
   };
 
   return (
-    <div className="p-4 mx-4 my-3 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] text-[#1D0410] dark:text-white shadow-sm">
+    <div className="p-4 mx-4 my-3 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] text-[#1D0410] dark:text-white shadow-sm">
       <div className="flex items-start gap-3">
-        <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+        <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
           <Database className="w-5 h-5" />
         </div>
         <div className="flex-1">
@@ -53,7 +53,7 @@ export const SupabaseMissingBanner: React.FC<SupabaseMissingBannerProps> = ({ on
               type="button"
               onClick={handleRetry}
               disabled={retrying}
-              className="px-3.5 py-1.5 rounded-lg bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all min-h-[36px]"
+              className="px-3.5 py-1.5 rounded-lg bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all min-h-[36px]"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${retrying ? 'animate-spin' : ''}`} />
               <span>{retrying ? 'Checking...' : 'Check Connection'}</span>

@@ -116,7 +116,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-[#1D0410]">
+    <div className="flex-1 flex flex-col justify-between p-6 overflow-y-auto bg-white dark:bg-[#0A0A0A]">
       <div>
         {/* Brand Header */}
         <div className="text-center mt-2 mb-4">
@@ -131,7 +131,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
         {/* Header Branding */}
         {rememberedParent ? (
           <div className="text-center mb-6">
-            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] flex items-center justify-center shadow-sm">
+            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] flex items-center justify-center shadow-sm">
               <Users className="w-8 h-8 stroke-[2]" />
             </div>
             <h2 className="text-2xl font-bold tracking-tight text-[#1D0410] dark:text-white">
@@ -144,7 +144,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
           </div>
         ) : (
           <div className="text-center mb-6">
-            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] flex items-center justify-center shadow-sm">
+            <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] flex items-center justify-center shadow-sm">
               <Users className="w-8 h-8 stroke-[2]" />
             </div>
             <h2 className="text-2xl font-bold tracking-tight text-[#1D0410] dark:text-white">
@@ -157,7 +157,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
         )}
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+          <div className="mb-4 p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
             <span>{error}</span>
           </div>
@@ -175,7 +175,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="e.g. 03001234567"
                 disabled={isLocked}
-                className="w-full h-12 px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white shadow-sm"
+                className="w-full h-12 px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white shadow-sm"
               />
             </div>
           )}
@@ -210,7 +210,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
                 type="button"
                 onClick={() => handleKeypadPress(digit)}
                 disabled={isLocked}
-                className="h-14 rounded-2xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-[#1D0410] transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
+                className="h-14 rounded-2xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-[#262626] transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
               >
                 {digit}
               </button>
@@ -221,7 +221,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
               type="button"
               onClick={() => handleKeypadPress('0')}
               disabled={isLocked}
-              className="h-14 rounded-2xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-[#1D0410] transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
+              className="h-14 rounded-2xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white text-xl font-semibold shadow-sm border border-neutral-200 dark:border-neutral-800 active:scale-95 active:bg-neutral-100 dark:active:bg-[#262626] transition-all flex items-center justify-center min-h-[44px] min-w-[44px]"
             >
               0
             </button>
@@ -229,7 +229,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
               type="button"
               onClick={handleBackspace}
               disabled={pin.length === 0 || isLocked}
-              className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 active:scale-95 transition-all flex items-center justify-center disabled:opacity-30 min-h-[44px] min-w-[44px]"
+              className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 active:scale-95 transition-all flex items-center justify-center disabled:opacity-30 min-h-[44px] min-w-[44px]"
             >
               <Delete className="w-5 h-5 stroke-[2]" />
             </button>
@@ -238,7 +238,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
           <button
             type="submit"
             disabled={pin.length !== 4 || isLocked}
-            className="w-full h-12 mt-2 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 active:scale-[0.98] text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 ios-active"
+            className="w-full h-12 mt-2 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 active:scale-[0.98] text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 ios-active"
           >
             {loading ? (
               <span>Verifying PIN...</span>

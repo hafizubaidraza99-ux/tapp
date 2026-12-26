@@ -268,7 +268,7 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
       aria-modal="true"
       aria-label={titleText}
     >
-      <div className="w-full sm:max-w-sm bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl px-5 pt-4 pb-6 shadow-2xl border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white">
+      <div className="w-full sm:max-w-sm bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl px-5 pt-4 pb-6 shadow-2xl border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white">
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
             {step === 'success' ? 'Done' : `Step ${currentStepNumber} of ${totalSteps}`}
@@ -278,7 +278,7 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
             disabled={busy}
             onClick={onClose}
             aria-label="Close"
-            className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center text-neutral-600 dark:text-neutral-300 disabled:opacity-40"
+            className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center text-neutral-600 dark:text-neutral-300 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
@@ -296,14 +296,14 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="mt-2 min-h-[44px] px-8 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold"
+              className="mt-2 min-h-[44px] px-8 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold"
             >
               Done
             </button>
           </div>
         ) : (
           <div className="flex flex-col items-center">
-            <div className="w-12 h-12 rounded-2xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center mb-2.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center mb-2.5">
               {step === 'current' ? (
                 <KeyRound className="w-5 h-5" />
               ) : (
@@ -363,7 +363,7 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => handleDigit(d)}
-                  className="h-13 min-h-[52px] rounded-2xl bg-neutral-100 dark:bg-[#1D0410] hover:bg-neutral-200 dark:hover:bg-[#3A0C23] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40"
+                  className="h-13 min-h-[52px] rounded-2xl bg-neutral-100 dark:bg-[#0A0A0A] hover:bg-neutral-200 dark:hover:bg-[#262626] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40"
                 >
                   {d}
                 </button>
@@ -372,7 +372,7 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
                 type="button"
                 disabled={busy || digits.length === 0}
                 onClick={handleClear}
-                className="h-13 min-h-[52px] rounded-2xl text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-[#1D0410] active:scale-95 transition-all disabled:opacity-30"
+                className="h-13 min-h-[52px] rounded-2xl text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-[#262626] active:scale-95 transition-all disabled:opacity-30"
               >
                 Clear
               </button>
@@ -380,7 +380,7 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => handleDigit('0')}
-                className="h-13 min-h-[52px] rounded-2xl bg-neutral-100 dark:bg-[#1D0410] hover:bg-neutral-200 dark:hover:bg-[#3A0C23] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40"
+                className="h-13 min-h-[52px] rounded-2xl bg-neutral-100 dark:bg-[#0A0A0A] hover:bg-neutral-200 dark:hover:bg-[#262626] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40"
               >
                 0
               </button>
@@ -389,7 +389,7 @@ export const SetAppPinModal: React.FC<SetAppPinModalProps> = ({
                 disabled={busy || digits.length === 0}
                 onClick={handleBackspace}
                 aria-label="Delete digit"
-                className="h-13 min-h-[52px] rounded-2xl flex items-center justify-center text-[#1D0410] dark:text-white hover:bg-neutral-100 dark:hover:bg-[#1D0410] active:scale-95 transition-all disabled:opacity-30"
+                className="h-13 min-h-[52px] rounded-2xl flex items-center justify-center text-[#1D0410] dark:text-white hover:bg-neutral-100 dark:hover:bg-[#262626] active:scale-95 transition-all disabled:opacity-30"
               >
                 <Delete className="w-5 h-5" />
               </button>

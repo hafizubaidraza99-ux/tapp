@@ -10,6 +10,7 @@ import {
   Building2,
   GraduationCap,
   UserRound,
+  Plus,
 } from 'lucide-react';
 import { ParentSession, SavedAccount, TeacherSession } from '../../types';
 import { getAccountKey } from '../../services/accountService';
@@ -26,6 +27,7 @@ import {
 } from '../../services/appLockService';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import { AmelinaLogo } from '../common/AmelinaLogo';
+import { ThemeToggleButton } from '../common/ThemeToggleButton';
 
 interface PinLockScreenProps {
   account: SavedAccount;
@@ -35,6 +37,7 @@ interface PinLockScreenProps {
     refreshed?: { teacherSession?: TeacherSession; parentSession?: ParentSession }
   ) => void;
   onSwitchAccount: (account: SavedAccount) => void;
+  onAddAccount?: () => void;
   onForgotPin: (account: SavedAccount) => void;
 }
 
@@ -66,6 +69,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   accounts,
   onUnlocked,
   onSwitchAccount,
+  onAddAccount,
   onForgotPin,
 }) => {
   const accountKey = getAccountKey(account.role, account.id);
@@ -398,13 +402,16 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
         : 'Enter your 4-digit PIN to continue.';
 
   return (
-    <div className="flex-1 flex flex-col bg-white dark:bg-[#1D0410] text-[#1D0410] dark:text-white overflow-y-auto">
+    <div className="relative flex-1 flex flex-col bg-white dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white overflow-y-auto">
+      <div className="absolute top-4 right-4 z-10">
+        <ThemeToggleButton variant="icon" />
+      </div>
       <div className="flex-1 flex flex-col items-center justify-between px-6 py-8 max-w-sm w-full mx-auto">
         {/* Top brand & account identity */}
         <div className="w-full flex flex-col items-center text-center space-y-3">
           <div className="relative">
             <AmelinaLogo size="lg" />
-            <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#1D0410] dark:bg-[#C9A227] text-[#C9A227] dark:text-[#1D0410] flex items-center justify-center ring-2 ring-white dark:ring-[#1D0410]">
+            <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#1D0410] dark:bg-[#C9A227] text-[#C9A227] dark:text-[#0A0A0A] flex items-center justify-center ring-2 ring-white dark:ring-[#0A0A0A]">
               {mode === 'verify' ? (
                 <Lock className="w-3 h-3" />
               ) : (
@@ -413,8 +420,8 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
             </div>
           </div>
 
-          <div className="px-3.5 py-2 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 flex items-center gap-2.5 max-w-full">
-            <div className="w-8 h-8 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+          <div className="px-3.5 py-2 rounded-2xl bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 flex items-center gap-2.5 max-w-full">
+            <div className="w-8 h-8 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
               <RoleIcon role={account.role} className="w-4 h-4" />
             </div>
             <div className="text-left min-w-0">
@@ -488,7 +495,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
               type="button"
               disabled={busy || isLockedOut}
               onClick={() => handleDigit(d)}
-              className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#3A0C23] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40 disabled:active:scale-100"
+              className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#1A1A1A] hover:bg-neutral-200 dark:hover:bg-[#262626] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40 disabled:active:scale-100"
             >
               {d}
             </button>
@@ -497,7 +504,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
             type="button"
             disabled={busy || isLockedOut || digits.length === 0}
             onClick={handleClear}
-            className="h-14 rounded-2xl text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-[#2A0719] active:scale-95 transition-all disabled:opacity-30"
+            className="h-14 rounded-2xl text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-[#262626] active:scale-95 transition-all disabled:opacity-30"
           >
             Clear
           </button>
@@ -505,7 +512,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
             type="button"
             disabled={busy || isLockedOut}
             onClick={() => handleDigit('0')}
-            className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#3A0C23] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40 disabled:active:scale-100"
+            className="h-14 rounded-2xl bg-neutral-100 dark:bg-[#1A1A1A] hover:bg-neutral-200 dark:hover:bg-[#262626] active:scale-95 border border-neutral-200/80 dark:border-neutral-800 text-xl font-bold tabular-nums transition-all disabled:opacity-40 disabled:active:scale-100"
           >
             0
           </button>
@@ -514,7 +521,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
             disabled={busy || isLockedOut || digits.length === 0}
             onClick={handleBackspace}
             aria-label="Delete digit"
-            className="h-14 rounded-2xl flex items-center justify-center text-[#1D0410] dark:text-white hover:bg-neutral-100 dark:hover:bg-[#2A0719] active:scale-95 transition-all disabled:opacity-30"
+            className="h-14 rounded-2xl flex items-center justify-center text-[#1D0410] dark:text-white hover:bg-neutral-100 dark:hover:bg-[#262626] active:scale-95 transition-all disabled:opacity-30"
           >
             <Delete className="w-5 h-5" />
           </button>
@@ -522,12 +529,12 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
 
         {/* Footer actions */}
         <div className="w-full pt-6 flex items-center justify-center gap-4">
-          {accounts.length > 1 && (
+          {(accounts.length > 1 || Boolean(onAddAccount)) && (
             <button
               type="button"
               disabled={busy}
               onClick={() => setShowSwitchSheet(true)}
-              className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-[#1D0410] dark:text-[#C9A227] hover:bg-neutral-100 dark:hover:bg-[#2A0719] flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-[#1D0410] dark:text-[#C9A227] hover:bg-neutral-100 dark:hover:bg-[#262626] flex items-center gap-1.5 transition-colors"
             >
               <Users className="w-3.5 h-3.5" />
               <span>Switch account</span>
@@ -537,7 +544,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
             type="button"
             disabled={busy}
             onClick={() => setShowForgotConfirm(true)}
-            className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-neutral-100 dark:hover:bg-[#2A0719] transition-colors"
+            className="min-h-[40px] px-3 rounded-xl text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-neutral-100 dark:hover:bg-[#262626] transition-colors"
           >
             Forgot PIN?
           </button>
@@ -547,7 +554,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
       {/* Forgot PIN confirm dialog */}
       {showForgotConfirm && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-700 p-5 space-y-4 shadow-xl">
+          <div className="w-full max-w-xs rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-700 p-5 space-y-4 shadow-xl">
             <div className="space-y-1.5">
               <h2 className="text-base font-bold text-[#1D0410] dark:text-white">
                 Remove this account?
@@ -564,7 +571,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowForgotConfirm(false)}
-                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-xs font-semibold text-[#1D0410] dark:text-white"
+                className="flex-1 min-h-[44px] rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-xs font-semibold text-[#1D0410] dark:text-white"
               >
                 Cancel
               </button>
@@ -586,14 +593,14 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
       {/* Switch saved account sheet */}
       {showSwitchSheet && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-700 overflow-hidden shadow-xl">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-700 overflow-hidden shadow-xl">
             <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
               <h2 className="text-sm font-bold">Choose saved account</h2>
               <button
                 type="button"
                 onClick={() => setShowSwitchSheet(false)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-xl hover:bg-neutral-100 dark:hover:bg-[#1D0410] flex items-center justify-center"
+                className="w-9 h-9 rounded-xl hover:bg-neutral-100 dark:hover:bg-[#262626] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -613,10 +620,10 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                     className={`w-full p-3 rounded-xl flex items-center gap-3 text-left transition-colors ${
                       isCurrent
                         ? 'bg-[#1D0410]/10 dark:bg-[#C9A227]/15 border border-[#C9A227]/40'
-                        : 'hover:bg-neutral-100 dark:hover:bg-[#1D0410]'
+                        : 'hover:bg-neutral-100 dark:hover:bg-[#262626]'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
                       <RoleIcon role={item.role} className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -634,6 +641,21 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                 );
               })}
             </div>
+            {onAddAccount && (
+              <div className="p-3 border-t border-neutral-200 dark:border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSwitchSheet(false);
+                    onAddAccount();
+                  }}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Add account</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

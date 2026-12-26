@@ -345,9 +345,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#1D0410] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#0A0A0A] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="shrink-0 px-4 py-3 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-4 py-3 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -387,7 +387,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         </div>
 
         {/* Messages List */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-white dark:bg-[#1D0410]">
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-white dark:bg-[#0A0A0A]">
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center text-center">
               <RefreshCw className="w-6 h-6 text-[#1D0410] dark:text-white animate-spin mb-2.5" />
@@ -396,7 +396,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               </p>
             </div>
           ) : loadError && messages.length === 0 ? (
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{loadError}</span>
@@ -404,7 +404,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <button
                 type="button"
                 onClick={() => void fetchMessages({ initial: true })}
-                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
               >
                 Retry
               </button>
@@ -443,8 +443,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       hasRenderableMedia ? 'p-1.5' : 'px-3.5 py-2.5'
                     } ${
                       mine
-                        ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#1D0410] rounded-br-md'
-                        : 'bg-neutral-100 text-[#1D0410] dark:bg-[#2A0719] dark:text-white border border-neutral-200 dark:border-neutral-700 rounded-bl-md'
+                        ? 'bg-[#1D0410] text-white dark:bg-white dark:text-[#0A0A0A] rounded-br-md'
+                        : 'bg-neutral-100 text-[#1D0410] dark:bg-[#1A1A1A] dark:text-white border border-neutral-200 dark:border-neutral-700 rounded-bl-md'
                     }`}
                   >
                     {hasRenderableMedia && !mediaFailed && msg.media_type === 'image' && (
@@ -479,8 +479,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       <div
                         className={`px-3 py-2.5 rounded-xl text-xs flex items-center gap-2 ${
                           mine
-                            ? 'bg-white/10 dark:bg-[#1D0410]/10'
-                            : 'bg-neutral-200/70 dark:bg-[#1D0410]'
+                            ? 'bg-white/10 dark:bg-[#0A0A0A]/10'
+                            : 'bg-neutral-200/70 dark:bg-[#0A0A0A]'
                         }`}
                       >
                         {msg.media_type === 'video' ? (
@@ -521,12 +521,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         {/* Composer */}
         <form
           onSubmit={handleSend}
-          className="shrink-0 px-3 py-3 bg-white dark:bg-[#1D0410] border-t border-neutral-200 dark:border-neutral-800 space-y-2"
+          className="shrink-0 px-3 py-3 bg-white dark:bg-[#0A0A0A] border-t border-neutral-200 dark:border-neutral-800 space-y-2"
         >
           {sendError && (
             <div
               role="alert"
-              className="px-3 py-2 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
+              className="px-3 py-2 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
             >
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-600" />
               <span>{sendError}</span>
@@ -534,7 +534,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           )}
 
           {pendingMedia && (
-            <div className="p-2 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-700 flex items-center gap-2.5">
+            <div className="p-2 rounded-2xl bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-700 flex items-center gap-2.5">
               <div className="w-14 h-14 rounded-xl overflow-hidden bg-black/10 dark:bg-black/40 shrink-0 flex items-center justify-center">
                 {pendingMedia.mediaType === 'image' ? (
                   <img
@@ -577,7 +577,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   setSendError(null);
                 }}
                 aria-label="Remove attachment"
-                className="w-9 h-9 rounded-full bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 flex items-center justify-center shrink-0 disabled:opacity-40"
+                className="w-9 h-9 rounded-full bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 flex items-center justify-center shrink-0 disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -605,7 +605,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               onClick={() => fileInputRef.current?.click()}
               aria-label="Attach photo or video"
               title="Attach photo or video"
-              className="min-w-[44px] min-h-[44px] h-11 w-11 rounded-2xl bg-neutral-100 hover:bg-neutral-200 dark:bg-[#2A0719] dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-neutral-200 dark:border-neutral-700 flex items-center justify-center shrink-0 transition-colors disabled:opacity-40"
+              className="min-w-[44px] min-h-[44px] h-11 w-11 rounded-2xl bg-neutral-100 hover:bg-neutral-200 dark:bg-[#1A1A1A] dark:hover:bg-[#262626] text-[#1D0410] dark:text-white border border-neutral-200 dark:border-neutral-700 flex items-center justify-center shrink-0 transition-colors disabled:opacity-40"
             >
               <Paperclip className="w-4 h-4" />
             </button>
@@ -618,13 +618,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               }}
               placeholder={pendingMedia ? 'Add a caption (optional)...' : 'Type a message...'}
               aria-label="Message"
-              className="flex-1 min-h-[44px] h-11 px-4 rounded-2xl bg-neutral-100 dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-200 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
+              className="flex-1 min-h-[44px] h-11 px-4 rounded-2xl bg-neutral-100 dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border border-neutral-200 dark:border-neutral-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
             />
             <button
               type="submit"
               disabled={(!draft.trim() && !pendingMedia) || sending}
               aria-label="Send message"
-              className="min-w-[44px] min-h-[44px] h-11 px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] disabled:opacity-40 shrink-0"
+              className="min-w-[44px] min-h-[44px] h-11 px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] disabled:opacity-40 shrink-0"
             >
               {sending ? (
                 <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />

@@ -88,6 +88,8 @@ import { NotificationsModal } from './components/common/NotificationsModal';
 import { AccountAvatarButton } from './components/common/AccountAvatarButton';
 import { AccountsModal } from './components/common/AccountsModal';
 import { AmelinaLogo } from './components/common/AmelinaLogo';
+import { ThemeToggleButton } from './components/common/ThemeToggleButton';
+import { useTheme } from './services/themeService';
 import { initSupabase } from './lib/supabase';
 import { clearAllCache } from './lib/requestCache';
 import {
@@ -131,6 +133,7 @@ type AddingAccountStep =
   | 'head_login';
 
 export default function App() {
+  useTheme();
   const [role, setRole] = useState<UserRole | null>(PREVIEW_MODE ? 'teacher' : null);
   const [session, setSession] = useState<TeacherSession | null>(
     PREVIEW_MODE ? PREVIEW_TEACHER_SESSION : null
@@ -968,7 +971,7 @@ export default function App() {
   if (initializing) {
     return (
       <IPhoneFrame>
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-white dark:bg-[#1D0410]">
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-white dark:bg-[#0A0A0A]">
           <div className="animate-pulse mb-3">
             <AmelinaLogo size="lg" />
           </div>
@@ -984,7 +987,7 @@ export default function App() {
   }
 
   // App PIN Lock screen (shown BEFORE any account data is displayed or fetched)
-  if (!PREVIEW_MODE && !appUnlocked && lockedAccount) {
+  if (!PREVIEW_MODE && !appUnlocked && lockedAccount && addingAccount === null) {
     return (
       <IPhoneFrame>
         {!supabaseReady && (
@@ -997,6 +1000,7 @@ export default function App() {
           accounts={savedAccounts}
           onUnlocked={handleAppUnlocked}
           onSwitchAccount={handleSwitchLockedAccount}
+          onAddAccount={() => setAddingAccount('role_choice')}
           onForgotPin={handleForgotPinFromLock}
         />
         <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
@@ -1008,14 +1012,14 @@ export default function App() {
   if (!PREVIEW_MODE && addingAccount !== null) {
     return (
       <IPhoneFrame>
-        <div className="shrink-0 px-4 py-2.5 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-2">
+        <div className="shrink-0 px-4 py-2.5 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-800/60 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setAddingAccount(null)}
             className="min-h-[44px] px-2 -ml-2 rounded-xl hover:bg-white/10 text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to app</span>
+            <span>{!appUnlocked && lockedAccount ? 'Back to lock screen' : 'Back to app'}</span>
           </button>
           <span className="text-xs font-semibold text-neutral-300">
             Add account
@@ -1329,19 +1333,20 @@ export default function App() {
         schoolName={activeSession.schoolName}
         schoolTimezone={activeSession.schoolTimezone}
         rightAction={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <ThemeToggleButton variant="icon" />
             {schoolFunctions.announcements && (
               <button
                 type="button"
                 onClick={handleOpenTeacherNotifications}
                 aria-label="Notifications"
-                className="relative w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 transition-colors"
+                className="relative w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#1A1A1A] hover:bg-neutral-200 dark:hover:bg-[#262626] border border-neutral-200 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 transition-colors"
               >
                 <Bell className="w-4 h-4" />
                 {teacherHasUnreadToday && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#2A0719]"
+                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#1A1A1A]"
                   />
                 )}
               </button>
@@ -1390,6 +1395,8 @@ export default function App() {
             pin={activeSession.pin || getStoredSession()?.pin || ''}
             userName={activeSession.teacherName}
             schoolId={activeSession.schoolId}
+            schoolTimezone={activeSession.schoolTimezone}
+            assignedClassId={activeSession.classId}
             mode="tab"
             onUnreadChange={setTeacherChatUnread}
           />

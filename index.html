@@ -16,8 +16,20 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('amelina_theme_v1') === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute('content', '#0A0A0A');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-white text-[#1D0410] antialiased selection:bg-[#1D0410]/10">
+  <body class="bg-white dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white antialiased selection:bg-[#1D0410]/10 dark:selection:bg-white/15">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

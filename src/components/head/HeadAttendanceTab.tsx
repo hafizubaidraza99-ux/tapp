@@ -42,6 +42,7 @@ import {
   HeadLoadingState,
   ToastMessage,
 } from './HeadUI';
+import { getTodayDateString, isCutoffPassed } from '../../utils/dateUtils';
 
 interface HeadAttendanceTabProps {
   session: HeadSession;
@@ -266,17 +267,35 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
     return null;
   }, [settings, date]);
 
+  const effectiveTeachers = useMemo(() => {
+    const todayInSchoolTz = getTodayDateString(session.schoolTimezone);
+    const cutoffPassedToday = isCutoffPassed(
+      settings?.cutoff_time || '08:00',
+      session.schoolTimezone
+    ).passed;
+    const isPastOrAfterCutoff =
+      date < todayInSchoolTz || (date === todayInSchoolTz && cutoffPassedToday);
+    const keepNoReply = settings?.keep_no_reply !== false;
+
+    if (!isPastOrAfterCutoff) return teachers;
+    return teachers.map((t) =>
+      t.status === 'pending'
+        ? { ...t, status: (keepNoReply ? 'no_reply' : 'absent') as AttendanceStatus }
+        : t
+    );
+  }, [teachers, date, session.schoolTimezone, settings?.cutoff_time, settings?.keep_no_reply]);
+
   const counts = useMemo(() => {
-    const c = { all: teachers.length, present: 0, absent: 0, late: 0, no_reply: 0, pending: 0 };
-    for (const t of teachers) {
+    const c = { all: effectiveTeachers.length, present: 0, absent: 0, late: 0, no_reply: 0, pending: 0 };
+    for (const t of effectiveTeachers) {
       c[t.status] += 1;
     }
     return c;
-  }, [teachers]);
+  }, [effectiveTeachers]);
 
   const filteredTeachers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return teachers.filter((t) => {
+    return effectiveTeachers.filter((t) => {
       if (filterStatus !== 'all' && t.status !== filterStatus) return false;
       if (
         q &&
@@ -288,7 +307,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
       }
       return true;
     });
-  }, [teachers, filterStatus, search]);
+  }, [effectiveTeachers, filterStatus, search]);
 
   const handleChangeStatus = async (status: AttendanceStatus) => {
     if (!selectedTeacher || updatingStatus) return;
@@ -353,8 +372,8 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
           onClick={() => setViewMode('daily')}
           className={`min-h-[38px] rounded-xl text-xs font-bold border ${
             viewMode === 'daily'
-              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-              : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+              : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
           }`}
         >
           Daily View
@@ -364,8 +383,8 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
           onClick={() => setViewMode('week')}
           className={`min-h-[38px] rounded-xl text-xs font-bold border ${
             viewMode === 'week'
-              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-              : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+              ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+              : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
           }`}
         >
           Week View
@@ -394,7 +413,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
               type="button"
               onClick={() => setWeekStart((prev) => shiftDaysIso(prev, -7))}
               aria-label="Previous week"
-              className="w-10 h-10 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center"
+              className="w-10 h-10 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -405,7 +424,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
               type="button"
               onClick={() => setWeekStart((prev) => shiftDaysIso(prev, 7))}
               aria-label="Next week"
-              className="w-10 h-10 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center"
+              className="w-10 h-10 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 flex items-center justify-center"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -426,7 +445,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
               subtitle="Try navigating to another week."
             />
           ) : (
-            <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-x-auto p-3">
+            <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-x-auto p-3">
               <table className="w-full text-[11px] border-collapse">
                 <thead>
                   <tr className="text-neutral-500 border-b border-neutral-200 dark:border-neutral-800">
@@ -476,14 +495,14 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
               value={date}
               onChange={(e) => setDate(e.target.value || getTodayIso())}
               aria-label="Attendance date"
-              className="flex-1 min-h-[44px] h-11 px-3.5 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
+              className="flex-1 min-h-[44px] h-11 px-3.5 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700 text-xs font-semibold"
             />
             <button
               type="button"
               onClick={() => void loadAttendance(true)}
               disabled={loading || refreshing}
               aria-label="Refresh attendance"
-              className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] flex items-center justify-center shrink-0 disabled:opacity-50"
+              className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] flex items-center justify-center shrink-0 disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -513,8 +532,8 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                       onClick={() => setFilterStatus('all')}
                       className={`min-h-[34px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border ${
                         filterStatus === 'all'
-                          ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-                          : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+                          ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+                          : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
                       }`}
                     >
                       All ({counts.all})
@@ -526,8 +545,8 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                         onClick={() => setFilterStatus(opt.value)}
                         className={`min-h-[34px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border ${
                           filterStatus === opt.value
-                            ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-                            : 'bg-white dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+                            ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+                            : 'bg-white dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
                         }`}
                       >
                         {opt.label} ({counts[opt.value]})
@@ -544,7 +563,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Filter by teacher or class..."
-                        className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
+                        className="w-full min-h-[42px] h-10 pl-9 pr-9 rounded-xl bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white placeholder:text-neutral-400 border border-neutral-300 dark:border-neutral-700 text-xs"
                       />
                       {search && (
                         <button
@@ -579,7 +598,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                           key={teacher.id}
                           type="button"
                           onClick={() => setSelectedTeacher(teacher)}
-                          className="w-full p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 text-left shadow-sm active:scale-[0.99]"
+                          className="w-full p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 text-left shadow-sm active:scale-[0.99]"
                         >
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
@@ -613,7 +632,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                 {halfLeavesError && halfLeavesNotDeployed ? (
                   <HeadErrorState message={halfLeavesError} notDeployed />
                 ) : halfLeaves.length === 0 ? (
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-3 text-center">
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-3 text-center">
                     No half-leave requests.
                   </p>
                 ) : (
@@ -621,7 +640,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                     {halfLeaves.map((hl) => (
                       <div
                         key={hl.id}
-                        className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2"
+                        className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -687,7 +706,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                       {classes.map((cls) => (
                         <div
                           key={cls.class_id}
-                          className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 space-y-2 shadow-sm"
+                          className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 space-y-2 shadow-sm"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
@@ -723,7 +742,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                                 </p>
                                 <p className="text-[9px] text-amber-800 dark:text-amber-200">L</p>
                               </div>
-                              <div className="p-1.5 rounded-lg bg-neutral-100 dark:bg-[#1D0410]">
+                              <div className="p-1.5 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A]">
                                 <p className="text-xs font-bold text-neutral-700 dark:text-neutral-300 tabular-nums">
                                   {cls.unmarked_count}
                                 </p>
@@ -747,7 +766,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
       {/* Teacher Detail & Status Update Sheet */}
       {selectedTeacher && (
         <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-[#1D0410] dark:text-white truncate">
@@ -775,7 +794,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                 disabled={updatingStatus}
                 onClick={() => setSelectedTeacher(null)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -796,8 +815,8 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                       onClick={() => void handleChangeStatus(opt.value)}
                       className={`min-h-[44px] px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
                         isCurrent
-                          ? 'bg-[#1D0410] text-white border-[#1D0410] dark:bg-white dark:text-[#1D0410]'
-                          : 'bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white border-neutral-300 dark:border-neutral-700 hover:border-[#C9A227]'
+                          ? 'bg-[#1D0410] text-white border-[#1D0410] dark:border-[#262626] dark:bg-white dark:text-[#0A0A0A]'
+                          : 'bg-neutral-50 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white border-neutral-300 dark:border-neutral-700 hover:border-[#C9A227]'
                       }`}
                     >
                       {opt.label}

@@ -27,7 +27,16 @@ import {
   decidePeriodTransfer,
   cancelPeriodTransfer,
 } from '../../services/teacherService';
-import { formatVacationDate } from '../../utils/dateUtils';
+import {
+  getTeacherDefaultTimetable,
+  DefaultPeriodItem,
+} from '../../services/timetableService';
+import {
+  formatFriendlyDate,
+  formatVacationDate,
+  getDayOfWeekInTimezone,
+  getTodayDateString,
+} from '../../utils/dateUtils';
 
 const TRANSFER_RPC_TIMEOUT_MS = 10000;
 
@@ -52,12 +61,77 @@ function withRpcTimeout<T>(promise: Promise<T>, rpcName: string, timeoutMs = TRA
 interface PeriodTransferModalProps {
   teacherId: string;
   pin: string;
+  schoolId?: string;
   schoolTimezone?: string;
+  workingDays?: string;
+  vacationStart?: string | null;
+  vacationEnd?: string | null;
+  vacationMessage?: string | null;
+  vacationAttendanceRequired?: boolean;
   onRequestsUpdated?: (
     incoming: IncomingTransferRequest[],
     outgoing: OutgoingTransferRequest[]
   ) => void;
   onClose: () => void;
+}
+
+const DAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_INDEX_MAP: Record<string, number> = {
+  sun: 0,
+  sunday: 0,
+  mon: 1,
+  monday: 1,
+  tue: 2,
+  tues: 2,
+  tuesday: 2,
+  wed: 3,
+  wednesday: 3,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
+  fri: 5,
+  friday: 5,
+  sat: 6,
+  saturday: 6,
+};
+
+function parseWorkingDayIndexes(workingDays?: string): Set<number> {
+  const raw = String(workingDays || 'Mon-Fri').trim().toLowerCase();
+  if (!raw || raw.includes('all') || raw === 'daily') {
+    return new Set([0, 1, 2, 3, 4, 5, 6]);
+  }
+  const result = new Set<number>();
+  const parts = raw.split(/[,;/]+/).map((s) => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    const range = part.split(/\s*[-–to]+\s*/).map((s) => s.trim()).filter(Boolean);
+    if (range.length === 2 && DAY_INDEX_MAP[range[0]] !== undefined && DAY_INDEX_MAP[range[1]] !== undefined) {
+      let cur = DAY_INDEX_MAP[range[0]];
+      const end = DAY_INDEX_MAP[range[1]];
+      for (let i = 0; i < 7; i++) {
+        result.add(cur);
+        if (cur === end) break;
+        cur = (cur + 1) % 7;
+      }
+    } else if (DAY_INDEX_MAP[part] !== undefined) {
+      result.add(DAY_INDEX_MAP[part]);
+    }
+  }
+  if (result.size === 0) {
+    return new Set([1, 2, 3, 4, 5]);
+  }
+  return result;
+}
+
+function addDaysToIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getIsoDayOfWeek(isoDate: string): number {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
 }
 
 function getTransferStatusBadge(status: TransferRequestStatus): {
@@ -105,11 +179,19 @@ function getTransferStatusBadge(status: TransferRequestStatus): {
 export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
   teacherId,
   pin,
+  schoolId = '',
   schoolTimezone = 'UTC',
+  workingDays,
+  vacationStart,
+  vacationEnd,
+  vacationMessage,
+  vacationAttendanceRequired,
   onRequestsUpdated,
   onClose,
 }) => {
   const [periods, setPeriods] = useState<TransferPeriodItem[]>([]);
+  const [nextDayPeriods, setNextDayPeriods] = useState<DefaultPeriodItem[]>([]);
+  const [nextWorkingDate, setNextWorkingDate] = useState<string>('');
   const [teachers, setTeachers] = useState<TransferTeacherOption[]>([]);
   const [incoming, setIncoming] = useState<IncomingTransferRequest[]>([]);
   const [outgoing, setOutgoing] = useState<OutgoingTransferRequest[]>([]);
@@ -185,6 +267,42 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
         if (periodsSettled.status === 'fulfilled') {
           if (periodsSettled.value.ok) {
             setPeriods(periodsSettled.value.periods);
+            if (periodsSettled.value.periods.length === 0) {
+              const workingSet = parseWorkingDayIndexes(workingDays);
+              const todayStr = getTodayDateString(schoolTimezone);
+              const vacS = vacationStart ? String(vacationStart).slice(0, 10) : '';
+              const vacE = vacationEnd ? String(vacationEnd).slice(0, 10) : '';
+              let candidate = '';
+              for (let offset = 1; offset <= 14; offset++) {
+                const d = addDaysToIso(todayStr, offset);
+                const dow = getIsoDayOfWeek(d);
+                const inVac = Boolean(vacS && vacE && d >= vacS && d <= vacE);
+                if (workingSet.has(dow) && !inVac) {
+                  candidate = d;
+                  break;
+                }
+              }
+              setNextWorkingDate(candidate);
+              void getTeacherDefaultTimetable({
+                schoolId,
+                teacherId,
+                timezone: schoolTimezone,
+              })
+                .then((defRes) => {
+                  if (!mountedRef.current) return;
+                  if (!defRes.error && defRes.periods.length > 0) {
+                    setNextDayPeriods(defRes.periods);
+                  } else {
+                    setNextDayPeriods([]);
+                  }
+                })
+                .catch(() => {
+                  if (mountedRef.current) setNextDayPeriods([]);
+                });
+            } else {
+              setNextDayPeriods([]);
+              setNextWorkingDate('');
+            }
           } else {
             setPeriods([]);
             setPeriodsError(
@@ -417,9 +535,9 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#1D0410] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full sm:max-w-[420px] h-full sm:h-[840px] bg-white dark:bg-[#0A0A0A] sm:rounded-3xl border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="shrink-0 px-4 py-3 bg-[#1D0410] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-4 py-3 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -448,13 +566,13 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-6 bg-white dark:bg-[#1D0410]">
+        <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-6 bg-white dark:bg-[#0A0A0A]">
           {notice && (
             <div
               className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
                 notice.type === 'success'
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
-                  : 'bg-white dark:bg-[#2A0719] border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200'
+                  : 'bg-white dark:bg-[#1A1A1A] border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200'
               }`}
             >
               {notice.type === 'success' ? (
@@ -482,7 +600,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                 </h3>
 
                 {periodsError ? (
-                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
                     <div className="flex items-start gap-2 min-w-0">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                       <span>{periodsError}</span>
@@ -490,23 +608,81 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void loadAll(true)}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
                     >
                       Retry
                     </button>
                   </div>
-                ) : periods.length === 0 ? (
-                  <div className="py-6 px-4 text-center rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
-                    <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                      No periods available to transfer today.
-                    </p>
-                  </div>
-                ) : (
+                ) : periods.length === 0 ? (() => {
+                  const workingSet = parseWorkingDayIndexes(workingDays);
+                  const todayStr = getTodayDateString(schoolTimezone);
+                  const todayDow = getDayOfWeekInTimezone(schoolTimezone);
+                  const isWorkingToday = workingSet.has(todayDow);
+                  const vacS = vacationStart ? String(vacationStart).slice(0, 10) : '';
+                  const vacE = vacationEnd ? String(vacationEnd).slice(0, 10) : '';
+                  const isVacationToday = Boolean(
+                    vacS && vacE && todayStr >= vacS && todayStr <= vacE
+                  );
+                  const reasonText = isVacationToday
+                    ? vacationAttendanceRequired
+                      ? vacationMessage || 'Today is a special school event day with no regular timetable periods.'
+                      : vacationMessage || 'School is on vacation today, so there are no periods to transfer.'
+                    : !isWorkingToday
+                      ? `Today (${DAY_NAMES_SHORT[todayDow]}) is not one of your working days${workingDays ? ` (${workingDays})` : ''}.`
+                      : 'No transferable periods left today. Your scheduled periods may have ended or none are assigned today.';
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="py-5 px-4 text-center rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 space-y-1.5">
+                        <p className="text-xs font-bold text-[#1D0410] dark:text-white">
+                          No periods available to transfer today
+                        </p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                          {reasonText}
+                        </p>
+                      </div>
+
+                      {nextDayPeriods.length > 0 && (
+                        <div className="p-3.5 rounded-2xl bg-neutral-50 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 space-y-2">
+                          <div className="space-y-0.5">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#C9A227]">
+                              Next Working Day Schedule
+                              {nextWorkingDate ? ` · ${formatFriendlyDate(nextWorkingDate, schoolTimezone)}` : ''}
+                            </p>
+                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                              Preview only — transfers become available once the school day starts.
+                            </p>
+                          </div>
+                          <div className="space-y-1.5">
+                            {nextDayPeriods.map((np) => (
+                              <div
+                                key={`next-${np.id}`}
+                                className="px-3 py-2 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-[#1D0410] dark:text-white truncate">
+                                    P{np.periodNumber} · {np.subjectName}
+                                  </p>
+                                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                                    {np.className}
+                                  </p>
+                                </div>
+                                <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
+                                  {np.startTime}–{np.endTime}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })() : (
                   <div className="space-y-2.5">
                     {periods.map((period) => (
                       <div
                         key={period.daily_timetable_id}
-                        className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3"
+                        className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug truncate">
@@ -525,7 +701,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                         <button
                           type="button"
                           onClick={() => openTransferPicker(period)}
-                          className="min-h-[44px] px-3.5 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-[0.98]"
+                          className="min-h-[44px] px-3.5 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-[0.98]"
                         >
                           <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                           <span>Transfer</span>
@@ -550,7 +726,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                 </div>
 
                 {requestsError ? (
-                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
                     <div className="flex items-start gap-2 min-w-0">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                       <span>{requestsError}</span>
@@ -558,13 +734,13 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void loadAll(true)}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
                     >
                       Retry
                     </button>
                   </div>
                 ) : pendingIncoming.length === 0 ? (
-                  <div className="py-6 px-4 text-center rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
+                  <div className="py-6 px-4 text-center rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800">
                     <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                       No pending transfer requests for you.
                     </p>
@@ -574,7 +750,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                     {pendingIncoming.map((req) => (
                       <div
                         key={req.id}
-                        className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-3"
+                        className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-3"
                       >
                         <div className="min-w-0">
                           <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
@@ -595,7 +771,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                               setDecisionError(null);
                               setConfirmDecision({ request: req, accept: false });
                             }}
-                            className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#1D0410] hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-neutral-300 dark:border-neutral-700 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                            className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#0A0A0A] hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-neutral-300 dark:border-neutral-700 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                           >
                             <X className="w-4 h-4 shrink-0" />
                             <span>Decline</span>
@@ -606,7 +782,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                               setDecisionError(null);
                               setConfirmDecision({ request: req, accept: true });
                             }}
-                            className="min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                            className="min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
                           >
                             <Check className="w-4 h-4 shrink-0" />
                             <span>Accept</span>
@@ -625,7 +801,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                 </h3>
 
                 {requestsError ? (
-                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
                     <div className="flex items-start gap-2 min-w-0">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                       <span>{requestsError}</span>
@@ -633,13 +809,13 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void loadAll(true)}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                      className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
                     >
                       Retry
                     </button>
                   </div>
                 ) : outgoing.length === 0 ? (
-                  <div className="py-6 px-4 text-center rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800">
+                  <div className="py-6 px-4 text-center rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800">
                     <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                       You have not sent any transfer requests yet.
                     </p>
@@ -652,7 +828,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                       return (
                         <div
                           key={req.id}
-                          className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2.5"
+                          className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm space-y-2.5"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
@@ -680,7 +856,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                               type="button"
                               disabled={Boolean(cancellingId)}
                               onClick={() => void handleCancelRequest(req)}
-                              className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#1D0410] hover:bg-neutral-100 dark:hover:bg-[#1D0410]/80 border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold flex items-center justify-center transition-colors disabled:opacity-50"
+                              className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#0A0A0A] hover:bg-neutral-100 dark:hover:bg-[#262626] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold flex items-center justify-center transition-colors disabled:opacity-50"
                             >
                               {isCancelling ? 'Cancelling...' : 'Cancel'}
                             </button>
@@ -699,7 +875,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
       {/* Choose Teacher Sheet */}
       {transferPeriod && (
         <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto mb-3 sm:hidden shrink-0" />
 
             <div className="flex items-start justify-between gap-3 mb-3 shrink-0">
@@ -726,7 +902,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                   setTransferError(null);
                 }}
                 aria-label="Close"
-                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1D0410] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -734,7 +910,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
 
             <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
               {teachersError ? (
-                <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   <span>{teachersError}</span>
                 </div>
@@ -755,8 +931,8 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                       }}
                       className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
                         isSelected
-                          ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border-[#FFFFFF] shadow-sm'
-                          : 'bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800'
+                          ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border-[#FFFFFF] shadow-sm'
+                          : 'bg-neutral-50 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800'
                       }`}
                     >
                       <span className="text-sm font-semibold truncate">{teacher.name}</span>
@@ -768,7 +944,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
             </div>
 
             {transferError && (
-              <div className="mt-3 p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-200 flex items-start gap-2 shrink-0">
+              <div className="mt-3 p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-200 flex items-start gap-2 shrink-0">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{transferError}</span>
               </div>
@@ -783,7 +959,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                   setTransferPeriod(null);
                   setTransferError(null);
                 }}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -791,7 +967,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                 type="button"
                 disabled={!selectedTeacherId || sendingRequest}
                 onClick={() => void handleSendTransfer()}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5 shrink-0" />
                 <span>{sendingRequest ? 'Sending...' : 'Send request'}</span>
@@ -804,7 +980,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
       {/* In-App Accept / Decline Confirmation Modal */}
       {confirmDecision && (
         <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
 
             <div className="space-y-1.5">
@@ -827,7 +1003,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
             </div>
 
             {decisionError && (
-              <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <div className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{decisionError}</span>
               </div>
@@ -842,7 +1018,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                   setConfirmDecision(null);
                   setDecisionError(null);
                 }}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>

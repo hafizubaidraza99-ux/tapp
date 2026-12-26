@@ -1212,21 +1212,23 @@ export async function getChatContacts(
       if (role === 'head' && isUnknownActionError(error)) {
         return { success: false, contacts: [], error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
       }
+      const msg = extractChatErrorMessage(error);
       return {
         success: false,
         contacts: [],
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not load contacts. Please try again.',
+          : msg || 'Could not load contacts. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
     if (row && (row.success === false || row.ok === false)) {
+      const msg = extractChatErrorMessage(row);
       return {
         success: false,
         contacts: [],
-        error: 'Could not load contacts. Please try again.',
+        error: msg || 'Could not load contacts. Please try again.',
       };
     }
 
@@ -1423,17 +1425,19 @@ export async function startTeacherHeadChat(
     });
 
     if (error) {
+      const msg = extractChatErrorMessage(error);
       return {
         success: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not open this chat. Please try again.',
+          : msg || 'Could not open this chat. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
     if (!isRpcSuccess(row)) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
+      const msg = extractChatErrorMessage(row);
+      return { success: false, error: msg || 'Could not open this chat. Please try again.' };
     }
 
     const conversation = mapStartConversation(row!, 'Principal Office', 'head');
@@ -1474,17 +1478,19 @@ export async function startTeacherParentChat(
     });
 
     if (error) {
+      const msg = extractChatErrorMessage(error);
       return {
         success: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not open this chat. Please try again.',
+          : msg || 'Could not open this chat. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
     if (!isRpcSuccess(row)) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
+      const msg = extractChatErrorMessage(row);
+      return { success: false, error: msg || 'Could not open this chat. Please try again.' };
     }
 
     const conversation = mapStartConversation(row!, parentName || 'Parent', 'direct');
@@ -1525,17 +1531,19 @@ export async function startParentTeacherChat(
     });
 
     if (error) {
+      const msg = extractChatErrorMessage(error);
       return {
         success: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not open this chat. Please try again.',
+          : msg || 'Could not open this chat. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
     if (!isRpcSuccess(row)) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
+      const msg = extractChatErrorMessage(row);
+      return { success: false, error: msg || 'Could not open this chat. Please try again.' };
     }
 
     const conversation = mapStartConversation(row!, teacherName || 'Teacher', 'direct');
@@ -1553,6 +1561,27 @@ export async function startParentTeacherChat(
         : 'Could not open this chat. Please try again.',
     };
   }
+}
+
+function extractChatErrorMessage(source: any): string {
+  if (!source) return '';
+  if (typeof source === 'string') return source.trim();
+  if (typeof source !== 'object') return '';
+  const candidates = [
+    source.message,
+    source.error,
+    source.details,
+    source.detail,
+    source.hint,
+    source.reason,
+    source.msg,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim() && c.trim() !== CONNECTION_ERROR_MESSAGE) {
+      return c.trim();
+    }
+  }
+  return '';
 }
 
 /**
@@ -1577,21 +1606,23 @@ export async function getTeacherTeachingClasses(
     });
 
     if (error) {
+      const msg = extractChatErrorMessage(error);
       return {
         success: false,
         classes: [],
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not load your classes. Please try again.',
+          : msg || 'Could not load your classes. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
     if (row && (row.success === false || row.ok === false)) {
+      const msg = extractChatErrorMessage(row);
       return {
         success: false,
         classes: [],
-        error: 'Could not load your classes. Please try again.',
+        error: msg || 'Could not load your classes. Please try again.',
       };
     }
 
@@ -1668,19 +1699,21 @@ export async function createClassGroup(
     });
 
     if (error) {
+      const msg = extractChatErrorMessage(error);
       return {
         success: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not create the group. Please try again.',
+          : msg || 'Could not create the group. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
     if (!isRpcSuccess(row)) {
+      const msg = extractChatErrorMessage(row);
       return {
         success: false,
-        error: 'Could not create the group. Please try again.',
+        error: msg || 'Could not create the group. Please try again.',
       };
     }
 

@@ -40,12 +40,16 @@ import {
   getMyLeaveApplications,
   peekParentChildAttendanceCache,
   peekParentChildFeesCache,
+  saveParentSession,
+  saveRememberedParent,
 } from '../../services/parentService';
+import { getSchoolDetails } from '../../services/schoolService';
 import { getChats, getTotalUnreadCount } from '../../services/chatService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
 import { AmelinaLogo } from '../common/AmelinaLogo';
 import { NotificationsModal } from '../common/NotificationsModal';
 import { AccountAvatarButton } from '../common/AccountAvatarButton';
+import { ThemeToggleButton } from '../common/ThemeToggleButton';
 import { ApplyLeaveModal } from './ApplyLeaveModal';
 import { ParentTabBar } from './ParentTabBar';
 import { ChatScreen } from '../chat/ChatScreen';
@@ -193,9 +197,15 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   onSignOut,
   onAddAnotherChild,
 }) => {
+  const isGenericSchoolName = (val?: string | null): boolean => {
+    const clean = String(val || '').trim().toLowerCase();
+    return !clean || clean === 'school';
+  };
   const [children, setChildren] = useState<ParentChild[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-  const [schoolName, setSchoolName] = useState<string>(session.school_name || 'School');
+  const [schoolName, setSchoolName] = useState<string>(
+    !isGenericSchoolName(session.school_name) ? session.school_name : 'School'
+  );
   const [loadingChildren, setLoadingChildren] = useState<boolean>(true);
   const [childrenError, setChildrenError] = useState<string | null>(null);
 
@@ -359,11 +369,41 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     [session, schoolFunctions.announcements, schoolFunctions.fees]
   );
 
+  const applyResolvedSchoolName = useCallback(
+    (candidate?: string | null) => {
+      const trimmed = String(candidate || '').trim();
+      if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      setSchoolName((prev) => (prev === trimmed ? prev : trimmed));
+      try {
+        if (session.school_name !== trimmed) {
+          saveParentSession({ ...session, school_name: trimmed });
+          saveRememberedParent({
+            parent_id: session.parent_id,
+            phone: session.phone || '',
+            school_id: session.school_id,
+            school_name: trimmed,
+          });
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [session]
+  );
+
   const loadChildren = useCallback(async () => {
     setLoadingChildren(true);
     setChildrenError(null);
     try {
-      const res = await getMyChildren(session.parent_id, session.pin);
+      const [res, schoolRes] = await Promise.all([
+        getMyChildren(session.parent_id, session.pin),
+        session.school_id
+          ? getSchoolDetails(session.school_id).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (schoolRes?.school?.name) {
+        applyResolvedSchoolName(schoolRes.school.name);
+      }
       if (res.error) {
         setChildrenError(res.error);
         setChildren([]);
@@ -372,7 +412,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         setChildren(res.children);
         childrenRef.current = res.children;
         if (res.schoolName) {
-          setSchoolName(res.schoolName);
+          applyResolvedSchoolName(res.schoolName);
         }
         setSelectedStudentId((prev) =>
           prev && res.children.some((c) => c.student_id === prev)
@@ -388,7 +428,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     } finally {
       setLoadingChildren(false);
     }
-  }, [session.parent_id, session.pin, loadFeeNotifications]);
+  }, [session.parent_id, session.pin, session.school_id, loadFeeNotifications, applyResolvedSchoolName]);
 
   const loadAttendance = useCallback(
     async (studentId: string) => {
@@ -514,7 +554,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       return;
     }
     try {
-      const report = await getParentMonthlyReport(session.parent_id, session.pin);
+      const currentMonth = getDeviceTodayDateString().slice(0, 7);
+      const report = await getParentMonthlyReport(session.parent_id, session.pin, currentMonth);
       setMonthlyReport(report);
     } catch {
       // Silent fallback: hide Monthly Report card if call fails
@@ -607,11 +648,87 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     children.find((c) => c.student_id === selectedStudentId) || children[0] || null;
 
   const deviceToday = getDeviceTodayDateString();
+  const currentMonthStr = deviceToday.slice(0, 7);
   const newestRow = attendanceRecords[0] || null;
   const isMarkedToday = Boolean(newestRow && newestRow.date === deviceToday);
 
-  const newestChallan = feeChallans[0] || null;
-  const olderChallans = feeChallans.slice(1);
+  // Also opportunistically resolve school name from any fee challan if header is still generic
+  const challanSchoolName =
+    feeChallans.find((c) => c.school_name && c.school_name.trim().toLowerCase() !== 'school')?.school_name ||
+    allChildFeeChallans.find((c) => c.school_name && c.school_name.trim().toLowerCase() !== 'school')?.school_name ||
+    '';
+  useEffect(() => {
+    if (challanSchoolName && isGenericSchoolName(schoolName)) {
+      applyResolvedSchoolName(challanSchoolName);
+    }
+  }, [challanSchoolName, schoolName, applyResolvedSchoolName]);
+
+  // Prioritize current month's challan first, then fall back to most recent challan
+  const currentMonthChallan =
+    feeChallans.find((c) => String(c.month || '').slice(0, 7) === currentMonthStr) || null;
+  const newestChallan = currentMonthChallan || feeChallans[0] || null;
+  const olderChallans = newestChallan
+    ? feeChallans.filter((c) => c.challan_id !== newestChallan.challan_id)
+    : [];
+
+  // Default Monthly Report to current month (e.g. December 2026) even if backend RPC returns previous month
+  const effectiveMonthlyReport: ParentMonthlyReport = (() => {
+    if (monthlyReport.month === currentMonthStr && monthlyReport.children.length > 0) {
+      return monthlyReport;
+    }
+    if (children.length === 0) {
+      return monthlyReport;
+    }
+    const builtChildren = children.map((child) => {
+      const isSelected = selectedChild?.student_id === child.student_id;
+      const monthAtt = isSelected
+        ? attendanceRecords.filter((r) => String(r.date || '').slice(0, 7) === currentMonthStr)
+        : [];
+      let presentDays = 0;
+      let absentDays = 0;
+      let lateDays = 0;
+      for (const r of monthAtt) {
+        if (r.status === 'present') presentDays += 1;
+        else if (r.status === 'absent') absentDays += 1;
+        else if (r.status === 'late') lateDays += 1;
+      }
+      const childChallan =
+        (isSelected
+          ? feeChallans.find((c) => String(c.month || '').slice(0, 7) === currentMonthStr)
+          : null) ||
+        allChildFeeChallans.find(
+          (c) =>
+            c.student_name === child.student_name &&
+            String(c.month || '').slice(0, 7) === currentMonthStr
+        ) ||
+        null;
+      const feeStatus =
+        childChallan?.status === 'paid' ||
+        childChallan?.status === 'pending' ||
+        childChallan?.status === 'parent_done'
+          ? childChallan.status
+          : null;
+      return {
+        student_id: child.student_id,
+        student_name: child.student_name,
+        class_name: child.class_name || '',
+        month: currentMonthStr,
+        present_days: presentDays,
+        absent_days: absentDays,
+        late_days: lateDays,
+        fee_status: feeStatus,
+        fee_amount: childChallan?.amount ?? null,
+        remark: null,
+      };
+    });
+    return { month: currentMonthStr, children: builtChildren };
+  })();
+  const previousMonthReport =
+    monthlyReport.month &&
+    monthlyReport.month !== currentMonthStr &&
+    monthlyReport.children.length > 0
+      ? monthlyReport
+      : null;
 
   const handleRefresh = () => {
     void loadAnnouncements();
@@ -717,7 +834,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             onClick={handleRefresh}
             disabled={loadingAttendance || loadingFees}
             aria-label="Refresh"
-            className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
+            className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#262626] transition-colors shrink-0"
           >
             <RefreshCw
               className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
@@ -737,7 +854,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               onClick={handleRefresh}
               disabled={loadingAttendance || loadingFees}
               aria-label="Refresh"
-              className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors shrink-0"
+              className="w-11 h-11 rounded-full bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#262626] transition-colors shrink-0"
             >
               <RefreshCw
                 className={`w-4 h-4 ${loadingAttendance || loadingFees ? 'animate-spin' : ''}`}
@@ -755,8 +872,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                   onClick={() => handleSelectChild(child.student_id)}
                   className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-left transition-colors whitespace-nowrap ${
                     isSelected
-                      ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border border-[#FFFFFF] shadow-sm'
-                      : 'bg-neutral-100 dark:bg-[#2A0719] text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
+                      ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
+                      : 'bg-neutral-100 dark:bg-[#1A1A1A] text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600'
                   }`}
                 >
                   <span>{child.student_name}</span>
@@ -781,9 +898,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   );
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1D0410]">
+    <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#0A0A0A]">
       {/* Parent Header */}
-      <div className="shrink-0 px-4 pt-3 pb-2.5 bg-white/95 dark:bg-[#1D0410]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800">
+      <div className="shrink-0 px-4 pt-3 pb-2.5 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <AmelinaLogo size="sm" />
@@ -798,18 +915,19 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <ThemeToggleButton variant="icon" />
             {schoolFunctions.announcements && (
               <button
                 type="button"
                 onClick={handleOpenNotifications}
                 aria-label="Notifications"
-                className="relative w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#2A0719] hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 border border-neutral-200 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 transition-colors"
+                className="relative w-11 h-11 rounded-xl bg-neutral-100 dark:bg-[#1A1A1A] hover:bg-neutral-200 dark:hover:bg-[#262626] border border-neutral-200 dark:border-neutral-700 text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 transition-colors"
               >
                 <Bell className="w-4 h-4" />
                 {hasUnreadToday && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#2A0719]"
+                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#1A1A1A]"
                   />
                 )}
               </button>
@@ -850,7 +968,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           </div>
         ) : children.length === 0 ? (
           <div className="flex-1 p-5 pb-8 overflow-y-auto">
-            <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+            <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
               <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
               <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                 No children are linked to your account yet.
@@ -870,7 +988,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       ) : activeTab === 'profile' ? (
         <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
           {/* Account Summary Card */}
-          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1">
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
               Parent Account
             </p>
@@ -885,7 +1003,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
           </div>
 
           {childrenError && (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+            <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{childrenError}</span>
             </div>
@@ -905,14 +1023,14 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 Loading your children...
               </div>
             ) : children.length === 0 ? (
-              <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+              <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
                 <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                 <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                   No children are linked to your account yet.
                 </p>
               </div>
             ) : (
-              <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+              <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
                 {children.map((child) => {
                   const isSelected = selectedChild?.student_id === child.student_id;
                   return (
@@ -920,7 +1038,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                       key={child.student_id}
                       type="button"
                       onClick={() => handleSelectChild(child.student_id)}
-                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#1D0410]/40 transition-colors"
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
@@ -933,7 +1051,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                         </p>
                       </div>
                       {isSelected && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-[11px] font-semibold shrink-0">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-[11px] font-semibold shrink-0">
                           <Check className="w-3 h-3" />
                           Selected
                         </span>
@@ -943,6 +1061,14 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 })}
               </div>
             )}
+          </div>
+
+          {/* Appearance / Dark Mode */}
+          <div className="space-y-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+              Appearance
+            </span>
+            <ThemeToggleButton variant="row" />
           </div>
 
           {/* Security / App PIN */}
@@ -959,9 +1085,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowPinModal(true)}
-              className="w-full min-h-[60px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 transition-colors ios-active"
+              className="w-full min-h-[60px] p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors ios-active"
             >
-              <div className="w-10 h-10 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
                 <KeyRound className="w-5 h-5" />
               </div>
               <div className="flex-1 min-w-0">
@@ -990,7 +1116,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             <button
               type="button"
               onClick={onAddAnotherChild}
-              className="w-full min-h-[48px] px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+              className="w-full min-h-[48px] px-4 rounded-2xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
               <span>Add another child</span>
@@ -1000,7 +1126,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenAccounts}
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 text-[#1D0410] dark:text-white border border-neutral-200 dark:border-neutral-700 font-semibold text-sm flex items-center justify-between gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] text-[#1D0410] dark:text-white border border-neutral-200 dark:border-neutral-700 font-semibold text-sm flex items-center justify-between gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
               >
                 <span className="flex items-center gap-2">
                   <ArrowLeftRight className="w-4 h-4 text-[#C9A227] shrink-0" />
@@ -1014,7 +1140,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               type="button"
               onClick={handleSignOutClick}
               disabled={signingOut}
-              className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 ios-active"
+              className="w-full min-h-[48px] px-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 ios-active"
             >
               <LogOut className="w-4 h-4 shrink-0" />
               <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
@@ -1036,7 +1162,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       ) : activeTab === 'fees' && schoolFunctions.fees ? (
         <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
           {childrenError && (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+            <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{childrenError}</span>
             </div>
@@ -1051,7 +1177,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               {renderChildSelector()}
 
               {children.length === 0 && !childrenError && (
-                <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
                   <Receipt className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                   <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                     No children are linked to your account yet.
@@ -1063,7 +1189,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 <>
                   {/* Fee Loading Error */}
                   {feesError && !loadingFees && (
-                    <div className="p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3 shadow-sm">
+                    <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3 shadow-sm">
                       <div className="flex items-start gap-2 min-w-0">
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                         <span>{feesError}</span>
@@ -1071,7 +1197,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => loadFees(selectedChild.student_id)}
-                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0 whitespace-nowrap"
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0 whitespace-nowrap"
                       >
                         Retry
                       </button>
@@ -1085,7 +1211,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                   )}
 
                   {!loadingFees && !feesError && feeChallans.length === 0 && (
-                    <div className="text-center py-10 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <div className="text-center py-10 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
                       <Receipt className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                       <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                         No fee slips yet for {selectedChild.student_name}.
@@ -1102,9 +1228,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
                     return (
                     <div className="space-y-3">
-                      <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
+                      <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm overflow-hidden">
                         {newestChallan.status === 'pending' && (
-                          <div className="px-4 py-2.5 bg-[#1D0410] text-white border-b border-neutral-200/20 flex items-center gap-2">
+                          <div className="px-4 py-2.5 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-200/20 flex items-center gap-2">
                             <Receipt className="w-4 h-4 text-[#C9A227] shrink-0" />
                             <p className="text-xs font-semibold leading-snug">
                               {pendingBannerName
@@ -1243,7 +1369,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                                   setFeeDoneError(null);
                                   setConfirmingChallan(newestChallan);
                                 }}
-                                className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
+                                className="w-full min-h-[48px] px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] ios-active"
                               >
                                 <Check className="w-4 h-4 shrink-0" />
                                 <span>Done — I have paid</span>
@@ -1278,7 +1404,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                           <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
                             Previous fee slips
                           </h3>
-                          <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                          <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
                             {olderChallans.map((challan) => {
                               const rowHasSections =
                                 Array.isArray(challan.sections) && challan.sections.length > 0;
@@ -1358,7 +1484,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                                         setFeeDoneError(null);
                                         setConfirmingChallan(challan);
                                       }}
-                                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
+                                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
                                     >
                                       <Check className="w-3.5 h-3.5 shrink-0" />
                                       <span>Done — I have paid</span>
@@ -1382,7 +1508,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         /* Home Tab: Child selector, Today / Past days, Monthly Report, Announcements */
         <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">
           {childrenError && (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+            <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{childrenError}</span>
             </div>
@@ -1397,7 +1523,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               {renderChildSelector()}
 
               {children.length === 0 && !childrenError && (
-                <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
                   <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                   <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                     No children are linked to your account yet.
@@ -1417,7 +1543,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                     {todayAnnouncements.map((item) => (
                       <div
                         key={item.id}
-                        className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                        className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-1.5"
                       >
                         <div className="flex items-start justify-between gap-3">
                           {item.title && (
@@ -1443,9 +1569,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               )}
 
               {showNotifCard && (
-                <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm p-4 space-y-3">
+                <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm p-4 space-y-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
                       <Bell className="w-4 h-4" />
                     </div>
                     <p className="text-sm font-semibold text-[#1D0410] dark:text-white leading-snug">
@@ -1456,7 +1582,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                     type="button"
                     onClick={handleAllowNotifications}
                     disabled={requestingNotif}
-                    className="w-full min-h-[44px] h-11 px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
+                    className="w-full min-h-[44px] h-11 px-4 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
                   >
                     {requestingNotif ? 'Allowing...' : 'Allow notifications'}
                   </button>
@@ -1466,19 +1592,19 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               {selectedChild && (
                 <>
                 {/* Monthly Report Card */}
-                {schoolFunctions.monthly_report && monthlyReport.children.length > 0 && (
-                  <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm overflow-hidden">
+                {schoolFunctions.monthly_report && effectiveMonthlyReport.children.length > 0 && (
+                  <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm overflow-hidden">
                     <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
                       <FileText className="w-4 h-4 text-[#C9A227] shrink-0" />
                       <h3 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
-                        {monthlyReport.month
-                          ? `Monthly Report — ${formatFeeMonth(monthlyReport.month)}`
+                        {effectiveMonthlyReport.month
+                          ? `Monthly Report — ${formatFeeMonth(effectiveMonthlyReport.month)}`
                           : 'Monthly Report'}
                       </h3>
                     </div>
 
                     <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                      {monthlyReport.children.map((child) => {
+                      {effectiveMonthlyReport.children.map((child) => {
                         const formattedAmount = formatFeeAmount(child.fee_amount);
                         return (
                           <div key={child.student_id} className="px-4 py-3 space-y-1">
@@ -1533,6 +1659,20 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                         );
                       })}
                     </div>
+
+                    {previousMonthReport && (
+                      <div className="px-4 py-2.5 bg-neutral-50 dark:bg-[#111111] border-t border-neutral-200 dark:border-neutral-800 space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                          Previous Month — {formatFeeMonth(previousMonthReport.month)}
+                        </p>
+                        {previousMonthReport.children.map((prevChild) => (
+                          <p key={`prev-${prevChild.student_id}`} className="text-[11px] text-neutral-600 dark:text-neutral-300">
+                            <span className="font-semibold">{prevChild.student_name}:</span> P {prevChild.present_days} · A {prevChild.absent_days} · L {prevChild.late_days}
+                            {prevChild.remark ? ` — “${prevChild.remark}”` : ''}
+                          </p>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1549,7 +1689,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                       {todayAnnouncements.map((item) => (
                         <div
                           key={item.id}
-                          className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                          className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-1.5"
                         >
                           <div className="flex items-start justify-between gap-3">
                             {item.title && (
@@ -1575,14 +1715,14 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 )}
 
                 {attendanceError && (
-                  <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                     <span>{attendanceError}</span>
                   </div>
                 )}
 
                 {/* Today Card */}
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-2">
+                <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                       Today
@@ -1645,14 +1785,14 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                       Loading attendance...
                     </div>
                   ) : attendanceRecords.length === 0 ? (
-                    <div className="text-center py-8 px-4 bg-white dark:bg-[#2A0719] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                    <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
                       <Calendar className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                       <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                         No attendance has been marked for your child yet.
                       </p>
                     </div>
                   ) : (
-                    <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                    <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
                       {attendanceRecords.map((row) => {
                         const meta = getStatusMeta(row.status);
                         return (
@@ -1693,7 +1833,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       {/* In-App Fee Done Confirmation Modal */}
       {confirmingChallan && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] space-y-4">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
 
             <div className="space-y-1.5">
@@ -1714,7 +1854,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             </div>
 
             {feeDoneError && (
-              <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+              <div className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{feeDoneError}</span>
               </div>
@@ -1729,7 +1869,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                   setConfirmingChallan(null);
                   setFeeDoneError(null);
                 }}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1737,7 +1877,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                 type="button"
                 disabled={savingFeeDone}
                 onClick={handleConfirmFeeDone}
-                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50"
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50"
               >
                 {savingFeeDone ? 'Saving...' : 'Yes, I have paid'}
               </button>

@@ -17,6 +17,7 @@ import { clearRateLimit } from '../../services/appLockService';
 import { requestAndRegisterPushToken, disablePushNotifications } from '../../services/pushService';
 import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
 import { PinActionResult, SetAppPinModal } from '../auth/SetAppPinModal';
+import { ThemeToggleButton } from '../common/ThemeToggleButton';
 
 interface ProfileScreenProps {
   session: TeacherSession;
@@ -157,10 +158,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
   };
 
   return (
-    <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5 bg-white dark:bg-[#1D0410]">
+    <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5 bg-white dark:bg-[#0A0A0A]">
       {/* Teacher Profile Card */}
-      <div className="p-5 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm text-center">
-        <div className="w-16 h-16 mx-auto mb-3 rounded-full bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] flex items-center justify-center font-bold text-2xl">
+      <div className="p-5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm text-center">
+        <div className="w-16 h-16 mx-auto mb-3 rounded-full bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] flex items-center justify-center font-bold text-2xl">
           {session.teacherName.charAt(0).toUpperCase()}
         </div>
         <h2 className="text-xl font-bold text-[#1D0410] dark:text-white">
@@ -171,7 +172,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         </p>
 
         {session.isHeadTeacher && (
-          <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-100 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white text-xs font-semibold">
+          <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white text-xs font-semibold">
             <GraduationCap className="w-3.5 h-3.5" />
             <span>Head Teacher</span>
           </div>
@@ -183,7 +184,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
           School Information
         </span>
-        <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+        <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
           <div className="p-3.5 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <SchoolIcon className="w-4 h-4 text-neutral-400" />
@@ -222,9 +223,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
           Notifications
         </span>
-        <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 p-4 space-y-3 shadow-sm">
+        <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 p-4 space-y-3 shadow-sm">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0">
               <Bell className="w-4 h-4" />
             </div>
             <div className="flex-1 min-w-0">
@@ -251,8 +252,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
             disabled={actionLoading !== null}
             className={`w-full h-11 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 min-h-[44px] ${
               notifState === 'on'
-                ? 'bg-neutral-100 hover:bg-neutral-200 dark:bg-[#1D0410] dark:hover:bg-[#1D0410]/80 text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700'
-                : 'bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF]'
+                ? 'bg-neutral-100 hover:bg-neutral-200 dark:bg-[#0A0A0A] dark:hover:bg-[#262626] text-[#1D0410] dark:text-white border border-neutral-300 dark:border-neutral-700'
+                : 'bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF]'
             }`}
           >
             {actionLoading === 'enabling' && 'Turning on…'}
@@ -260,6 +261,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
             {actionLoading === null && (notifState === 'on' ? 'Disable notifications' : 'Enable notifications')}
           </button>
         </div>
+      </div>
+
+      {/* Appearance / Dark Mode */}
+      <div className="space-y-2 pt-1">
+        <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+          Appearance
+        </span>
+        <ThemeToggleButton variant="row" />
       </div>
 
       {/* Security / App PIN */}
@@ -276,9 +285,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         <button
           type="button"
           onClick={() => setShowPinModal(true)}
-          className="w-full min-h-[60px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 transition-colors ios-active"
+          className="w-full min-h-[60px] p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors ios-active"
         >
-          <div className="w-10 h-10 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
             <KeyRound className="w-5 h-5" />
           </div>
           <div className="flex-1 min-w-0">
@@ -301,7 +310,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         <button
           type="button"
           onClick={handleLogout}
-          className="w-full min-h-[48px] px-4 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 font-semibold text-xs flex items-center justify-center gap-2 hover:bg-neutral-100 dark:hover:bg-[#2A0719]/80 transition-colors ios-active"
+          className="w-full min-h-[48px] px-4 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 font-semibold text-xs flex items-center justify-center gap-2 hover:bg-neutral-100 dark:hover:bg-[#262626] transition-colors ios-active"
         >
           <LogOut className="w-4 h-4 text-rose-600" />
           <span>Sign Out / Switch Teacher</span>

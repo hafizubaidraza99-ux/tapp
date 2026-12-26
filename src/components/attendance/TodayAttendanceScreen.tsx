@@ -494,6 +494,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         timezone: session.schoolTimezone,
         cutoffTime: settings.cutoff_time,
         status,
+        phone: session.whatsappNumber,
+        pin: session.pin || getStoredSession()?.pin,
       });
 
       if (result.success && result.record) {
@@ -545,13 +547,17 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   const isEventDay = isInVacationRange && settings.vacation_attendance_required === true;
 
   // Determine effective status:
-  // If cutoff has passed and no attendance record exists, effective status is 'no_reply'
+  // If cutoff has passed and no attendance record exists, respect keep_no_reply (default true -> 'no_reply', false -> 'absent')
   const isLocked = cutoffInfo.passed;
+  const keepNoReply = settings.no_reply_stays_no_reply !== false;
   const currentStatus: AttendanceStatus = attendance
     ? attendance.status
     : isLocked
-    ? 'no_reply'
+    ? keepNoReply
+      ? 'no_reply'
+      : 'absent'
     : 'pending';
+  const isUnrepliedAfterCutoff = !attendance && isLocked;
 
   if (initialLoading) {
     return (
@@ -593,7 +599,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             }}
             disabled={loading}
             aria-label="Refresh attendance"
-            className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#2A0719]/80 transition-colors"
+            className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#262626] transition-colors"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -601,7 +607,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
 
         {/* Feedback alerts */}
         {schoolFunctions.teacher_attendance && errorMessage && (
-          <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+          <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
             <span>{errorMessage}</span>
           </div>
@@ -609,8 +615,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
 
         {schoolFunctions.teacher_attendance && (
         isFullVacationDay ? (
-          <div className="mt-2 p-6 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] text-center shadow-sm space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center mx-auto">
+          <div className="mt-2 p-6 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] text-center shadow-sm space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center mx-auto">
               <Sun className="w-6 h-6" />
             </div>
             <div className="space-y-1.5">
@@ -626,7 +632,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         ) : (
           <>
             {isEventDay && (
-              <div className="p-3.5 rounded-2xl bg-[#1D0410] dark:bg-[#2A0719] border border-[#FFFFFF] text-white shadow-sm flex items-start gap-3">
+              <div className="p-3.5 rounded-2xl bg-[#1D0410] dark:bg-[#1A1A1A] border border-[#FFFFFF] text-white shadow-sm flex items-start gap-3">
                 <div className="w-9 h-9 rounded-xl bg-white/15 text-white flex items-center justify-center shrink-0">
                   <CalendarDays className="w-5 h-5" />
                 </div>
@@ -647,8 +653,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             <div
               className={`p-3.5 rounded-2xl border border-[#FFFFFF] transition-colors ${
                 isLocked
-                  ? 'bg-neutral-50 dark:bg-[#2A0719] text-neutral-800 dark:text-neutral-200'
-                  : 'bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white'
+                  ? 'bg-neutral-50 dark:bg-[#1A1A1A] text-neutral-800 dark:text-neutral-200'
+                  : 'bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -670,13 +676,19 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               </div>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 leading-relaxed">
                 {isLocked
-                  ? 'Attendance for today is now finalized.'
-                  : 'You can change your response freely until the school cutoff time.'}
+                  ? isUnrepliedAfterCutoff
+                    ? keepNoReply
+                      ? 'Attendance for today is finalized. No reply was received — marked No Reply.'
+                      : 'Attendance for today is finalized. No reply was received — marked Absent.'
+                    : 'Attendance for today is now finalized.'
+                  : attendance
+                    ? `Saved as ${attendance.status.toUpperCase()}. Tap any button below to change before ${cutoffInfo.cutoffFormatted}.`
+                    : 'You can change your response freely until the school cutoff time.'}
               </p>
             </div>
 
             {successToast && (
-              <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
                 <Check className="w-4 h-4 shrink-0 text-emerald-600" />
                 <span>{successToast}</span>
               </div>
@@ -704,16 +716,16 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             onClick={() => handleSelectStatus('present')}
             className={`w-full min-h-[68px] px-5 rounded-2xl flex items-center justify-between transition-all duration-200 border ios-active ${
               currentStatus === 'present'
-                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border-[#FFFFFF] shadow-sm'
-                : 'bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-[#FFFFFF]'
+                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border-[#FFFFFF] shadow-sm'
+                : 'bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-[#FFFFFF]'
             } ${isLocked ? 'opacity-70 cursor-not-allowed' : 'active:scale-[0.98]'}`}
           >
             <div className="flex items-center gap-3.5">
               <div
                 className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors ${
                   currentStatus === 'present'
-                    ? 'bg-white/15 dark:bg-[#1D0410]/10 text-white dark:text-[#1D0410]'
-                    : 'bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white'
+                    ? 'bg-white/15 dark:bg-[#0A0A0A]/10 text-white dark:text-[#0A0A0A]'
+                    : 'bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white'
                 }`}
               >
                 <CheckCircle2 className="w-6 h-6 stroke-[2.2]" />
@@ -735,11 +747,15 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               </div>
             </div>
 
-            {currentStatus === 'present' && (
-              <span className="px-2.5 py-1 rounded-full bg-white/15 dark:bg-[#1D0410]/10 text-xs font-semibold tracking-wide">
+            {currentStatus === 'present' ? (
+              <span className="px-2.5 py-1 rounded-full bg-white/15 dark:bg-[#0A0A0A]/10 text-xs font-semibold tracking-wide">
                 Active
               </span>
-            )}
+            ) : !isLocked && attendance ? (
+              <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
+                Change
+              </span>
+            ) : null}
           </button>
 
           {/* ABSENT BUTTON */}
@@ -749,16 +765,16 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             onClick={() => handleSelectStatus('absent')}
             className={`w-full min-h-[68px] px-5 rounded-2xl flex items-center justify-between transition-all duration-200 border ios-active ${
               currentStatus === 'absent'
-                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border-[#FFFFFF] shadow-sm'
-                : 'bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-[#FFFFFF]'
+                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border-[#FFFFFF] shadow-sm'
+                : 'bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-[#FFFFFF]'
             } ${isLocked ? 'opacity-70 cursor-not-allowed' : 'active:scale-[0.98]'}`}
           >
             <div className="flex items-center gap-3.5">
               <div
                 className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors ${
                   currentStatus === 'absent'
-                    ? 'bg-white/15 dark:bg-[#1D0410]/10 text-white dark:text-[#1D0410]'
-                    : 'bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white'
+                    ? 'bg-white/15 dark:bg-[#0A0A0A]/10 text-white dark:text-[#0A0A0A]'
+                    : 'bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white'
                 }`}
               >
                 <XCircle className="w-6 h-6 stroke-[2.2]" />
@@ -780,11 +796,15 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               </div>
             </div>
 
-            {currentStatus === 'absent' && (
-              <span className="px-2.5 py-1 rounded-full bg-white/15 dark:bg-[#1D0410]/10 text-xs font-semibold tracking-wide">
+            {currentStatus === 'absent' ? (
+              <span className="px-2.5 py-1 rounded-full bg-white/15 dark:bg-[#0A0A0A]/10 text-xs font-semibold tracking-wide">
                 Active
               </span>
-            )}
+            ) : !isLocked && attendance ? (
+              <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
+                Change
+              </span>
+            ) : null}
           </button>
 
           {/* LATE BUTTON */}
@@ -794,16 +814,16 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             onClick={() => handleSelectStatus('late')}
             className={`w-full min-h-[68px] px-5 rounded-2xl flex items-center justify-between transition-all duration-200 border ios-active ${
               currentStatus === 'late'
-                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] border-[#FFFFFF] shadow-sm'
-                : 'bg-white dark:bg-[#2A0719] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-[#FFFFFF]'
+                ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border-[#FFFFFF] shadow-sm'
+                : 'bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white border-neutral-200 dark:border-neutral-800 hover:border-[#FFFFFF]'
             } ${isLocked ? 'opacity-70 cursor-not-allowed' : 'active:scale-[0.98]'}`}
           >
             <div className="flex items-center gap-3.5">
               <div
                 className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors ${
                   currentStatus === 'late'
-                    ? 'bg-white/15 dark:bg-[#1D0410]/10 text-white dark:text-[#1D0410]'
-                    : 'bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white'
+                    ? 'bg-white/15 dark:bg-[#0A0A0A]/10 text-white dark:text-[#0A0A0A]'
+                    : 'bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white'
                 }`}
               >
                 <Clock3 className="w-6 h-6 stroke-[2.2]" />
@@ -825,17 +845,21 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               </div>
             </div>
 
-            {currentStatus === 'late' && (
-              <span className="px-2.5 py-1 rounded-full bg-white/15 dark:bg-[#1D0410]/10 text-xs font-semibold tracking-wide">
+            {currentStatus === 'late' ? (
+              <span className="px-2.5 py-1 rounded-full bg-white/15 dark:bg-[#0A0A0A]/10 text-xs font-semibold tracking-wide">
                 Active
               </span>
-            )}
+            ) : !isLocked && attendance ? (
+              <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
+                Change
+              </span>
+            ) : null}
           </button>
         </div>
 
         {/* Half Leave feedback notice */}
         {halfLeaveNotice && (
-          <div className="p-3 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+          <div className="p-3 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
             {halfLeaveNotice.type === 'success' ? (
               <Check className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
             ) : (
@@ -852,7 +876,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       {/* Saved Status Summary Card */}
       {schoolFunctions.teacher_attendance && !isFullVacationDay && (
         <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800">
-          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm">
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">
                 Recorded Response
@@ -914,7 +938,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             </div>
 
             {currentStatus === 'absent' && (
-              <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-2 bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 p-2 rounded-lg">
+              <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-2 bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 p-2 rounded-lg">
                 Check the <strong>Timetable</strong> tab to see which colleagues are covering your scheduled periods today.
               </p>
             )}
@@ -932,7 +956,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         </div>
 
         {halfLeave?.status && halfLeave.status !== 'cancelled' ? (
-          <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-3">
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug flex items-center gap-2">
@@ -957,7 +981,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               <button
                 type="button"
                 onClick={handleOpenHalfLeavePanel}
-                className="min-h-[36px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-xs font-semibold text-[#1D0410] dark:text-white shrink-0"
+                className="min-h-[36px] px-3 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-xs font-semibold text-[#1D0410] dark:text-white shrink-0"
               >
                 Details
               </button>
@@ -968,7 +992,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 type="button"
                 onClick={handleCancelHalfLeave}
                 disabled={cancellingHalfLeave}
-                className="w-full h-11 rounded-xl bg-white dark:bg-[#1D0410] hover:bg-neutral-100 dark:hover:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white font-semibold text-xs flex items-center justify-center transition-colors disabled:opacity-50 min-h-[44px]"
+                className="w-full h-11 rounded-xl bg-white dark:bg-[#0A0A0A] hover:bg-neutral-100 dark:hover:bg-[#262626] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white font-semibold text-xs flex items-center justify-center transition-colors disabled:opacity-50 min-h-[44px]"
               >
                 {cancellingHalfLeave ? 'Cancelling...' : 'Cancel Half Leave'}
               </button>
@@ -978,7 +1002,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
           <button
             type="button"
             onClick={handleOpenHalfLeavePanel}
-            className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+            className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
           >
             <div className="min-w-0">
               <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
@@ -1008,7 +1032,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         <button
           type="button"
           onClick={() => setShowPeriodTransfer(true)}
-          className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+          className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
         >
           <span className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
             {pendingTransferCount > 0
@@ -1036,7 +1060,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowLeaveApplications(true)}
-              className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+              className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
             >
               <span className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
                 {pendingCount} pending {pendingCount === 1 ? 'application' : 'applications'}
@@ -1058,12 +1082,12 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
           </div>
 
           {remarksLoading && !remarksSummary ? (
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-2.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-2.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
               <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
               <span>Loading student reports...</span>
             </div>
           ) : remarksError ? (
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 shadow-sm flex items-center justify-between gap-3 text-xs text-neutral-800 dark:text-neutral-200">
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 shadow-sm flex items-center justify-between gap-3 text-xs text-neutral-800 dark:text-neutral-200">
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{remarksError}</span>
@@ -1071,13 +1095,13 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               <button
                 type="button"
                 onClick={() => void loadRemarksSummary()}
-                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
               >
                 Retry
               </button>
             </div>
           ) : remarksSummary?.ok && !remarksSummary.is_head ? (
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm">
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm">
               <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 leading-relaxed">
                 You are not a head teacher, so remarks are not available.
               </p>
@@ -1092,7 +1116,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowStudentReports(true)}
-                  className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#2A0719] hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+                  className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
@@ -1109,14 +1133,14 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               );
             })()
           ) : (
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
                 Could not check your class remarks.
               </span>
               <button
                 type="button"
                 onClick={() => void loadRemarksSummary()}
-                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-semibold shrink-0"
+                className="min-h-[36px] px-3 rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-semibold shrink-0"
               >
                 Retry
               </button>
@@ -1144,7 +1168,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               {todayAnnouncements.map((item) => (
                 <div
                   key={item.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-[#2A0719] border border-[#FFFFFF] shadow-sm space-y-1.5"
+                  className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-1.5"
                 >
                   <div className="flex items-start justify-between gap-3">
                     {item.title && (
@@ -1173,7 +1197,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       {/* Half Leave Panel Modal */}
       {showHalfLeavePanel && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF] max-h-[85vh] flex flex-col">
             <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto mb-4 sm:hidden shrink-0" />
             <div className="flex items-center justify-between mb-3 shrink-0">
               <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
@@ -1183,7 +1207,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 type="button"
                 onClick={() => setShowHalfLeavePanel(false)}
                 aria-label="Close"
-                className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-[#1D0410] text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#1D0410]/80"
+                className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-[#262626]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1191,7 +1215,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
 
             <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
               {halfLeave?.status && halfLeave.status !== 'cancelled' && (
-                <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 space-y-2">
+                <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                     Today&apos;s Status
                   </p>
@@ -1207,7 +1231,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                       type="button"
                       onClick={handleCancelHalfLeave}
                       disabled={cancellingHalfLeave}
-                      className="w-full min-h-[44px] h-11 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold disabled:opacity-50"
+                      className="w-full min-h-[44px] h-11 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold disabled:opacity-50"
                     >
                       {cancellingHalfLeave ? 'Cancelling...' : 'Cancel Half Leave'}
                     </button>
@@ -1217,7 +1241,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
 
               {(isFullVacationDay || (currentStatus !== 'present' && currentStatus !== 'late')) &&
                 (!halfLeave?.status || halfLeave.status === 'cancelled') && (
-                  <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                  <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
                     Half leave can be requested after you check in as Present or Late on a school day.
                   </div>
                 )}
@@ -1229,7 +1253,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               )}
 
               {!panelLoading && panelError && (
-                <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   <span>{panelError}</span>
                 </div>
@@ -1238,12 +1262,19 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               {!panelLoading && !panelError && panelInfo && !isFullVacationDay && (currentStatus === 'present' || currentStatus === 'late') && (
                 <>
                   {panelInfo.dayOver ? (
-                    <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                    <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
                       The school day is over. There are no periods left to hand over.
                     </div>
                   ) : panelPeriods.length === 0 ? (
-                    <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
-                      You have no periods left today to hand over.
+                    <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed space-y-1">
+                      <p className="font-semibold text-[#1D0410] dark:text-white">
+                        No remaining periods to hand over today.
+                      </p>
+                      <p className="text-neutral-500 dark:text-neutral-400">
+                        {isInVacationRange
+                          ? vacationMessage || 'School is on vacation today, so no regular periods are scheduled.'
+                          : `Either today is not a scheduled teaching day${session.workingDays ? ` (your working days: ${session.workingDays})` : ''}, no periods are assigned to you today, or all of today's periods have ended.`}
+                      </p>
                     </div>
                   ) : (
                     <>
@@ -1255,7 +1286,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                         {panelPeriods.map((period) => (
                           <div
                             key={`${period.periodNumber}-${period.startTime}`}
-                            className="p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 flex items-start justify-between gap-3"
+                            className="p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 flex items-start justify-between gap-3"
                           >
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 text-xs">
@@ -1280,7 +1311,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                       </div>
 
                       {panelInfo.requiresApproval && (
-                        <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300">
+                        <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300">
                           Your principal will see this and approve it.
                         </div>
                       )}
@@ -1290,7 +1321,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               )}
 
               {applyResultMessage && (
-                <div className="p-3 rounded-xl bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   <span>{applyResultMessage}</span>
                 </div>
@@ -1301,7 +1332,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowHalfLeavePanel(false)}
-                className="flex-1 h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-800 dark:text-neutral-200 text-xs font-semibold min-h-[44px]"
+                className="flex-1 h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-800 dark:text-neutral-200 text-xs font-semibold min-h-[44px]"
               >
                 Close
               </button>
@@ -1316,7 +1347,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                     type="button"
                     onClick={handleApplyHalfLeave}
                     disabled={applyingHalfLeave}
-                    className="flex-1 h-11 rounded-xl bg-[#1D0410] dark:bg-white hover:bg-[#2A0719] dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50 min-h-[44px]"
+                    className="flex-1 h-11 rounded-xl bg-[#1D0410] dark:bg-white hover:bg-[#2A0719] dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50 min-h-[44px]"
                   >
                     {applyingHalfLeave ? 'Sending...' : 'Take Half Leave'}
                   </button>
@@ -1364,7 +1395,13 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         <PeriodTransferModal
           teacherId={session.teacherId}
           pin={session.pin || getStoredSession()?.pin || ''}
+          schoolId={session.schoolId}
           schoolTimezone={session.schoolTimezone}
+          workingDays={session.workingDays}
+          vacationStart={settings.vacation_start}
+          vacationEnd={settings.vacation_end}
+          vacationMessage={settings.vacation_message}
+          vacationAttendanceRequired={settings.vacation_attendance_required}
           onRequestsUpdated={(updatedIncoming, updatedOutgoing) => {
             setPendingTransferCount(
               updatedIncoming.filter((r) => r.status === 'pending').length

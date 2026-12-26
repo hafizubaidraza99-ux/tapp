@@ -380,14 +380,14 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
   return (
     <div className="space-y-2.5">
       {/* 1. Fee Sections (per class) */}
-      <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
+      <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
         <button
           type="button"
           onClick={() => setSectionsOpen((v) => !v)}
           className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#1D0410] dark:bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-[#1D0410] dark:bg-[#0A0A0A] text-[#C9A227] flex items-center justify-center shrink-0">
               <Layers className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -434,7 +434,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                         value={selectedClassId}
                         onChange={(e) => setSelectedClassId(e.target.value)}
                         aria-label="Select class for fee sections"
-                        className="flex-1 min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
+                        className="flex-1 min-h-[42px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-[#1D0410] dark:text-white"
                       >
                         {classes.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -446,7 +446,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                         type="button"
                         onClick={() => void loadFeeSections()}
                         aria-label="Reload fee sections"
-                        className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 border border-neutral-200 dark:border-neutral-700"
+                        className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-[#1D0410] dark:text-white flex items-center justify-center shrink-0 border border-neutral-200 dark:border-neutral-700"
                       >
                         <RefreshCw className="w-4 h-4" />
                       </button>
@@ -454,7 +454,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
 
                     <div className="space-y-2">
                       {currentRows.length === 0 ? (
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 bg-neutral-50 dark:bg-[#1D0410] border border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-3 text-center">
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 bg-neutral-50 dark:bg-[#0A0A0A] border border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-3 text-center">
                           No fee sections for {selectedClassName} yet. Tap &ldquo;Add row&rdquo; to begin.
                         </p>
                       ) : (
@@ -465,7 +465,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                               placeholder="Section name (e.g. Tuition)"
                               value={row.name}
                               onChange={(e) => updateSectionRow(row.key, 'name', e.target.value)}
-                              className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                              className="flex-1 min-w-0 min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                             />
                             <input
                               type="number"
@@ -474,7 +474,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                               aria-label="Amount Rs"
                               value={row.amount}
                               onChange={(e) => updateSectionRow(row.key, 'amount', e.target.value)}
-                              className="w-24 min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+                              className="w-24 min-h-[40px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
                             />
                             <button
                               type="button"
@@ -498,7 +498,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                       <button
                         type="button"
                         onClick={addSectionRow}
-                        className="min-h-[38px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="min-h-[38px] px-3 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add row</span>
@@ -517,7 +517,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                       type="button"
                       disabled={savingSections}
                       onClick={() => void handleSaveSections()}
-                      className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                     >
                       {savingSections ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -535,14 +535,14 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
       </div>
 
       {/* 2. Challan Design & Live Preview */}
-      <div className="rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
+      <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
         <button
           type="button"
           onClick={() => setDesignOpen((v) => !v)}
           className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
               <Palette className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -591,7 +591,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                           setDesign((prev) => ({ ...prev, fee_challan_title: e.target.value }))
                         }
                         placeholder="Monthly Fee Challan"
-                        className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                        className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                       />
                     </div>
                     <div className="space-y-1">
@@ -609,7 +609,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                             fee_due_day: Number(e.target.value) || 1,
                           }))
                         }
-                        className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
+                        className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white"
                       />
                     </div>
                   </div>
@@ -625,7 +625,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                         setDesign((prev) => ({ ...prev, fee_payment_line: e.target.value }))
                       }
                       placeholder="e.g. JazzCash 0300-0000000 / Bank Alfalah"
-                      className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                     />
                   </div>
 
@@ -640,7 +640,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                         setDesign((prev) => ({ ...prev, fee_challan_note: e.target.value }))
                       }
                       placeholder="e.g. Please pay before the due date to avoid late fee."
-                      className="w-full p-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white resize-none"
+                      className="w-full p-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white resize-none"
                     />
                   </div>
 
@@ -662,14 +662,14 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                           placeholder="Label (e.g. Campus)"
                           value={row.label}
                           onChange={(e) => updateExtraField(idx, 'label', e.target.value)}
-                          className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                          className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                         />
                         <input
                           type="text"
                           placeholder="Value (e.g. Main)"
                           value={row.value}
                           onChange={(e) => updateExtraField(idx, 'value', e.target.value)}
-                          className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
+                          className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-[#1D0410] dark:text-white"
                         />
                         <button
                           type="button"
@@ -691,7 +691,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                       type="button"
                       disabled={design.fee_challan_extra_fields.length >= 10}
                       onClick={addExtraField}
-                      className="min-h-[36px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
+                      className="min-h-[36px] px-3 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Add field</span>
@@ -699,7 +699,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                   </div>
 
                   {/* Auto-send */}
-                  <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#1D0410] border border-neutral-200 dark:border-neutral-800 space-y-2.5">
+                  <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 space-y-2.5">
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
@@ -710,7 +710,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                             fee_auto_send_enabled: e.target.checked,
                           }))
                         }
-                        className="w-4 h-4 mt-0.5 accent-[#1D0410] shrink-0"
+                        className="w-4 h-4 mt-0.5 accent-[#1D0410] dark:accent-[#C9A227] shrink-0"
                       />
                       <span className="text-xs font-semibold text-[#1D0410] dark:text-white leading-snug">
                         Send fee challans to parents automatically on day {design.fee_auto_send_day}{' '}
@@ -732,7 +732,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                             fee_auto_send_day: Math.min(28, Math.max(1, Number(e.target.value) || 1)),
                           }))
                         }
-                        className="w-20 min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#2A0719] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white text-center"
+                        className="w-20 min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs font-mono text-[#1D0410] dark:text-white text-center"
                       />
                     </div>
                   </div>
@@ -744,7 +744,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                     <Eye className="w-3.5 h-3.5" />
                     <span>Live Challan Preview</span>
                   </div>
-                  <div className="rounded-2xl border border-[#C9A227]/60 bg-white dark:bg-[#1D0410] p-4 shadow-sm space-y-2.5 text-xs">
+                  <div className="rounded-2xl border border-[#C9A227]/60 bg-white dark:bg-[#0A0A0A] p-4 shadow-sm space-y-2.5 text-xs">
                     <div className="text-center border-b border-neutral-200 dark:border-neutral-800 pb-2">
                       <p className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 dark:text-neutral-400">
                         {session.schoolName || 'School Name'}
@@ -816,7 +816,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                     </div>
 
                     {design.fee_payment_line.trim() && (
-                      <div className="p-2 rounded-lg bg-neutral-50 dark:bg-[#2A0719] text-[11px] text-[#1D0410] dark:text-neutral-200">
+                      <div className="p-2 rounded-lg bg-neutral-50 dark:bg-[#1A1A1A] text-[11px] text-[#1D0410] dark:text-neutral-200">
                         <span className="font-semibold">Payment: </span>
                         {design.fee_payment_line.trim()}
                       </div>
@@ -834,7 +834,7 @@ export const HeadFeeDesignPanel: React.FC<HeadFeeDesignPanelProps> = ({
                   type="button"
                   disabled={savingDesign}
                   onClick={() => void handleSaveDesign()}
-                  className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#1D0410] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="w-full min-h-[44px] rounded-xl bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {savingDesign ? (
                     <Loader2 className="w-4 h-4 animate-spin" />

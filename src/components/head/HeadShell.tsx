@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Header } from '../layout/Header';
 import { AccountAvatarButton } from '../common/AccountAvatarButton';
+import { ThemeToggleButton } from '../common/ThemeToggleButton';
 import { ChatScreen } from '../chat/ChatScreen';
 import {
   HeadMoreSection,
@@ -183,7 +184,7 @@ export const HeadShell: React.FC<HeadShellProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white dark:bg-[#1D0410]">
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white dark:bg-[#0A0A0A]">
       <HeadToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
       <Header
@@ -192,12 +193,15 @@ export const HeadShell: React.FC<HeadShellProps> = ({
         schoolName={session.schoolName}
         schoolTimezone={session.schoolTimezone}
         rightAction={
-          <AccountAvatarButton
-            name={session.name || 'Principal'}
-            schoolName={session.schoolName}
-            role="head"
-            onClick={onOpenAccounts}
-          />
+          <div className="flex items-center gap-1.5">
+            <ThemeToggleButton variant="icon" />
+            <AccountAvatarButton
+              name={session.name || 'Principal'}
+              schoolName={session.schoolName}
+              role="head"
+              onClick={onOpenAccounts}
+            />
+          </div>
         }
       />
 

@@ -902,20 +902,41 @@ function normalizeMonthlyFeeStatus(raw: unknown): ParentMonthlyReportFeeStatus {
  */
 export async function getParentMonthlyReport(
   parentId: string,
-  pin: string
+  pin: string,
+  preferredMonth?: string
 ): Promise<ParentMonthlyReport> {
   if (!parentId || !pin) {
     return { month: '', children: [] };
   }
 
+  const cleanMonth = preferredMonth && /^\d{4}-\d{2}$/.test(preferredMonth) ? preferredMonth : '';
+
   return fetchDeduped(
-    `${parentScope(parentId)}:monthly_report`,
+    `${parentScope(parentId)}:monthly_report:${cleanMonth || 'default'}`,
     async () => {
       try {
-    const { data, error } = await gatewayRpc('get_parent_monthly_report', {
-      p_parent_id: parentId,
-      p_pin: pin,
-    });
+    let { data, error } = cleanMonth
+      ? await gatewayRpc('get_parent_monthly_report', {
+          p_parent_id: parentId,
+          p_pin: pin,
+          p_month: cleanMonth,
+        })
+      : await gatewayRpc('get_parent_monthly_report', {
+          p_parent_id: parentId,
+          p_pin: pin,
+        });
+
+    if (cleanMonth && error) {
+      const errText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
+      if (errText.includes('pgrst202') || errText.includes('could not find the function') || errText.includes('parameter')) {
+        const retry = await gatewayRpc('get_parent_monthly_report', {
+          p_parent_id: parentId,
+          p_pin: pin,
+        });
+        data = retry.data;
+        error = retry.error;
+      }
+    }
 
     if (error) {
       console.warn('Could not load parent monthly report:', error);

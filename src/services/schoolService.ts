@@ -63,6 +63,12 @@ export async function getSchoolDetails(
               : null;
           const vacationAttendanceRequired =
             (raw as any).vacation_attendance_required === true;
+          const rawKeepNoReply =
+            typeof (raw as any).keep_no_reply === 'boolean'
+              ? (raw as any).keep_no_reply
+              : typeof (raw as any).no_reply_stays_no_reply === 'boolean'
+                ? (raw as any).no_reply_stays_no_reply
+                : true;
 
           settings = {
             ...defaultSettings,
@@ -71,6 +77,7 @@ export async function getSchoolDetails(
             vacation_end: raw.vacation_end ? String(raw.vacation_end) : null,
             vacation_message: vacationMessage,
             vacation_attendance_required: vacationAttendanceRequired,
+            no_reply_stays_no_reply: rawKeepNoReply,
           };
         }
 
