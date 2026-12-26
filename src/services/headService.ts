@@ -4,6 +4,7 @@ import {
   isConnectionError,
   CONNECTION_ERROR_MESSAGE,
 } from '../lib/supabase';
+import { parseWorkingDayIndexes, toIsoWorkingDays } from '../utils/workingDays';
 import {
   AttendanceStatus,
   DEFAULT_SCHOOL_FUNCTIONS,
@@ -44,7 +45,15 @@ import {
   StudentParentStatus,
   TeacherCodeStatus,
 } from '../types';
-import { getSchoolFunctions, invalidateSchoolCache, saveSchoolTimezone } from './schoolService';
+import {
+  getSavedSchoolName,
+  getSchoolFunctions,
+  invalidateSchoolCache,
+  isGenericSchoolName,
+  saveSchoolName,
+  saveSchoolTimezone,
+} from './schoolService';
+import { isActiveScheduleRow, normalizeScheduleDate } from '../utils/timetableCleaner';
 import { fetchDeduped, getCached, invalidateCachePrefix } from '../lib/requestCache';
 
 export const HEAD_SESSION_STORAGE_KEY = 'head_app_session';
@@ -90,12 +99,14 @@ export function getStoredHeadSession(): HeadSession | null {
     ) {
       return null;
     }
+    const savedSchoolName = getSavedSchoolName(parsed.schoolId);
+    const rawName = String(parsed.schoolName || '').trim();
     return {
       headId: parsed.headId,
       email: String(parsed.email || ''),
       name: String(parsed.name || 'Principal'),
       schoolId: parsed.schoolId,
-      schoolName: String(parsed.schoolName || 'School'),
+      schoolName: (!isGenericSchoolName(rawName) ? rawName : savedSchoolName) || 'School',
       schoolTimezone: String(parsed.schoolTimezone || 'UTC'),
       accessToken: parsed.accessToken,
       ...(parsed.expiresAt ? { expiresAt: String(parsed.expiresAt) } : {}),
@@ -810,12 +821,20 @@ export async function headLogin(
       };
     }
 
+    const rawHeadSchoolName = String(row.school_name ?? row.school?.name ?? '').trim();
+    const resolvedSchoolName =
+      (!isGenericSchoolName(rawHeadSchoolName) ? rawHeadSchoolName : getSavedSchoolName(schoolId)) ||
+      'School';
+    if (!isGenericSchoolName(resolvedSchoolName)) {
+      saveSchoolName(schoolId, resolvedSchoolName);
+    }
+
     const session: HeadSession = {
       headId,
       email: String(row.email ?? row.profile?.email ?? cleanEmail).trim(),
       name: String(row.name ?? row.full_name ?? row.profile?.name ?? 'Principal').trim() || 'Principal',
       schoolId,
-      schoolName: String(row.school_name ?? row.school?.name ?? 'School').trim() || 'School',
+      schoolName: resolvedSchoolName,
       schoolTimezone: resolveHeadTimezone(row, null),
       accessToken,
       ...(row.expires_at ? { expiresAt: String(row.expires_at) } : {}),
@@ -1239,65 +1258,12 @@ async function fetchHeadTeachersInternal(
       : Array.isArray(res.row?.items)
         ? res.row.items
         : [];
-  const dayNameToIso = (raw: string): number | null => {
-    const k = raw.trim().toLowerCase().slice(0, 3);
-    const map: Record<string, number> = {
-      mon: 1,
-      tue: 2,
-      wed: 3,
-      thu: 4,
-      fri: 5,
-      sat: 6,
-      sun: 7,
-    };
-    return map[k] ?? null;
-  };
-
-  const parseWorkingDays = (raw: any): number[] => {
-    const out = new Set<number>();
-    const addToken = (token: any) => {
-      if (token === null || token === undefined || token === '') return;
-      const n = Number(token);
-      if (Number.isInteger(n) && n >= 1 && n <= 7) {
-        out.add(n);
-        return;
-      }
-      if (typeof token === 'string') {
-        const trimmed = token.trim();
-        const rangeMatch = trimmed.match(/^([a-z]+)\s*[-–]\s*([a-z]+)$/i);
-        if (rangeMatch) {
-          const start = dayNameToIso(rangeMatch[1]);
-          const end = dayNameToIso(rangeMatch[2]);
-          if (start && end) {
-            if (start <= end) {
-              for (let d = start; d <= end; d += 1) out.add(d);
-            } else {
-              for (let d = start; d <= 7; d += 1) out.add(d);
-              for (let d = 1; d <= end; d += 1) out.add(d);
-            }
-            return;
-          }
-        }
-        const iso = dayNameToIso(trimmed);
-        if (iso) out.add(iso);
-      }
-    };
-
-    if (Array.isArray(raw)) {
-      raw.forEach(addToken);
-    } else if (typeof raw === 'string' && raw.trim()) {
-      const cleaned = raw.trim().replace(/^[\[{]+|[\]}]+$/g, '');
-      cleaned.split(/[,;|/\s]+/).forEach(addToken);
-    } else if (raw && typeof raw === 'object') {
-      Object.entries(raw).forEach(([k, v]) => {
-        if (v === true || v === 1 || v === 'true') {
-          addToken(k);
-        }
-      });
+  const parseWorkingDays = (raw: any): number[] | undefined => {
+    const parsed = parseWorkingDayIndexes(raw);
+    if (parsed && parsed.size > 0) {
+      return toIsoWorkingDays(parsed);
     }
-
-    const sorted = Array.from(out).sort((a, b) => a - b);
-    return sorted.length > 0 ? sorted : [1, 2, 3, 4, 5];
+    return undefined;
   };
 
   const teachers: HeadTeacherItem[] = rawList
@@ -2268,12 +2234,15 @@ async function fetchHeadTimetableInternal(
           ? r.substitutions
           : [];
 
+  const targetDateForCleaner =
+    mode === 'today' ? normalizeScheduleDate(r.date ?? date) || undefined : undefined;
+
   const seenEntryIds = new Set<string>();
   const seenEntryKeys = new Set<string>();
   const entries: HeadTimetableEntry[] = [];
 
   rawEntries.forEach((e: any, idx: number) => {
-    if (!e || typeof e !== 'object') return;
+    if (!isActiveScheduleRow(e, targetDateForCleaner)) return;
     const rawId = e.id ?? e.timetable_id ?? e.daily_timetable_id ?? e.out_id;
     const hasRealId = rawId !== null && rawId !== undefined && String(rawId).trim().length > 0;
     const id = hasRealId ? String(rawId).trim() : `entry-${idx}`;
@@ -2328,7 +2297,6 @@ async function fetchHeadTimetableInternal(
           e.substitute_teacher_name
       ) || null;
 
-    // Filter out blank placeholder rows with no meaningful schedule info
     if (
       !subjectName &&
       !teacherName &&
@@ -2371,83 +2339,106 @@ async function fetchHeadTimetableInternal(
     });
   });
 
-  // Enrich entries missing teacher_name or subject_name from live classes/teachers.
-  // Never invent times — leave start_time/end_time unset when missing on the payload.
-  if (entries.some((entry) => !entry.teacher_name || !entry.subject_name)) {
-    try {
-      const [classesRes, teachersRes] = await Promise.all([
-        getHeadClasses(session),
-        getHeadTeachers(session),
-      ]);
-      const classesList = classesRes.ok && classesRes.data ? classesRes.data : [];
-      const teachersList = teachersRes.ok && teachersRes.data ? teachersRes.data : [];
+  // Drop orphaned entries belonging to deleted classes or deactivated teachers, and enrich missing labels.
+  let cleanedEntries = entries;
+  try {
+    const [classesRes, teachersRes] = await Promise.all([
+      getHeadClasses(session),
+      getHeadTeachers(session),
+    ]);
+    const classesList = classesRes.ok && classesRes.data ? classesRes.data : [];
+    const teachersList = teachersRes.ok && teachersRes.data ? teachersRes.data : [];
 
-      const classById = new Map<string, HeadClassItem>();
-      const classByName = new Map<string, HeadClassItem>();
-      for (const cls of classesList) {
-        if (cls.id) classById.set(cls.id, cls);
-        if (cls.name) classByName.set(cls.name.trim().toLowerCase(), cls);
-      }
-
-      const teacherById = new Map<string, HeadTeacherItem>();
-      const teacherByName = new Map<string, HeadTeacherItem>();
-      const headTeacherByClassId = new Map<string, HeadTeacherItem>();
-      for (const t of teachersList) {
-        if (t.is_active === false) continue;
-        if (t.id) teacherById.set(t.id, t);
-        if (t.name) teacherByName.set(t.name.trim().toLowerCase(), t);
-        if (t.is_head_teacher && t.class_id && !headTeacherByClassId.has(t.class_id)) {
-          headTeacherByClassId.set(t.class_id, t);
-        }
-      }
-
-      for (const entry of entries) {
-        const matchedClass =
-          (entry.class_id ? classById.get(entry.class_id) : undefined) ??
-          (entry.class_name ? classByName.get(entry.class_name.trim().toLowerCase()) : undefined);
-
-        if (!entry.class_name && matchedClass?.name) {
-          entry.class_name = matchedClass.name;
-        }
-
-        let matchedTeacher: HeadTeacherItem | undefined;
-        if (entry.teacher_id) {
-          matchedTeacher = teacherById.get(entry.teacher_id);
-        }
-        if (!matchedTeacher && entry.teacher_name) {
-          matchedTeacher = teacherByName.get(entry.teacher_name.trim().toLowerCase());
-        }
-        if (!matchedTeacher && matchedClass?.head_teacher_id) {
-          matchedTeacher = teacherById.get(matchedClass.head_teacher_id);
-        }
-        if (!matchedTeacher && matchedClass?.id) {
-          matchedTeacher = headTeacherByClassId.get(matchedClass.id);
-        }
-        if (!matchedTeacher && matchedClass?.head_teacher_name) {
-          matchedTeacher = teacherByName.get(matchedClass.head_teacher_name.trim().toLowerCase());
-        }
-
-        if (!entry.teacher_name) {
-          if (matchedTeacher?.name) {
-            entry.teacher_name = matchedTeacher.name;
-          } else if (matchedClass?.head_teacher_name) {
-            entry.teacher_name = matchedClass.head_teacher_name;
-          }
-        }
-        if (!entry.subject_name && matchedTeacher?.subject_name) {
-          entry.subject_name = matchedTeacher.subject_name.trim();
-        }
-      }
-    } catch {
-      // Non-fatal enrichment fallback; keep raw timetable entries
+    const classById = new Map<string, HeadClassItem>();
+    const classByName = new Map<string, HeadClassItem>();
+    for (const cls of classesList) {
+      if (cls.id) classById.set(cls.id, cls);
+      if (cls.name) classByName.set(cls.name.trim().toLowerCase(), cls);
     }
+
+    const activeTeacherById = new Map<string, HeadTeacherItem>();
+    const inactiveTeacherIds = new Set<string>();
+    const inactiveTeacherNames = new Set<string>();
+    const teacherByName = new Map<string, HeadTeacherItem>();
+    const headTeacherByClassId = new Map<string, HeadTeacherItem>();
+    for (const t of teachersList) {
+      if (t.is_active === false) {
+        if (t.id) inactiveTeacherIds.add(t.id);
+        if (t.name) inactiveTeacherNames.add(t.name.trim().toLowerCase());
+        continue;
+      }
+      if (t.id) activeTeacherById.set(t.id, t);
+      if (t.name) teacherByName.set(t.name.trim().toLowerCase(), t);
+      if (t.is_head_teacher && t.class_id && !headTeacherByClassId.has(t.class_id)) {
+        headTeacherByClassId.set(t.class_id, t);
+      }
+    }
+
+    cleanedEntries = entries.filter((entry) => {
+      if (classesList.length > 0 && entry.class_id && !classById.has(entry.class_id)) {
+        return false;
+      }
+      if (entry.teacher_id && inactiveTeacherIds.has(entry.teacher_id)) {
+        return false;
+      }
+      if (
+        !entry.teacher_id &&
+        entry.teacher_name &&
+        inactiveTeacherNames.has(entry.teacher_name.trim().toLowerCase()) &&
+        !teacherByName.has(entry.teacher_name.trim().toLowerCase())
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    for (const entry of cleanedEntries) {
+      const matchedClass =
+        (entry.class_id ? classById.get(entry.class_id) : undefined) ??
+        (entry.class_name ? classByName.get(entry.class_name.trim().toLowerCase()) : undefined);
+
+      if (!entry.class_name && matchedClass?.name) {
+        entry.class_name = matchedClass.name;
+      }
+
+      let matchedTeacher: HeadTeacherItem | undefined;
+      if (entry.teacher_id) {
+        matchedTeacher = activeTeacherById.get(entry.teacher_id);
+      }
+      if (!matchedTeacher && entry.teacher_name) {
+        matchedTeacher = teacherByName.get(entry.teacher_name.trim().toLowerCase());
+      }
+      if (!matchedTeacher && matchedClass?.head_teacher_id) {
+        matchedTeacher = activeTeacherById.get(matchedClass.head_teacher_id);
+      }
+      if (!matchedTeacher && matchedClass?.id) {
+        matchedTeacher = headTeacherByClassId.get(matchedClass.id);
+      }
+      if (!matchedTeacher && matchedClass?.head_teacher_name) {
+        matchedTeacher = teacherByName.get(matchedClass.head_teacher_name.trim().toLowerCase());
+      }
+
+      if (!entry.teacher_name) {
+        if (matchedTeacher?.name) {
+          entry.teacher_name = matchedTeacher.name;
+        } else if (matchedClass?.head_teacher_name) {
+          entry.teacher_name = matchedClass.head_teacher_name;
+        }
+      }
+      if (!entry.subject_name && matchedTeacher?.subject_name) {
+        entry.subject_name = matchedTeacher.subject_name.trim();
+      }
+    }
+  } catch {
+    // Non-fatal enrichment/orphan fallback
   }
 
   const seenCoverIds = new Set<string>();
+  const seenCoverKeys = new Set<string>();
   const covers: HeadCoverEntry[] = [];
 
   rawCovers.forEach((c: any, idx: number) => {
-    if (!c || typeof c !== 'object') return;
+    if (!isActiveScheduleRow(c, targetDateForCleaner)) return;
     const rawId = c.id ?? c.cover_id;
     const hasRealId = rawId !== null && rawId !== undefined && String(rawId).trim().length > 0;
     const id = hasRealId ? String(rawId).trim() : `cover-${idx}`;
@@ -2459,12 +2450,25 @@ async function fetchHeadTimetableInternal(
     const coverTeacher = extractName(c.covering_teacher_name ?? c.covering_teacher ?? c.to_teacher_name);
     if (!className && !subjectName && !origTeacher && !coverTeacher) return;
 
-    if (hasRealId) seenCoverIds.add(id);
     const rawPeriod = firstFiniteNum(c.period_no, c.period_number, c.period);
+    const periodNo = rawPeriod !== undefined && rawPeriod > 0 ? Math.round(rawPeriod) : 0;
+    const coverDate = String(c.date ?? '').trim();
+    const coverComposite = [
+      coverDate,
+      periodNo,
+      className.toLowerCase(),
+      subjectName.toLowerCase(),
+      origTeacher.toLowerCase(),
+      coverTeacher.toLowerCase(),
+    ].join('|');
+    if (seenCoverKeys.has(coverComposite)) return;
+
+    if (hasRealId) seenCoverIds.add(id);
+    seenCoverKeys.add(coverComposite);
     covers.push({
       id,
-      date: String(c.date ?? '').trim(),
-      period_no: rawPeriod !== undefined && rawPeriod > 0 ? Math.round(rawPeriod) : 0,
+      date: coverDate,
+      period_no: periodNo,
       class_name: className,
       subject_name: subjectName,
       original_teacher_name: origTeacher,
@@ -2477,7 +2481,7 @@ async function fetchHeadTimetableInternal(
     ok: true,
     data: {
       date: String(r.date ?? date ?? new Date().toISOString().slice(0, 10)),
-      entries,
+      entries: cleanedEntries,
       covers,
     },
   };
@@ -2588,12 +2592,20 @@ async function fetchHeadFullSettingsInternal(
           : true;
     const rawCoverMode = String(raw.cover_mode ?? 'subject').trim().toLowerCase();
     const rawLeaveReceiver = String(raw.leave_receiver ?? 'principal').trim().toLowerCase();
-    const resolvedSchoolName =
+    const rawResolvedSchoolName =
       typeof (raw.school_name ?? rawRoot.school_name ?? rawRoot.school?.name ?? raw.name) ===
         'string' &&
-      String(raw.school_name ?? rawRoot.school_name ?? rawRoot.school?.name ?? raw.name).trim()
+      !isGenericSchoolName(raw.school_name ?? rawRoot.school_name ?? rawRoot.school?.name ?? raw.name)
         ? String(raw.school_name ?? rawRoot.school_name ?? rawRoot.school?.name ?? raw.name).trim()
-        : defaults.school_name;
+        : '';
+    if (rawResolvedSchoolName) {
+      saveSchoolName(session.schoolId, rawResolvedSchoolName);
+    }
+    const resolvedSchoolName =
+      rawResolvedSchoolName ||
+      (!isGenericSchoolName(defaults.school_name) ? defaults.school_name : '') ||
+      getSavedSchoolName(session.schoolId) ||
+      defaults.school_name;
 
     const settings: HeadSchoolSettings = {
       school_id: session.schoolId,
@@ -3297,7 +3309,7 @@ export async function getHeadTimetableEditor(
           ? res.row.items
           : [];
   const slots: HeadTimetableEditorSlot[] = rawList
-    .filter((e: any) => e && typeof e === 'object')
+    .filter((e: any) => e && typeof e === 'object' && e.is_active !== false && e.deleted_at == null)
     .map((e: any) => ({
       period_number: Math.max(1, Math.round(toNum(e.period_number ?? e.period_no, 1))),
       subject_id: e.subject_id ? String(e.subject_id) : null,

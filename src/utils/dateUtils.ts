@@ -479,8 +479,79 @@ export function getPreviousMonthStr(monthStr: string): string {
   return `${year}-${String(month).padStart(2, '0')}`;
 }
 
+const MONTH_NAME_TO_NUMBER: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
+
+/**
+ * Normalizes month representations ("2026-12-01", "December 2026", "Dec 2026",
+ * "12/2026", "2026/12", "2026-12") into canonical "YYYY-MM".
+ */
+export function normalizeMonthKey(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+
+  // ISO YYYY-MM or YYYY-MM-DD or timestamp
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2}|T.*)?$/);
+  if (isoMatch) {
+    const monthNum = Number(isoMatch[2]);
+    if (monthNum >= 1 && monthNum <= 12) {
+      return `${isoMatch[1]}-${String(monthNum).padStart(2, '0')}`;
+    }
+  }
+
+  // MM/YYYY or MM-YYYY
+  const mmYyyyMatch = s.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (mmYyyyMatch) {
+    const monthNum = Number(mmYyyyMatch[1]);
+    if (monthNum >= 1 && monthNum <= 12) {
+      return `${mmYyyyMatch[2]}-${String(monthNum).padStart(2, '0')}`;
+    }
+  }
+
+  // "December 2026", "Dec 2026", "Dec, 2026", "December-2026"
+  const monthFirst = s.toLowerCase().match(/^([a-z]+)[\s,\-/]+(\d{4})$/);
+  if (monthFirst) {
+    const m = MONTH_NAME_TO_NUMBER[monthFirst[1]];
+    if (m) return `${monthFirst[2]}-${m}`;
+  }
+
+  // "2026 December", "2026-Dec"
+  const yearFirst = s.toLowerCase().match(/^(\d{4})[\s,\-/]+([a-z]+)$/);
+  if (yearFirst) {
+    const m = MONTH_NAME_TO_NUMBER[yearFirst[2]];
+    if (m) return `${yearFirst[1]}-${m}`;
+  }
+
+  return '';
+}
+
 export function formatMonthYearLabel(monthStr: string): string {
-  const match = String(monthStr || '').trim().match(/^(\d{4})-(\d{2})$/);
+  const normalized = normalizeMonthKey(monthStr) || String(monthStr || '').trim();
+  const match = normalized.match(/^(\d{4})-(\d{2})$/);
   if (!match) return monthStr;
   const year = Number(match[1]);
   const month = Number(match[2]);

@@ -50,6 +50,7 @@ interface ChatScreenProps {
   schoolId?: string;
   schoolTimezone?: string;
   assignedClassId?: string;
+  parentChildrenClasses?: Array<{ classId?: string; className?: string }>;
   headAccessToken?: string;
   mode?: 'tab' | 'modal';
   onUnreadChange?: (count: number) => void;
@@ -64,6 +65,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   schoolId,
   schoolTimezone,
   assignedClassId,
+  parentChildrenClasses,
   headAccessToken,
   mode = 'tab',
   onUnreadChange,
@@ -144,7 +146,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     setSelectedClass(null);
     const cached = peekChatsCache(role, userId, schoolId);
     setChats(cached || []);
-    void loadChats(false);
+    void loadChats(true);
   }, [loadChats, role, userId, schoolId]);
 
   const openContactsSheet = async () => {
@@ -159,7 +161,18 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         role === 'head' && headAccessToken && schoolId
           ? { schoolId, accessToken: headAccessToken }
           : undefined;
-      const res = await getChatContacts(role, userId, pin, headAuth);
+      const contactOptions =
+        role === 'parent' && parentChildrenClasses && parentChildrenClasses.length > 0
+          ? {
+              allowedClassIds: parentChildrenClasses
+                .map((c) => c.classId || '')
+                .filter(Boolean),
+              allowedClassNames: parentChildrenClasses
+                .map((c) => c.className || '')
+                .filter(Boolean),
+            }
+          : undefined;
+      const res = await getChatContacts(role, userId, pin, headAuth, contactOptions);
       if (res.success) {
         setContacts(res.contacts);
       } else {

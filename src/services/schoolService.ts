@@ -9,6 +9,7 @@ import {
 
 const SCHOOL_FUNCTIONS_CACHE_PREFIX = 'amelina_school_functions_';
 const SCHOOL_TIMEZONE_CACHE_PREFIX = 'amelina_school_timezone_';
+const SCHOOL_NAME_CACHE_PREFIX = 'amelina_school_name_';
 
 export function isValidIanaTimezone(tz: unknown): tz is string {
   if (typeof tz !== 'string') return false;
@@ -44,6 +45,25 @@ export function getSavedSchoolTimezone(schoolId: string): string | null {
 export function isGenericSchoolName(name?: string | null): boolean {
   const clean = String(name ?? '').trim().toLowerCase();
   return !clean || clean === 'school';
+}
+
+export function saveSchoolName(schoolId: string, name: string): void {
+  if (!schoolId || isGenericSchoolName(name)) return;
+  try {
+    localStorage.setItem(`${SCHOOL_NAME_CACHE_PREFIX}${schoolId}`, name.trim());
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getSavedSchoolName(schoolId: string): string | null {
+  if (!schoolId) return null;
+  try {
+    const val = localStorage.getItem(`${SCHOOL_NAME_CACHE_PREFIX}${schoolId}`);
+    return val && !isGenericSchoolName(val) ? val.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeTimeHHMM(raw: unknown, fallback: string): string {
@@ -82,9 +102,10 @@ export async function getSchoolDetails(
   };
 
   const fallbackTz = getSavedSchoolTimezone(schoolId) || 'UTC';
+  const savedName = getSavedSchoolName(schoolId);
   const defaultSchool: School = {
     id: schoolId,
-    name: 'School',
+    name: savedName || 'School',
     timezone: fallbackTz,
     created_at: new Date().toISOString(),
   };
@@ -189,10 +210,11 @@ export async function getSchoolDetails(
           nestedRowSchool?.school_name,
           raw.name,
         ];
-        let resolvedName = 'School';
+        let resolvedName = savedName || 'School';
         for (const cand of rawNameCandidates) {
           if (typeof cand === 'string' && !isGenericSchoolName(cand)) {
             resolvedName = cand.trim();
+            saveSchoolName(schoolId, resolvedName);
             break;
           }
         }

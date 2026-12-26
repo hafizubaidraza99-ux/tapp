@@ -37,6 +37,7 @@ import {
 import {
   clearRememberedTeacher,
   clearSession,
+  fetchFreshTeacherProfile,
   getRememberedTeacher,
   getStoredSession,
   saveRememberedTeacher,
@@ -58,9 +59,11 @@ import {
   getSchoolFunctions,
   isGenericSchoolName,
   isValidIanaTimezone,
+  saveSchoolName,
   saveSchoolTimezone,
 } from './services/schoolService';
 import { getTodayDateString } from './utils/dateUtils';
+import { formatWorkingDaysLabel } from './utils/workingDays';
 import {
   clearParentSession,
   clearRememberedParent,
@@ -470,7 +473,7 @@ export default function App() {
       return;
     }
 
-    const baseHead = Boolean(activeSession.isHeadTeacher || activeSession.classId);
+    const baseHead = Boolean(activeSession.isHeadTeacher);
     setIsTeacherHeadDetected(baseHead);
     setDetectedHeadClassName('');
 
@@ -851,15 +854,30 @@ export default function App() {
         isHeadTeacher:
           account.teacherSession?.isHeadTeacher ?? refreshed.teacherSession.isHeadTeacher,
         classId: account.teacherSession?.classId ?? refreshed.teacherSession.classId,
-        workingDays: account.teacherSession?.workingDays || refreshed.teacherSession.workingDays,
+        workingDays:
+          formatWorkingDaysLabel(refreshed.teacherSession.workingDays) ||
+          formatWorkingDaysLabel(account.teacherSession?.workingDays),
       };
       nextSaved = fromTeacherSession(mergedTeacher);
     } else if (refreshed?.parentSession) {
+      const resolvedSchoolName =
+        (!isGenericSchoolName(refreshed.parentSession.school_name)
+          ? refreshed.parentSession.school_name
+          : '') ||
+        (!isGenericSchoolName(account.parentSession?.school_name)
+          ? account.parentSession!.school_name
+          : '') ||
+        refreshed.parentSession.school_name ||
+        account.parentSession?.school_name ||
+        'School';
+      if (!isGenericSchoolName(resolvedSchoolName)) {
+        saveSchoolName(refreshed.parentSession.school_id, resolvedSchoolName);
+      }
       const mergedParent: ParentSession = {
         ...account.parentSession,
         ...refreshed.parentSession,
         phone: account.parentSession?.phone || refreshed.parentSession.phone,
-        school_name: account.parentSession?.school_name || refreshed.parentSession.school_name,
+        school_name: resolvedSchoolName,
       };
       nextSaved = fromParentSession(mergedParent);
     }
@@ -1096,15 +1114,23 @@ export default function App() {
   );
 
   const applyTeacherSchoolMeta = useCallback(
-    (meta: { schoolName?: string; timezone?: string }) => {
+    (meta: {
+      schoolName?: string;
+      timezone?: string;
+      workingDays?: string;
+      clearWorkingDays?: boolean;
+    }) => {
       const nextName =
         meta.schoolName && !isGenericSchoolName(meta.schoolName)
           ? meta.schoolName.trim()
           : undefined;
       const rawTz = meta.timezone?.trim();
       const nextTz = rawTz && isValidIanaTimezone(rawTz) ? rawTz : undefined;
+      const nextWorkingDays = meta.workingDays
+        ? formatWorkingDaysLabel(meta.workingDays)
+        : undefined;
 
-      if (!nextName && !nextTz) return;
+      if (!nextName && !nextTz && !nextWorkingDays && !meta.clearWorkingDays) return;
 
       setSession((prev) => {
         if (!prev) return prev;
@@ -1125,13 +1151,23 @@ export default function App() {
           resolvedTz = savedTz;
         }
         const resolvedName = nextName || prev.schoolName;
-        if (resolvedName === prev.schoolName && resolvedTz === prev.schoolTimezone) {
+        const resolvedWorkingDays = nextWorkingDays
+          ? nextWorkingDays
+          : meta.clearWorkingDays
+            ? undefined
+            : prev.workingDays;
+        if (
+          resolvedName === prev.schoolName &&
+          resolvedTz === prev.schoolTimezone &&
+          resolvedWorkingDays === prev.workingDays
+        ) {
           return prev;
         }
         const updated: TeacherSession = {
           ...prev,
           schoolName: resolvedName,
           schoolTimezone: resolvedTz,
+          workingDays: resolvedWorkingDays,
         };
         saveSession(updated);
         saveRememberedTeacher(updated);
@@ -1156,12 +1192,32 @@ export default function App() {
       applyTeacherSchoolMeta({ timezone: savedTz });
     }
     let cancelled = false;
-    void getSchoolDetails(activeSession.schoolId)
-      .then((res) => {
-        if (cancelled || !res?.loadedFromServer) return;
+    const pin = activeSession.pin || getStoredSession()?.pin || '';
+    void Promise.allSettled([
+      getSchoolDetails(activeSession.schoolId, { force: true }),
+      pin
+        ? fetchFreshTeacherProfile(
+            {
+              teacherId: activeSession.teacherId,
+              phone: activeSession.whatsappNumber,
+              pin,
+              schoolId: activeSession.schoolId,
+            },
+            { force: true }
+          )
+        : Promise.resolve(null),
+    ])
+      .then(([schoolResSettled, profileResSettled]) => {
+        if (cancelled) return;
+        const res = schoolResSettled.status === 'fulfilled' ? schoolResSettled.value : null;
+        const prof = profileResSettled.status === 'fulfilled' ? profileResSettled.value : null;
         applyTeacherSchoolMeta({
-          schoolName: res.school?.name,
-          timezone: res.timezoneFromServer ? res.school?.timezone : undefined,
+          schoolName: res?.loadedFromServer ? res.school?.name : prof?.schoolName,
+          timezone:
+            (res?.timezoneFromServer ? res.school?.timezone : undefined) ||
+            prof?.schoolTimezone,
+          workingDays: prof?.workingDays,
+          clearWorkingDays: Boolean(prof?.ok && !prof?.workingDays),
         });
       })
       .catch(() => null);
@@ -1171,10 +1227,43 @@ export default function App() {
   }, [
     role,
     appUnlocked,
+    activeSession?.teacherId,
+    activeSession?.whatsappNumber,
+    activeSession?.pin,
     activeSession?.schoolId,
     activeSession?.schoolTimezone,
     applyTeacherSchoolMeta,
   ]);
+
+  useEffect(() => {
+    if (
+      role !== 'head' ||
+      !headSession?.schoolId ||
+      (!PREVIEW_MODE && !appUnlocked) ||
+      !isGenericSchoolName(headSession.schoolName)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void getSchoolDetails(headSession.schoolId, { force: true })
+      .then((res) => {
+        if (cancelled) return;
+        const resolved = res?.school?.name?.trim();
+        if (!resolved || isGenericSchoolName(resolved)) return;
+        saveSchoolName(headSession.schoolId, resolved);
+        setHeadSession((prev) => {
+          if (!prev || prev.schoolName === resolved) return prev;
+          const updated: HeadSession = { ...prev, schoolName: resolved };
+          const { accounts } = upsertAccount(fromHeadSession(updated), false);
+          setSavedAccounts(accounts);
+          return updated;
+        });
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [role, appUnlocked, headSession?.headId, headSession?.schoolId, headSession?.schoolName]);
 
   const handleParentSchoolNameResolved = useCallback(
     (schoolName: string) => {
@@ -1664,6 +1753,7 @@ export default function App() {
             session={activeSession}
             onLogout={handleLogout}
             onPinChanged={handleTeacherPinChanged}
+            onSchoolMetaResolved={applyTeacherSchoolMeta}
           />
         )}
       </div>

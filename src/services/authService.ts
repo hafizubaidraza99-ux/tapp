@@ -1,11 +1,20 @@
-import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
+import {
+  gatewayAction,
+  gatewayRpc,
+  isConnectionError,
+  CONNECTION_ERROR_MESSAGE,
+} from '../lib/supabase';
+import { fetchDeduped, invalidateCachePrefix } from '../lib/requestCache';
 import { TeacherSession } from '../types';
 import { hashActivationCode } from '../utils/cryptoUtils';
 import {
   getSavedSchoolTimezone,
+  getSchoolDetails,
+  isGenericSchoolName,
   isValidIanaTimezone,
   saveSchoolTimezone,
 } from './schoolService';
+import { extractFormattedWorkingDays } from '../utils/workingDays';
 
 const SESSION_STORAGE_KEY = 'teacher_app_session';
 const UNIFIED_AUTH_ERROR = 'Please check code / phone / PIN.';
@@ -110,7 +119,7 @@ export async function joinTeacherApp(params: {
       classId: undefined,
       loginTime: new Date().toISOString(),
       pin,
-      workingDays: (row as any).working_days || 'Mon-Fri',
+      workingDays: extractFormattedWorkingDays(row),
     };
 
     saveSession(session);
@@ -187,7 +196,7 @@ export async function loginWithPin(phone: string, pin: string): Promise<{
       classId: undefined,
       loginTime: new Date().toISOString(),
       pin: cleanedPin,
-      workingDays: (row as any).working_days || 'Mon-Fri',
+      workingDays: extractFormattedWorkingDays(row),
     };
 
     saveSession(session);
@@ -326,6 +335,16 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
     const remembered = getRememberedTeacher();
     const phone = remembered?.whatsappNumber || '';
 
+    const serverWorkingDays = extractFormattedWorkingDays(row);
+    const serverHead =
+      (row as any).out_is_head_teacher === true ||
+      (row as any).is_head_teacher === true ||
+      (row as any).is_class_head === true;
+    const serverClassId =
+      (row as any).out_class_id || (row as any).class_id
+        ? String((row as any).out_class_id ?? (row as any).class_id)
+        : undefined;
+
     const session: TeacherSession = {
       teacherId: row.out_teacher_id,
       teacherName: row.out_teacher_name || 'Teacher',
@@ -333,11 +352,11 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
       schoolId: row.out_school_id,
       schoolName: row.out_school_name || 'School',
       schoolTimezone: resolveSchoolTimezone(row.out_school_id, row.out_school_timezone),
-      isHeadTeacher: remembered?.isHeadTeacher || false,
-      classId: remembered?.classId,
+      isHeadTeacher: serverHead || remembered?.isHeadTeacher || false,
+      classId: serverClassId ?? remembered?.classId,
       loginTime: new Date().toISOString(),
       pin: cleanedPin,
-      workingDays: remembered?.workingDays || 'Mon-Fri',
+      workingDays: serverWorkingDays,
     };
 
     saveSession(session);
@@ -350,6 +369,232 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
       error: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : 'Wrong PIN.',
     };
   }
+}
+
+export interface FreshTeacherProfile {
+  ok: boolean;
+  teacherName?: string;
+  schoolName?: string;
+  schoolTimezone?: string;
+  workingDays?: string;
+  isHeadTeacher?: boolean;
+  classId?: string;
+}
+
+function getStoredMatchingHeadSession(schoolId?: string): {
+  headId: string;
+  schoolId: string;
+  accessToken: string;
+} | null {
+  try {
+    const rawHead = localStorage.getItem('head_app_session');
+    if (rawHead) {
+      const parsed = JSON.parse(rawHead);
+      if (
+        parsed?.accessToken &&
+        parsed?.headId &&
+        parsed?.schoolId &&
+        (!schoolId || parsed.schoolId === schoolId)
+      ) {
+        return {
+          headId: String(parsed.headId),
+          schoolId: String(parsed.schoolId),
+          accessToken: String(parsed.accessToken),
+        };
+      }
+    }
+    const rawAccounts = localStorage.getItem('amelina_saved_accounts');
+    if (rawAccounts) {
+      const list = JSON.parse(rawAccounts);
+      if (Array.isArray(list)) {
+        for (const acc of list) {
+          const hs = acc?.headSession;
+          if (
+            acc?.role === 'head' &&
+            hs?.accessToken &&
+            hs?.headId &&
+            hs?.schoolId &&
+            (!schoolId || hs.schoolId === schoolId)
+          ) {
+            return {
+              headId: String(hs.headId),
+              schoolId: String(hs.schoolId),
+              accessToken: String(hs.accessToken),
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return null;
+}
+
+/**
+ * Fetches fresh teacher profile metadata (working_days, school_name, school_timezone, head status)
+ * directly from server RPCs with zero hardcoded Mon-Fri fallback.
+ */
+export async function fetchFreshTeacherProfile(
+  params: {
+    teacherId: string;
+    phone?: string;
+    pin: string;
+    schoolId?: string;
+  },
+  options?: { force?: boolean }
+): Promise<FreshTeacherProfile> {
+  const teacherId = String(params.teacherId || '').trim();
+  const phone = String(params.phone || '').trim();
+  const pin = String(params.pin || '').trim();
+  const schoolId = String(params.schoolId || '').trim();
+
+  if (!pin || (!teacherId && !phone)) {
+    return { ok: false };
+  }
+
+  const cacheKey = `teacher:profile:${teacherId || phone}`;
+  if (options?.force) {
+    invalidateCachePrefix(cacheKey);
+  }
+
+  return fetchDeduped(
+    cacheKey,
+    async () => {
+      const [authRes, schoolRes] = await Promise.allSettled([
+        phone
+          ? gatewayRpc('verify_teacher_pin', { p_phone: phone, p_pin: pin })
+          : gatewayRpc('verify_teacher_pin_by_id', { p_teacher_id: teacherId, p_pin: pin }),
+        schoolId
+          ? getSchoolDetails(schoolId, { force: options?.force })
+          : Promise.resolve(null),
+      ]);
+
+      let row: Record<string, any> | null = null;
+      if (authRes.status === 'fulfilled' && !authRes.value.error && Array.isArray(authRes.value.data)) {
+        const first = authRes.value.data[0];
+        if (first && typeof first === 'object') {
+          if ('out_success' in first && !first.out_success) {
+            row = null;
+          } else {
+            row = first as Record<string, any>;
+          }
+        }
+      }
+
+      if (!row && phone && teacherId) {
+        try {
+          const byIdRes = await gatewayRpc('verify_teacher_pin_by_id', {
+            p_teacher_id: teacherId,
+            p_pin: pin,
+          });
+          if (!byIdRes.error && Array.isArray(byIdRes.data) && byIdRes.data[0]?.out_success) {
+            row = byIdRes.data[0] as Record<string, any>;
+          }
+        } catch {
+          // Ignore fallback failure
+        }
+      }
+
+      const resolvedSchoolId =
+        String(row?.school_id ?? row?.out_school_id ?? schoolId ?? '').trim();
+
+      const schoolData =
+        schoolRes.status === 'fulfilled' ? schoolRes.value : null;
+
+      let workingDays =
+        extractFormattedWorkingDays(row) ||
+        extractFormattedWorkingDays(schoolData?.settings);
+
+      let isHeadTeacher: boolean | undefined =
+        row &&
+        (row.out_is_head_teacher === true ||
+          row.is_head_teacher === true ||
+          row.is_class_head === true)
+          ? true
+          : undefined;
+
+      let classId: string | undefined =
+        row && (row.out_class_id || row.class_id)
+          ? String(row.out_class_id ?? row.class_id)
+          : undefined;
+
+      const rawTeacherName = String(
+        row?.teacher_name ?? row?.out_teacher_name ?? ''
+      ).trim();
+      const rawSchoolName = String(
+        row?.school_name ??
+          row?.out_school_name ??
+          schoolData?.school?.name ??
+          ''
+      ).trim();
+      const rawTz = String(
+        row?.school_timezone ??
+          row?.out_school_timezone ??
+          (schoolData?.timezoneFromServer ? schoolData.school?.timezone : '') ??
+          ''
+      ).trim();
+
+      // If teacher RPC omitted working_days and an authorized Head session for this same school exists on device,
+      // opportunistically enrich from head_get_teachers.
+      if (!workingDays && resolvedSchoolId && teacherId) {
+        const headAuth = getStoredMatchingHeadSession(resolvedSchoolId);
+        if (headAuth) {
+          try {
+            const headRes = await gatewayAction<any>('head_get_teachers', {
+              school_id: headAuth.schoolId,
+              head_id: headAuth.headId,
+              access_token: headAuth.accessToken,
+            });
+            const rawList: any[] = Array.isArray(headRes.data)
+              ? headRes.data
+              : Array.isArray(headRes.data?.teachers)
+                ? headRes.data.teachers
+                : Array.isArray(headRes.data?.items)
+                  ? headRes.data.items
+                  : [];
+            const match = rawList.find(
+              (t) => t && String(t.id ?? t.teacher_id ?? '').trim() === teacherId
+            );
+            if (match) {
+              workingDays = extractFormattedWorkingDays(match);
+              if (
+                match.is_head_teacher === true ||
+                match.is_head_teacher === 'true' ||
+                match.is_class_head === true
+              ) {
+                isHeadTeacher = true;
+              }
+              if (!classId && match.class_id) {
+                classId = String(match.class_id);
+              }
+            }
+          } catch {
+            // Best-effort only
+          }
+        }
+      }
+
+      const schoolName =
+        rawSchoolName && !isGenericSchoolName(rawSchoolName) ? rawSchoolName : undefined;
+      const schoolTimezone = resolvedSchoolId
+        ? resolveSchoolTimezone(resolvedSchoolId, rawTz || undefined)
+        : isValidIanaTimezone(rawTz)
+          ? rawTz
+          : undefined;
+
+      return {
+        ok: Boolean(row || schoolData?.loadedFromServer || workingDays),
+        ...(rawTeacherName ? { teacherName: rawTeacherName } : {}),
+        ...(schoolName ? { schoolName } : {}),
+        ...(schoolTimezone ? { schoolTimezone } : {}),
+        ...(workingDays ? { workingDays } : {}),
+        ...(isHeadTeacher !== undefined ? { isHeadTeacher } : {}),
+        ...(classId ? { classId } : {}),
+      };
+    },
+    { ttlMs: 5000, force: options?.force }
+  );
 }
 
 const REMEMBERED_TEACHER_KEY = 'teacher_app_remembered_teacher';

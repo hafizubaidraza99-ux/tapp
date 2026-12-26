@@ -18,6 +18,18 @@ import {
   getStoredHeadSession,
   saveHeadSession,
 } from './headService';
+import { formatWorkingDaysLabel } from '../utils/workingDays';
+import { getSavedSchoolName, isGenericSchoolName } from './schoolService';
+
+function pickBestSchoolName(...candidates: Array<string | null | undefined>): string {
+  for (const raw of candidates) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed && !isGenericSchoolName(trimmed)) {
+      return trimmed;
+    }
+  }
+  return 'School';
+}
 
 const SAVED_ACCOUNTS_KEY = 'amelina_saved_accounts';
 const ACTIVE_ACCOUNT_KEY = 'amelina_active_account_key';
@@ -27,13 +39,17 @@ export function getAccountKey(role: UserRole, id: string): string {
 }
 
 export function fromTeacherSession(session: TeacherSession): SavedAccount {
+  const normalizedWorkingDays = formatWorkingDaysLabel(session.workingDays);
   return {
     role: 'teacher',
     id: session.teacherId,
     pin: session.pin || '',
     name: session.teacherName || 'Teacher',
     schoolName: session.schoolName || 'School',
-    teacherSession: session,
+    teacherSession: {
+      ...session,
+      workingDays: normalizedWorkingDays,
+    },
   };
 }
 
@@ -77,7 +93,11 @@ export function toHeadSession(account: SavedAccount): HeadSession | null {
     ...account.headSession,
     headId: account.id,
     name: account.name || account.headSession.name || 'Principal',
-    schoolName: account.schoolName || account.headSession.schoolName || 'School',
+    schoolName: pickBestSchoolName(
+      account.schoolName,
+      account.headSession.schoolName,
+      getSavedSchoolName(account.headSession.schoolId)
+    ),
   };
 }
 
@@ -87,8 +107,13 @@ export function toTeacherSession(account: SavedAccount): TeacherSession {
       ...account.teacherSession,
       teacherId: account.id,
       teacherName: account.name || account.teacherSession.teacherName || 'Teacher',
-      schoolName: account.schoolName || account.teacherSession.schoolName || 'School',
+      schoolName: pickBestSchoolName(
+        account.schoolName,
+        account.teacherSession.schoolName,
+        getSavedSchoolName(account.teacherSession.schoolId)
+      ),
       pin: account.pin || account.teacherSession.pin,
+      workingDays: formatWorkingDaysLabel(account.teacherSession.workingDays),
     };
   }
   return {
@@ -96,12 +121,12 @@ export function toTeacherSession(account: SavedAccount): TeacherSession {
     teacherName: account.name || 'Teacher',
     whatsappNumber: '',
     schoolId: '',
-    schoolName: account.schoolName || 'School',
+    schoolName: pickBestSchoolName(account.schoolName),
     schoolTimezone: 'UTC',
     isHeadTeacher: false,
     loginTime: new Date().toISOString(),
     pin: account.pin,
-    workingDays: 'Mon-Fri',
+    workingDays: undefined,
   };
 }
 
@@ -110,14 +135,18 @@ export function toParentSession(account: SavedAccount): ParentSession {
     return {
       ...account.parentSession,
       parent_id: account.id,
-      school_name: account.schoolName || account.parentSession.school_name || 'School',
+      school_name: pickBestSchoolName(
+        account.schoolName,
+        account.parentSession.school_name,
+        getSavedSchoolName(account.parentSession.school_id)
+      ),
       pin: account.pin || account.parentSession.pin,
     };
   }
   return {
     parent_id: account.id,
     school_id: '',
-    school_name: account.schoolName || 'School',
+    school_name: pickBestSchoolName(account.schoolName),
     pin: account.pin,
   };
 }

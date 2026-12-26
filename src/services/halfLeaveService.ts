@@ -1,5 +1,13 @@
 import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { getStoredSession } from './authService';
+import {
+  getTeacherArrangementsByDate,
+  getTeacherDefaultTimetable,
+  getTeacherTodayTimetable,
+} from './timetableService';
+import { getCurrentSchoolTime, getTodayDateString } from '../utils/dateUtils';
+import { extractFormattedWorkingDays } from '../utils/workingDays';
+import { isActiveScheduleRow } from '../utils/timetableCleaner';
 
 export type HalfLeaveStatus = 'pending' | 'applied' | 'approved' | 'rejected' | 'cancelled' | null;
 
@@ -12,6 +20,7 @@ export interface HalfLeaveInfo {
   periodsLeft: number;
   canCancel: boolean;
   inSchoolTime: boolean;
+  workingDays?: string;
 }
 
 export interface HalfLeavePeriodItem {
@@ -37,6 +46,29 @@ export type ApplyHalfLeaveResultCode =
 
 export type CancelHalfLeaveResultCode = 'cancelled' | 'too_late' | 'none' | 'invalid' | 'connection_error';
 
+export interface HalfLeaveActionResult<TCode extends string> {
+  code: TCode;
+  error?: string;
+}
+
+function extractHalfLeaveError(source: unknown): string | undefined {
+  if (!source) return undefined;
+  if (typeof source === 'string') {
+    const clean = source.trim();
+    return clean && clean !== CONNECTION_ERROR_MESSAGE ? clean : undefined;
+  }
+  if (typeof source === 'object' && !Array.isArray(source)) {
+    const obj = source as Record<string, any>;
+    for (const key of ['error', 'message', 'reason', 'detail', 'details', 'hint']) {
+      const val = obj[key];
+      if (typeof val === 'string' && val.trim() && val.trim() !== CONNECTION_ERROR_MESSAGE) {
+        return val.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
 function extractScalarText(data: unknown, fallback: string): string {
   if (typeof data === 'string') {
     return data.trim().toLowerCase();
@@ -47,9 +79,23 @@ function extractScalarText(data: unknown, fallback: string): string {
       return first.trim().toLowerCase();
     }
     if (first && typeof first === 'object') {
-      const vals = Object.values(first);
+      const obj = first as Record<string, unknown>;
+      for (const key of ['out_result', 'result', 'status', 'code', 'out_status']) {
+        if (typeof obj[key] === 'string' && String(obj[key]).trim()) {
+          return String(obj[key]).trim().toLowerCase();
+        }
+      }
+      const vals = Object.values(obj);
       if (vals.length > 0 && typeof vals[0] === 'string') {
         return vals[0].trim().toLowerCase();
+      }
+    }
+  }
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const obj = data as Record<string, unknown>;
+    for (const key of ['out_result', 'result', 'status', 'code', 'out_status']) {
+      if (typeof obj[key] === 'string' && String(obj[key]).trim()) {
+        return String(obj[key]).trim().toLowerCase();
       }
     }
   }
@@ -80,7 +126,8 @@ export async function getMyHalfLeave(): Promise<{
         info: null,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not check half leave right now. Please try again.',
+          : extractHalfLeaveError(error) ||
+            'Could not check half leave right now (get_my_half_leave). Please try again.',
       };
     }
 
@@ -100,6 +147,16 @@ export async function getMyHalfLeave(): Promise<{
       };
     }
 
+    if (row.ok === false || row.success === false) {
+      return {
+        info: null,
+        error:
+          extractHalfLeaveError(row) ||
+          'Could not check half leave right now (get_my_half_leave). Please try again.',
+      };
+    }
+
+    const extractedWorkingDays = extractFormattedWorkingDays(row);
     return {
       info: {
         status: (row.out_status as HalfLeaveStatus) ?? null,
@@ -110,6 +167,7 @@ export async function getMyHalfLeave(): Promise<{
         periodsLeft: Number(row.out_periods_left ?? 0),
         canCancel: Boolean(row.out_can_cancel),
         inSchoolTime: Boolean(row.out_in_school_time),
+        ...(extractedWorkingDays ? { workingDays: extractedWorkingDays } : {}),
       },
     };
   } catch (err) {
@@ -118,7 +176,8 @@ export async function getMyHalfLeave(): Promise<{
       info: null,
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
-        : 'Could not check half leave right now. Please try again.',
+        : extractHalfLeaveError(err) ||
+          'Could not check half leave right now (get_my_half_leave). Please try again.',
     };
   }
 }
@@ -147,19 +206,51 @@ export async function getMyHalfLeavePeriods(): Promise<{
         periods: [],
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not load your remaining periods. Please try again.',
+          : extractHalfLeaveError(error) ||
+            'Could not load your remaining periods (get_my_half_leave_periods). Please try again.',
       };
     }
 
-    const rows = (data as any[]) || [];
-    const periods: HalfLeavePeriodItem[] = rows.map((row: any) => ({
-      periodNumber: Number(row.out_period_number ?? 1),
-      startTime: row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--',
-      endTime: row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--',
-      className: row.out_class_name || 'Assigned Class',
-      subjectName: row.out_subject_name || 'Class Period',
-      coveringForName: row.out_covering_for_name || null,
-    }));
+    const firstObj = Array.isArray(data) ? data[0] : data;
+    if (firstObj && typeof firstObj === 'object' && (firstObj.ok === false || firstObj.success === false)) {
+      return {
+        periods: [],
+        error:
+          extractHalfLeaveError(firstObj) ||
+          'Could not load your remaining periods (get_my_half_leave_periods). Please try again.',
+      };
+    }
+
+    const todayDate = getTodayDateString(session?.schoolTimezone || 'UTC');
+    const rows = Array.isArray(data) ? data : Array.isArray((data as any)?.periods) ? (data as any).periods : [];
+    const seen = new Set<string>();
+    const periods: HalfLeavePeriodItem[] = [];
+
+    rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, todayDate)) return;
+      const periodNumber = Number(row.out_period_number ?? row.period_number ?? 1);
+      const startTime = (row.out_period_start ?? row.start_time)
+        ? String(row.out_period_start ?? row.start_time).slice(0, 5)
+        : '--:--';
+      const endTime = (row.out_period_end ?? row.end_time)
+        ? String(row.out_period_end ?? row.end_time).slice(0, 5)
+        : '--:--';
+      const className = String(row.out_class_name ?? row.class_name ?? '').trim() || 'Assigned Class';
+      const subjectName = String(row.out_subject_name ?? row.subject_name ?? '').trim() || 'Class Period';
+      const coveringForName = row.out_covering_for_name ?? row.covering_for_name ?? null;
+      const key = `${periodNumber}|${startTime}|${className.toLowerCase()}|${subjectName.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      periods.push({
+        periodNumber,
+        startTime,
+        endTime,
+        className,
+        subjectName,
+        coveringForName,
+      });
+    });
 
     periods.sort((a, b) => a.periodNumber - b.periodNumber || a.startTime.localeCompare(b.startTime));
 
@@ -170,18 +261,212 @@ export async function getMyHalfLeavePeriods(): Promise<{
       periods: [],
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
-        : 'Could not load your remaining periods. Please try again.',
+        : extractHalfLeaveError(err) ||
+          'Could not load your remaining periods (get_my_half_leave_periods). Please try again.',
     };
   }
 }
 
-export async function applyMyHalfLeave(): Promise<ApplyHalfLeaveResultCode> {
+function parseTimeToMinutes(raw: string): number | null {
+  const match = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
+}
+
+export function isPeriodRemainingAtTime(
+  startTime: string,
+  endTime: string,
+  nowTimeHHMM: string
+): boolean {
+  const nowMin = parseTimeToMinutes(nowTimeHHMM);
+  if (nowMin === null) return true;
+  const endMin = parseTimeToMinutes(endTime);
+  if (endMin !== null) {
+    return endMin > nowMin;
+  }
+  const startMin = parseTimeToMinutes(startTime);
+  if (startMin !== null) {
+    return startMin >= nowMin;
+  }
+  return true;
+}
+
+/**
+ * Resolves remaining periods today for Half Leave by combining get_my_half_leave_periods
+ * with today's assigned timetable/arrangements/default schedule so future periods today
+ * always appear even if cached/server working_days lags behind.
+ */
+export async function getRemainingPeriodsForHalfLeave(params: {
+  schoolId: string;
+  teacherId: string;
+  timezone: string;
+}): Promise<{
+  info: HalfLeaveInfo | null;
+  periods: HalfLeavePeriodItem[];
+  usedTimetableFallback: boolean;
+  error?: string;
+}> {
+  const todayDate = getTodayDateString(params.timezone);
+  const nowTime = getCurrentSchoolTime(params.timezone).timeString;
+
+  const [infoSettled, hlPeriodsSettled, todayTtSettled, defaultTtSettled, arrSettled] =
+    await Promise.allSettled([
+      getMyHalfLeave(),
+      getMyHalfLeavePeriods(),
+      getTeacherTodayTimetable({
+        schoolId: params.schoolId,
+        teacherId: params.teacherId,
+        timezone: params.timezone,
+      }),
+      getTeacherDefaultTimetable({
+        schoolId: params.schoolId,
+        teacherId: params.teacherId,
+        timezone: params.timezone,
+      }),
+      getTeacherArrangementsByDate({
+        schoolId: params.schoolId,
+        teacherId: params.teacherId,
+        timezone: params.timezone,
+        date: todayDate,
+      }),
+    ]);
+
+  let info: HalfLeaveInfo | null =
+    infoSettled.status === 'fulfilled' ? infoSettled.value.info : null;
+  const infoError =
+    infoSettled.status === 'fulfilled'
+      ? infoSettled.value.error
+      : 'Could not check half leave right now. Please try again.';
+
+  const rpcPeriods: HalfLeavePeriodItem[] =
+    hlPeriodsSettled.status === 'fulfilled' && !hlPeriodsSettled.value.error
+      ? hlPeriodsSettled.value.periods
+      : [];
+
+  const mergedMap = new Map<string, HalfLeavePeriodItem>();
+  const upsertPeriod = (item: HalfLeavePeriodItem) => {
+    const key = `${item.periodNumber}::${item.startTime}`;
+    const existing = mergedMap.get(key);
+    if (!existing) {
+      mergedMap.set(key, item);
+      return;
+    }
+    mergedMap.set(key, {
+      ...existing,
+      coveringForName: existing.coveringForName || item.coveringForName,
+      className:
+        existing.className && existing.className !== 'Assigned Class'
+          ? existing.className
+          : item.className,
+      subjectName:
+        existing.subjectName && existing.subjectName !== 'Class Period'
+          ? existing.subjectName
+          : item.subjectName,
+    });
+  };
+
+  rpcPeriods.forEach(upsertPeriod);
+
+  const todayRows =
+    todayTtSettled.status === 'fulfilled' && !todayTtSettled.value.error
+      ? todayTtSettled.value.periods
+      : [];
+  const coveredPeriodNumbers = new Set<number>();
+
+  for (const row of todayRows) {
+    if (row.isCovered) {
+      coveredPeriodNumbers.add(row.periodNumber);
+      continue;
+    }
+    if (!isPeriodRemainingAtTime(row.startTime, row.endTime, nowTime)) continue;
+    upsertPeriod({
+      periodNumber: row.periodNumber,
+      startTime: row.startTime,
+      endTime: row.endTime,
+      className: row.className,
+      subjectName: row.subjectName,
+      coveringForName: row.isCovering ? row.originalTeacherName || 'Absent Teacher' : null,
+    });
+  }
+
+  const arrRows =
+    arrSettled.status === 'fulfilled' && !arrSettled.value.error
+      ? arrSettled.value.arrangements
+      : [];
+  for (const arr of arrRows) {
+    if (!isPeriodRemainingAtTime(arr.startTime, arr.endTime, nowTime)) continue;
+    upsertPeriod({
+      periodNumber: arr.periodNumber,
+      startTime: arr.startTime,
+      endTime: arr.endTime,
+      className: arr.className,
+      subjectName: arr.subjectName,
+      coveringForName: arr.coveringForName || 'Absent Teacher',
+    });
+  }
+
+  // Also include remaining periods from default timetable when not marked covered in daily timetable
+  const defaultRows =
+    defaultTtSettled.status === 'fulfilled' && !defaultTtSettled.value.error
+      ? defaultTtSettled.value.periods
+      : [];
+  for (const def of defaultRows) {
+    if (coveredPeriodNumbers.has(def.periodNumber)) continue;
+    if (!isPeriodRemainingAtTime(def.startTime, def.endTime, nowTime)) continue;
+    upsertPeriod({
+      periodNumber: def.periodNumber,
+      startTime: def.startTime,
+      endTime: def.endTime,
+      className: def.className,
+      subjectName: def.subjectName,
+      coveringForName: null,
+    });
+  }
+
+  const mergedPeriods = Array.from(mergedMap.values()).sort(
+    (a, b) => a.periodNumber - b.periodNumber || a.startTime.localeCompare(b.startTime)
+  );
+  const usedTimetableFallback = rpcPeriods.length === 0 && mergedPeriods.length > 0;
+
+  if (mergedPeriods.length > 0) {
+    info = {
+      status: info?.status ?? null,
+      fromPeriod: info?.fromPeriod ?? null,
+      requiresApproval: info?.requiresApproval ?? false,
+      currentFromPeriod: info?.currentFromPeriod ?? mergedPeriods[0].periodNumber,
+      dayOver: false,
+      periodsLeft: Math.max(info?.periodsLeft ?? 0, mergedPeriods.length),
+      canCancel: info?.canCancel ?? false,
+      inSchoolTime: info?.inSchoolTime ?? true,
+      ...(info?.workingDays ? { workingDays: info.workingDays } : {}),
+    };
+  }
+
+  const periodsError =
+    (hlPeriodsSettled.status === 'fulfilled' ? hlPeriodsSettled.value.error : undefined) ||
+    (todayTtSettled.status === 'fulfilled' ? todayTtSettled.value.error : undefined) ||
+    (defaultTtSettled.status === 'fulfilled' ? defaultTtSettled.value.error : undefined);
+
+  return {
+    info,
+    periods: mergedPeriods,
+    usedTimetableFallback,
+    error: !info && infoError ? infoError : mergedPeriods.length === 0 ? periodsError : undefined,
+  };
+}
+
+export async function applyMyHalfLeave(): Promise<HalfLeaveActionResult<ApplyHalfLeaveResultCode>> {
   const session = getStoredSession();
   const phone = session?.whatsappNumber || '';
   const pin = session?.pin || '';
 
   if (!phone || !pin) {
-    return 'invalid';
+    return { code: 'invalid', error: 'Please sign in again.' };
   }
 
   try {
@@ -192,7 +477,9 @@ export async function applyMyHalfLeave(): Promise<ApplyHalfLeaveResultCode> {
 
     if (error) {
       console.warn('Could not apply half leave:', error);
-      return isConnectionError(error) ? 'connection_error' : 'invalid';
+      return isConnectionError(error)
+        ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
+        : { code: 'invalid', error: extractHalfLeaveError(error) };
     }
 
     const result = extractScalarText(data, 'invalid');
@@ -207,22 +494,27 @@ export async function applyMyHalfLeave(): Promise<ApplyHalfLeaveResultCode> {
       'too_early',
       'invalid',
     ];
-    return allowed.includes(result as ApplyHalfLeaveResultCode)
+    const row = Array.isArray(data) ? data[0] : data;
+    const rowError = extractHalfLeaveError(row);
+    const code = allowed.includes(result as ApplyHalfLeaveResultCode)
       ? (result as ApplyHalfLeaveResultCode)
       : 'invalid';
+    return { code, ...(rowError ? { error: rowError } : {}) };
   } catch (err) {
     console.warn('Error applying half leave:', err);
-    return isConnectionError(err) ? 'connection_error' : 'invalid';
+    return isConnectionError(err)
+      ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
+      : { code: 'invalid', error: extractHalfLeaveError(err) };
   }
 }
 
-export async function cancelMyHalfLeave(): Promise<CancelHalfLeaveResultCode> {
+export async function cancelMyHalfLeave(): Promise<HalfLeaveActionResult<CancelHalfLeaveResultCode>> {
   const session = getStoredSession();
   const phone = session?.whatsappNumber || '';
   const pin = session?.pin || '';
 
   if (!phone || !pin) {
-    return 'invalid';
+    return { code: 'invalid', error: 'Please sign in again.' };
   }
 
   try {
@@ -233,16 +525,23 @@ export async function cancelMyHalfLeave(): Promise<CancelHalfLeaveResultCode> {
 
     if (error) {
       console.warn('Could not cancel half leave:', error);
-      return isConnectionError(error) ? 'connection_error' : 'invalid';
+      return isConnectionError(error)
+        ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
+        : { code: 'invalid', error: extractHalfLeaveError(error) };
     }
 
     const result = extractScalarText(data, 'invalid');
     const allowed: CancelHalfLeaveResultCode[] = ['cancelled', 'too_late', 'none', 'invalid'];
-    return allowed.includes(result as CancelHalfLeaveResultCode)
+    const row = Array.isArray(data) ? data[0] : data;
+    const rowError = extractHalfLeaveError(row);
+    const code = allowed.includes(result as CancelHalfLeaveResultCode)
       ? (result as CancelHalfLeaveResultCode)
       : 'invalid';
+    return { code, ...(rowError ? { error: rowError } : {}) };
   } catch (err) {
     console.warn('Error cancelling half leave:', err);
-    return isConnectionError(err) ? 'connection_error' : 'invalid';
+    return isConnectionError(err)
+      ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
+      : { code: 'invalid', error: extractHalfLeaveError(err) };
   }
 }

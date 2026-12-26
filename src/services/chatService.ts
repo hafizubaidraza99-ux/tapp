@@ -1179,6 +1179,31 @@ export async function sendChatMessage(
   }
 }
 
+export interface GetChatContactsOptions {
+  allowedClassIds?: string[];
+  allowedClassNames?: string[];
+}
+
+function isInactiveOrDeletedContactRow(item: Record<string, any>): boolean {
+  if (
+    item.is_active === false ||
+    item.is_active === 'false' ||
+    item.is_active === 0 ||
+    item.active === false ||
+    item.active === 'false' ||
+    item.active === 0 ||
+    item.is_deleted === true ||
+    item.deleted === true ||
+    (item.deleted_at !== null &&
+      item.deleted_at !== undefined &&
+      String(item.deleted_at).trim() !== '')
+  ) {
+    return true;
+  }
+  const st = String(item.status ?? '').trim().toLowerCase();
+  return st === 'inactive' || st === 'deleted' || st === 'deactivated' || st === 'archived';
+}
+
 /**
  * Fetch available contacts for starting a new chat.
  */
@@ -1186,7 +1211,8 @@ export async function getChatContacts(
   role: UserRole,
   userId: string,
   pin: string,
-  headAuth?: HeadChatAuth
+  headAuth?: HeadChatAuth,
+  options?: GetChatContactsOptions
 ): Promise<ChatContactsResult> {
   if (!userId || (role !== 'head' && !pin) || (role === 'head' && !headAuth?.accessToken)) {
     return {
@@ -1234,25 +1260,48 @@ export async function getChatContacts(
 
     const collectedRaw: any[] = [];
     const seenRawRefs = new Set<any>();
-    const pushItem = (item: any, inferredRole?: string) => {
+    const pushItem = (
+      item: any,
+      inferredRole?: string,
+      inheritedClass?: { class_id?: string; class_name?: string; student_name?: string }
+    ) => {
       if (!item || typeof item !== 'object' || seenRawRefs.has(item)) return;
       seenRawRefs.add(item);
-      if (inferredRole && !item.role && !item.user_role && !item.contact_role && !item.type && !item.user_type) {
-        collectedRaw.push({ ...item, role: inferredRole });
-      } else {
-        collectedRaw.push(item);
+      const patched: Record<string, any> = { ...item };
+      if (
+        inferredRole &&
+        !patched.role &&
+        !patched.user_role &&
+        !patched.contact_role &&
+        !patched.type &&
+        !patched.user_type
+      ) {
+        patched.role = inferredRole;
       }
+      if (inheritedClass?.class_id && !patched.class_id && !patched.out_class_id) {
+        patched.class_id = inheritedClass.class_id;
+      }
+      if (inheritedClass?.class_name && !patched.class_name && !patched.out_class_name) {
+        patched.class_name = inheritedClass.class_name;
+      }
+      if (inheritedClass?.student_name && !patched.student_name && !patched.child_name) {
+        patched.child_name = inheritedClass.student_name;
+      }
+      collectedRaw.push(patched);
     };
 
-    if (Array.isArray(data)) {
-      data.forEach((it) => pushItem(it));
-    } else if (row && typeof row === 'object') {
+    const collectFromContainer = (container: Record<string, any>): boolean => {
       const arrayFields: Array<[string, string | undefined]> = [
         ['contacts', undefined],
         ['teachers', 'teacher'],
         ['class_teachers', 'teacher'],
         ['assigned_teachers', 'teacher'],
+        ['subject_teachers', 'teacher'],
+        ['class_subjects', 'teacher'],
+        ['child_teachers', 'teacher'],
         ['head_teachers', 'teacher'],
+        ['staff', undefined],
+        ['recipients', undefined],
         ['heads', 'head'],
         ['principals', 'head'],
         ['parents', 'parent'],
@@ -1260,19 +1309,65 @@ export async function getChatContacts(
       ];
       let foundAnyList = false;
       for (const [key, inferredRole] of arrayFields) {
-        const val = row[key];
+        const val = container[key];
         if (Array.isArray(val)) {
           foundAnyList = true;
           val.forEach((it) => pushItem(it, inferredRole));
         }
       }
-      if (row.principal && typeof row.principal === 'object' && !Array.isArray(row.principal)) {
-        foundAnyList = true;
-        pushItem(row.principal, 'head');
+      if (Array.isArray(container.children)) {
+        container.children.forEach((child: any) => {
+          if (!child || typeof child !== 'object') return;
+          const inherited = {
+            class_id: child.class_id ? String(child.class_id) : undefined,
+            class_name: child.class_name ? String(child.class_name) : undefined,
+            student_name: child.student_name ? String(child.student_name) : undefined,
+          };
+          for (const key of [
+            'teachers',
+            'class_teachers',
+            'assigned_teachers',
+            'subject_teachers',
+          ]) {
+            if (Array.isArray(child[key])) {
+              foundAnyList = true;
+              child[key].forEach((it: any) => pushItem(it, 'teacher', inherited));
+            }
+          }
+          if (child.head_teacher && typeof child.head_teacher === 'object') {
+            foundAnyList = true;
+            pushItem({ ...child.head_teacher, is_head_teacher: true }, 'teacher', inherited);
+          }
+        });
       }
-      if (row.head && typeof row.head === 'object' && !Array.isArray(row.head)) {
+      if (
+        container.principal &&
+        typeof container.principal === 'object' &&
+        !Array.isArray(container.principal)
+      ) {
         foundAnyList = true;
-        pushItem(row.head, 'head');
+        pushItem(container.principal, 'head');
+      }
+      if (
+        container.head &&
+        typeof container.head === 'object' &&
+        !Array.isArray(container.head)
+      ) {
+        foundAnyList = true;
+        pushItem(container.head, 'head');
+      }
+      return foundAnyList;
+    };
+
+    if (Array.isArray(data)) {
+      data.forEach((it) => pushItem(it));
+    } else if (row && typeof row === 'object') {
+      let foundAnyList = collectFromContainer(row);
+      if (row.data && typeof row.data === 'object' && !Array.isArray(row.data)) {
+        if (collectFromContainer(row.data)) foundAnyList = true;
+      } else if (Array.isArray(row.data)) {
+        foundAnyList = true;
+        row.data.forEach((it: any) => pushItem(it));
       }
       if (!foundAnyList) {
         if (isRpcSuccess(row)) {
@@ -1292,10 +1387,40 @@ export async function getChatContacts(
       };
     }
 
-    const contacts: ChatContactItem[] = [];
-    const seenKeys = new Set<string>();
+    const allowedClassIdSet = new Set(
+      (options?.allowedClassIds || [])
+        .map((id) => String(id || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const allowedClassNameSet = new Set(
+      (options?.allowedClassNames || [])
+        .map((name) => String(name || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const hasAllowedClassFilter =
+      role === 'parent' && (allowedClassIdSet.size > 0 || allowedClassNameSet.size > 0);
+
+    type MergedContact = {
+      id: string;
+      name: string;
+      itemRole: string;
+      isPrincipal: boolean;
+      isHeadTeacher: boolean;
+      matchesAllowedClass: boolean;
+      hasAnyClassInfo: boolean;
+      classNames: Set<string>;
+      matchedClassNames: Set<string>;
+      subjectNames: Set<string>;
+      matchedSubjectNames: Set<string>;
+      extraLabels: Set<string>;
+    };
+
+    const mergedMap = new Map<string, MergedContact>();
+
     collectedRaw.forEach((item: any) => {
       if (!item || typeof item !== 'object') return;
+      if (isInactiveOrDeletedContactRow(item)) return;
+
       let itemRole = String(
         item.role ?? item.user_role ?? item.contact_role ?? item.type ?? item.user_type ?? ''
       )
@@ -1304,6 +1429,12 @@ export async function getChatContacts(
       if (itemRole === 'principal' || itemRole === 'school_head') {
         itemRole = 'head';
       }
+
+      const explicitTeacherHead =
+        item.is_head_teacher === true ||
+        item.is_class_head === true ||
+        (item.is_head === true && Boolean(item.teacher_id));
+
       if (role === 'head' && itemRole !== 'teacher' && itemRole !== 'parent') {
         if (item.is_teacher === true || Boolean(item.teacher_id) || Boolean(item.subject_name)) {
           itemRole = 'teacher';
@@ -1316,12 +1447,17 @@ export async function getChatContacts(
           itemRole = 'parent';
         }
       } else if (role === 'parent' && itemRole !== 'teacher' && itemRole !== 'head') {
-        if (item.is_principal === true || item.is_head === true || Boolean(item.head_id)) {
+        if (
+          item.is_principal === true ||
+          Boolean(item.head_id) ||
+          (item.is_head === true && !item.teacher_id && !explicitTeacherHead)
+        ) {
           itemRole = 'head';
         } else {
           itemRole = 'teacher';
         }
       }
+
       const id = String(
         role === 'teacher'
           ? item.parent_id ?? item.id ?? ''
@@ -1340,35 +1476,104 @@ export async function getChatContacts(
       ).trim();
       if (!id || !name) return;
 
-      const dedupeKey = `${itemRole}:${id}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
+      const rawClassId = String(item.class_id ?? item.out_class_id ?? '').trim().toLowerCase();
+      const rawClassName = String(item.class_name ?? item.out_class_name ?? '').trim();
+      const rawClassNameLower = rawClassName.toLowerCase();
+      const rawSubjectName = String(item.subject_name ?? item.out_subject_name ?? '').trim();
+
+      const rowHasClass = Boolean(rawClassId || rawClassName);
+      const rowMatchesClass =
+        !hasAllowedClassFilter ||
+        itemRole === 'head' ||
+        (rawClassId ? allowedClassIdSet.has(rawClassId) : false) ||
+        (rawClassNameLower ? allowedClassNameSet.has(rawClassNameLower) : false);
+
+      // Strict parent class filter: if row carries explicit class info that belongs to another class, ignore it
+      if (hasAllowedClassFilter && itemRole === 'teacher' && rowHasClass && !rowMatchesClass) {
+        return;
+      }
+
+      const key = `${itemRole}:${id}`;
+      let entry = mergedMap.get(key);
+      if (!entry) {
+        entry = {
+          id,
+          name,
+          itemRole,
+          isPrincipal: itemRole === 'head' || item.is_principal === true,
+          isHeadTeacher: explicitTeacherHead,
+          matchesAllowedClass: itemRole === 'head' || (rowHasClass ? rowMatchesClass : false),
+          hasAnyClassInfo: rowHasClass,
+          classNames: new Set<string>(),
+          matchedClassNames: new Set<string>(),
+          subjectNames: new Set<string>(),
+          matchedSubjectNames: new Set<string>(),
+          extraLabels: new Set<string>(),
+        };
+        mergedMap.set(key, entry);
+      } else {
+        if (explicitTeacherHead) entry.isHeadTeacher = true;
+        if (rowHasClass) entry.hasAnyClassInfo = true;
+        if (rowMatchesClass && rowHasClass) entry.matchesAllowedClass = true;
+      }
+
+      if (rawClassName) {
+        entry.classNames.add(rawClassName);
+        if (rowMatchesClass) entry.matchedClassNames.add(rawClassName);
+      }
+      if (rawSubjectName) {
+        entry.subjectNames.add(rawSubjectName);
+        if (rowMatchesClass) entry.matchedSubjectNames.add(rawSubjectName);
+      }
+      for (const field of [item.subtitle, item.student_name, item.child_name]) {
+        if (typeof field === 'string' && field.trim()) {
+          entry.extraLabels.add(field.trim());
+        }
+      }
+    });
+
+    const contacts: ChatContactItem[] = [];
+    mergedMap.forEach((entry) => {
+      if (
+        hasAllowedClassFilter &&
+        entry.itemRole === 'teacher' &&
+        entry.hasAnyClassInfo &&
+        !entry.matchesAllowedClass
+      ) {
+        return;
+      }
 
       const roleLabel =
-        itemRole === 'head'
+        entry.itemRole === 'head'
           ? 'Principal'
-          : itemRole === 'teacher'
-            ? item.is_head_teacher === true || item.is_class_head === true
+          : entry.itemRole === 'teacher'
+            ? entry.isHeadTeacher
               ? 'Head Teacher'
               : 'Teacher'
-            : itemRole === 'parent'
+            : entry.itemRole === 'parent'
               ? 'Parent'
               : '';
+
+      const classesToShow =
+        hasAllowedClassFilter && entry.matchedClassNames.size > 0
+          ? Array.from(entry.matchedClassNames)
+          : Array.from(entry.classNames);
+      const subjectsToShow =
+        hasAllowedClassFilter && entry.matchedSubjectNames.size > 0
+          ? Array.from(entry.matchedSubjectNames)
+          : Array.from(entry.subjectNames);
+
       const subtitleParts = [
         roleLabel,
-        item.subtitle,
-        item.student_name,
-        item.child_name,
-        item.class_name,
-        item.subject_name,
-      ]
-        .map((v) => (typeof v === 'string' ? v.trim() : ''))
-        .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+        ...Array.from(entry.extraLabels),
+        ...classesToShow,
+        ...subjectsToShow,
+      ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
 
       contacts.push({
-        id,
-        name,
-        ...(itemRole ? { role: itemRole } : {}),
+        id: entry.id,
+        name: entry.name,
+        ...(entry.itemRole ? { role: entry.itemRole } : {}),
         ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
       });
     });
@@ -1777,11 +1982,22 @@ export async function getTeacherTeachingClasses(
     }
 
     const classes: TeachingClassOption[] = [];
+    const seenClassSubjects = new Set<string>();
     rawClasses.forEach((item: any) => {
       if (!item || typeof item !== 'object') return;
+      if (
+        isInactiveOrDeletedContactRow(item) ||
+        item.class_active === false ||
+        item.subject_active === false
+      ) {
+        return;
+      }
       const classId = String(item.class_id ?? '').trim();
       const subjectId = String(item.subject_id ?? '').trim();
       if (!classId) return;
+      const key = `${classId}::${subjectId}`;
+      if (seenClassSubjects.has(key)) return;
+      seenClassSubjects.add(key);
       classes.push({
         class_id: classId,
         class_name: String(item.class_name ?? 'Class').trim() || 'Class',

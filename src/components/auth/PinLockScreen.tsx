@@ -25,7 +25,11 @@ import {
   setLocalAppPin,
   verifyLocalAppPin,
 } from '../../services/appLockService';
-import { getSchoolDetails, isGenericSchoolName } from '../../services/schoolService';
+import {
+  getSavedSchoolName,
+  getSchoolDetails,
+  isGenericSchoolName,
+} from '../../services/schoolService';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import { AmelinaLogo } from '../common/AmelinaLogo';
 import { ThemeToggleButton } from '../common/ThemeToggleButton';
@@ -104,6 +108,8 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
         acc.headSession?.schoolName ||
         '';
       if (!isGenericSchoolName(sessionName)) return sessionName.trim();
+      const cachedName = getSavedSchoolName(schoolId);
+      if (cachedName) return cachedName;
       return acc.schoolName || 'School';
     },
     [resolvedSchoolNames, getAccountSchoolId]

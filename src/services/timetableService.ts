@@ -1,5 +1,6 @@
 import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { getTodayDateString, getDayOfWeekInTimezone } from '../utils/dateUtils';
+import { buildScheduleDedupeKey, isActiveScheduleRow } from '../utils/timetableCleaner';
 import { getStoredSession } from './authService';
 
 export interface DisplayPeriodItem {
@@ -109,20 +110,34 @@ export async function getTeacherDefaultTimetable(params: {
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const rows = Array.isArray(rpcData) ? rpcData : [];
+    const seenKeys = new Set<string>();
     const resultPeriods: DefaultPeriodItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row)) return;
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Class Period').trim();
+      const className = String(row.out_class_name || 'Assigned Class').trim();
+
+      const key = buildScheduleDedupeKey({
+        periodNumber,
+        className,
+        subjectName,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
 
       resultPeriods.push({
-        id: row.out_id || `${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${periodNumber}-${className}`,
+        periodNumber,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Class Period',
-        className: row.out_class_name || 'Assigned Class',
+        subjectName,
+        className,
       });
     });
 
@@ -177,21 +192,40 @@ export async function getTeacherArrangements(params: {
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const todayDate = getTodayDateString(params.timezone);
+    const rows = Array.isArray(rpcData) ? rpcData : [];
+    const seenKeys = new Set<string>();
     const resultArrangements: ArrangementPeriodItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, todayDate)) return;
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
-      const coveringForName = row.out_original_teacher_name || row.out_teacher_name || row.out_original_teacher || 'Absent Teacher';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Class Period').trim();
+      const className = String(row.out_class_name || 'Assigned Class').trim();
+      const coveringForName = String(
+        row.out_original_teacher_name || row.out_teacher_name || row.out_original_teacher || 'Absent Teacher'
+      ).trim();
+
+      const key = buildScheduleDedupeKey({
+        dateOrWeekday: todayDate,
+        periodNumber,
+        className,
+        subjectName,
+        teacherName: coveringForName,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
 
       resultArrangements.push({
-        id: row.out_id || `${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${periodNumber}-${className}`,
+        periodNumber,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Class Period',
-        className: row.out_class_name || 'Assigned Class',
+        subjectName,
+        className,
         coveringForName,
       });
     });
@@ -248,22 +282,39 @@ export async function getTeacherArrangementsByDate(params: {
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const rows = Array.isArray(rpcData) ? rpcData : [];
+    const seenKeys = new Set<string>();
     const resultArrangements: ArrangementPeriodItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, targetDate)) return;
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
-      const coveringForName =
-        row.out_original_teacher_name || row.out_teacher_name || row.out_original_teacher || 'Absent Teacher';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Class Period').trim();
+      const className = String(row.out_class_name || 'Assigned Class').trim();
+      const coveringForName = String(
+        row.out_original_teacher_name || row.out_teacher_name || row.out_original_teacher || 'Absent Teacher'
+      ).trim();
+
+      const key = buildScheduleDedupeKey({
+        dateOrWeekday: targetDate,
+        periodNumber,
+        className,
+        subjectName,
+        teacherName: coveringForName,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
 
       resultArrangements.push({
-        id: row.out_id || `${targetDate}-${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${targetDate}-${periodNumber}-${className}`,
+        periodNumber,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Class Period',
-        className: row.out_class_name || 'Assigned Class',
+        subjectName,
+        className,
         coveringForName,
       });
     });
@@ -319,25 +370,43 @@ export async function getTeacherClassTimetable(params: {
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const todayDate = getTodayDateString(params.timezone);
+    const rows = Array.isArray(rpcData) ? rpcData : [];
     let className = 'Class Timetable';
+    const seenKeys = new Set<string>();
     const resultPeriods: ClassTimetableDetailItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, todayDate)) return;
       if (row.out_class_name) {
         className = row.out_class_name;
       }
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Subject').trim();
+      const teacherName = String(row.out_teacher_name || 'Teacher').trim();
+      const rowClassName = String(row.out_class_name || className).trim();
+
+      const key = buildScheduleDedupeKey({
+        dateOrWeekday: todayDate,
+        periodNumber,
+        className: rowClassName,
+        subjectName,
+        teacherName,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
 
       resultPeriods.push({
-        id: row.out_id || `${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${periodNumber}-${rowClassName}`,
+        periodNumber,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Subject',
-        teacherName: row.out_teacher_name || 'Teacher',
-        className: row.out_class_name || className,
+        subjectName,
+        teacherName,
+        className: rowClassName,
       });
     });
 
@@ -391,23 +460,42 @@ export async function getTeacherClassArrangements(params: {
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const todayDate = getTodayDateString(params.timezone);
+    const rows = Array.isArray(rpcData) ? rpcData : [];
+    const seenKeys = new Set<string>();
     const resultArrangements: ClassArrangementItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, todayDate)) return;
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Subject').trim();
+      const className = String(row.out_class_name || 'Class').trim();
+      const absentTeacherName = String(row.out_original_teacher_name || 'Teacher').trim();
       const coverStatus = row.out_cover_status || 'uncovered';
-      const coveringTeacherName = coverStatus === 'covered' && row.out_assigned_teacher_name ? row.out_assigned_teacher_name : 'Uncovered';
+      const coveringTeacherName =
+        coverStatus === 'covered' && row.out_assigned_teacher_name ? String(row.out_assigned_teacher_name).trim() : 'Uncovered';
+
+      const key = buildScheduleDedupeKey({
+        dateOrWeekday: todayDate,
+        periodNumber,
+        className,
+        subjectName,
+        teacherName: absentTeacherName,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
 
       resultArrangements.push({
-        id: row.out_id || `${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${periodNumber}-${className}`,
+        periodNumber,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Subject',
-        className: row.out_class_name || 'Class',
-        absentTeacherName: row.out_original_teacher_name || 'Teacher',
+        subjectName,
+        className,
+        absentTeacherName,
         coveringTeacherName,
         coverStatus,
       });
@@ -460,26 +548,43 @@ export async function getClassArrangementsByDate(date: string): Promise<{
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const rows = Array.isArray(rpcData) ? rpcData : [];
+    const seenKeys = new Set<string>();
     const resultArrangements: ClassArrangementItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, targetDate)) return;
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Subject').trim();
+      const className = String(row.out_class_name || 'Class').trim();
+      const absentTeacherName = String(row.out_original_teacher_name || 'Teacher').trim();
       const coverStatus = row.out_cover_status || 'uncovered';
       const coveringTeacherName =
         coverStatus === 'covered' && row.out_assigned_teacher_name
-          ? row.out_assigned_teacher_name
+          ? String(row.out_assigned_teacher_name).trim()
           : 'Uncovered';
 
+      const key = buildScheduleDedupeKey({
+        dateOrWeekday: targetDate,
+        periodNumber,
+        className,
+        subjectName,
+        teacherName: absentTeacherName,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+
       resultArrangements.push({
-        id: row.out_id || `${targetDate}-${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${targetDate}-${periodNumber}-${className}`,
+        periodNumber,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Subject',
-        className: row.out_class_name || 'Class',
-        absentTeacherName: row.out_original_teacher_name || 'Teacher',
+        subjectName,
+        className,
+        absentTeacherName,
         coveringTeacherName,
         coverStatus,
       });
@@ -539,10 +644,12 @@ export async function getTeacherTodayTimetable(params: {
       };
     }
 
-    const rows = (rpcData as any[]) || [];
+    const rows = Array.isArray(rpcData) ? rpcData : [];
+    const seenKeys = new Set<string>();
     const resultPeriods: DisplayPeriodItem[] = [];
 
     rows.forEach((row: any) => {
+      if (!isActiveScheduleRow(row, todayDate)) return;
       const coverStatus = row.out_cover_status || 'regular';
       const isCovering = coverStatus === 'covered' && row.out_assigned_teacher_id === params.teacherId;
       const isCovered = coverStatus === 'covered' && row.out_original_teacher_id === params.teacherId && row.out_assigned_teacher_id !== params.teacherId;
@@ -551,15 +658,29 @@ export async function getTeacherTodayTimetable(params: {
 
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
+      const periodNumber = Number(row.out_period_number || 1);
+      const subjectName = String(row.out_subject_name || 'Class Period').trim();
+      const className = String(row.out_class_name || 'Assigned Class').trim();
+
+      const key = buildScheduleDedupeKey({
+        dateOrWeekday: row.out_date || todayDate,
+        periodNumber,
+        className,
+        subjectName,
+        teacherName: isCovering ? originalTeacherName : params.teacherId,
+        startTime,
+      });
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
 
       resultPeriods.push({
-        id: row.out_id || `${row.out_date}-${row.out_period_number}`,
-        periodNumber: row.out_period_number || 1,
+        id: row.out_id || `${row.out_date || todayDate}-${periodNumber}`,
+        periodNumber,
         periodName: undefined,
         startTime,
         endTime,
-        subjectName: row.out_subject_name || 'Class Period',
-        className: row.out_class_name || 'Assigned Class',
+        subjectName,
+        className,
         isCovering,
         isCovered,
         originalTeacherName,
@@ -618,12 +739,25 @@ export async function getTeacherPaperDuty(): Promise<{
       };
     }
 
+    const todayDate = getTodayDateString(session?.schoolTimezone || 'UTC');
     const rows = Array.isArray(rpcData) ? rpcData : [];
-    const duties: PaperDutyItem[] = rows.map((row: any, idx: number) => ({
-      id: `${row.out_class_name || 'class'}-${row.out_period_number ?? idx}-${idx}`,
-      className: row.out_class_name || 'Class',
-      periodNumber: Number(row.out_period_number ?? 1),
-    }));
+    const seenDutyKeys = new Set<string>();
+    const duties: PaperDutyItem[] = [];
+
+    rows.forEach((row: any, idx: number) => {
+      if (!isActiveScheduleRow(row, todayDate)) return;
+      const className = String(row.out_class_name || 'Class').trim();
+      const periodNumber = Number(row.out_period_number ?? 1);
+      const key = `${periodNumber}|${className.toLowerCase()}`;
+      if (seenDutyKeys.has(key)) return;
+      seenDutyKeys.add(key);
+
+      duties.push({
+        id: `${className || 'class'}-${periodNumber}-${idx}`,
+        className,
+        periodNumber,
+      });
+    });
 
     duties.sort((a, b) => a.periodNumber - b.periodNumber || a.className.localeCompare(b.className));
 

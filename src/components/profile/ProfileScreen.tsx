@@ -11,11 +11,18 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { TeacherSession } from '../../types';
-import { clearSession, changeTeacherPin, loginWithPinById } from '../../services/authService';
+import {
+  clearSession,
+  changeTeacherPin,
+  fetchFreshTeacherProfile,
+  getStoredSession,
+  loginWithPinById,
+} from '../../services/authService';
 import { getAccountKey, updateSavedTeacherPin } from '../../services/accountService';
 import { clearRateLimit } from '../../services/appLockService';
 import { requestAndRegisterPushToken, disablePushNotifications } from '../../services/pushService';
 import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
+import { formatWorkingDaysLabel } from '../../utils/workingDays';
 import { PinActionResult, SetAppPinModal } from '../auth/SetAppPinModal';
 import { ThemeToggleButton } from '../common/ThemeToggleButton';
 
@@ -23,11 +30,20 @@ interface ProfileScreenProps {
   session: TeacherSession;
   onLogout: () => void;
   onPinChanged?: (newPin: string) => void;
+  onSchoolMetaResolved?: (meta: { schoolName?: string; timezone?: string; workingDays?: string }) => void;
 }
 
-export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout, onPinChanged }) => {
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({
+  session,
+  onLogout,
+  onPinChanged,
+  onSchoolMetaResolved,
+}) => {
   const [showPinModal, setShowPinModal] = useState(false);
   const [pinSavedNotice, setPinSavedNotice] = useState<string | null>(null);
+  const [liveWorkingDays, setLiveWorkingDays] = useState<string | undefined>(() =>
+    formatWorkingDaysLabel(session.workingDays)
+  );
 
   const [notifState, setNotifState] = useState<'on' | 'off' | 'blocked'>('off');
   const [actionLoading, setActionLoading] = useState<'enabling' | 'disabling' | null>(null);
@@ -55,7 +71,35 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
   useEffect(() => {
     refreshNotifStatus();
     setBlockedRetryMessage(null);
-  }, []);
+    setLiveWorkingDays(formatWorkingDaysLabel(session.workingDays));
+    const pin = session.pin || getStoredSession()?.pin || '';
+    if (!pin || !session.teacherId) return;
+    let cancelled = false;
+    void fetchFreshTeacherProfile(
+      {
+        teacherId: session.teacherId,
+        phone: session.whatsappNumber,
+        pin,
+        schoolId: session.schoolId,
+      },
+      { force: true }
+    ).then((res) => {
+      if (cancelled || !res.ok) return;
+      if (res.workingDays) {
+        setLiveWorkingDays(res.workingDays);
+      }
+      if (res.workingDays || res.schoolName || res.schoolTimezone) {
+        onSchoolMetaResolved?.({
+          ...(res.schoolName ? { schoolName: res.schoolName } : {}),
+          ...(res.schoolTimezone ? { timezone: res.schoolTimezone } : {}),
+          ...(res.workingDays ? { workingDays: res.workingDays } : {}),
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.teacherId, session.whatsappNumber, session.pin, session.schoolId, session.workingDays, onSchoolMetaResolved]);
 
   const handleToggleNotifications = async () => {
     setBlockedRetryMessage(null);
@@ -211,7 +255,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
               <span className="text-xs font-medium text-neutral-600 dark:text-neutral-300">Working Days</span>
             </div>
             <span className="text-xs font-bold text-[#1D0410] dark:text-white">
-              {session.workingDays || 'Mon-Fri'}
+              {liveWorkingDays || formatWorkingDaysLabel(session.workingDays) || 'Not set'}
             </span>
           </div>
 

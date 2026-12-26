@@ -29,14 +29,20 @@ import {
 } from '../../services/teacherService';
 import {
   getTeacherDefaultTimetable,
+  getTeacherTodayTimetable,
   DefaultPeriodItem,
 } from '../../services/timetableService';
+import { fetchFreshTeacherProfile, getStoredSession } from '../../services/authService';
+import { getSavedSchoolTimezone, getSchoolDetails } from '../../services/schoolService';
+import { isPeriodRemainingAtTime } from '../../services/halfLeaveService';
 import {
   formatFriendlyDate,
   formatVacationDate,
+  getCurrentSchoolTime,
   getDayOfWeekInTimezone,
   getTodayDateString,
 } from '../../utils/dateUtils';
+import { formatWorkingDaysLabel, parseWorkingDayIndexes } from '../../utils/workingDays';
 
 const TRANSFER_RPC_TIMEOUT_MS = 10000;
 
@@ -72,56 +78,16 @@ interface PeriodTransferModalProps {
     incoming: IncomingTransferRequest[],
     outgoing: OutgoingTransferRequest[]
   ) => void;
+  onSchoolMetaResolved?: (meta: {
+    schoolName?: string;
+    timezone?: string;
+    workingDays?: string;
+    clearWorkingDays?: boolean;
+  }) => void;
   onClose: () => void;
 }
 
 const DAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DAY_INDEX_MAP: Record<string, number> = {
-  sun: 0,
-  sunday: 0,
-  mon: 1,
-  monday: 1,
-  tue: 2,
-  tues: 2,
-  tuesday: 2,
-  wed: 3,
-  wednesday: 3,
-  thu: 4,
-  thur: 4,
-  thurs: 4,
-  thursday: 4,
-  fri: 5,
-  friday: 5,
-  sat: 6,
-  saturday: 6,
-};
-
-function parseWorkingDayIndexes(workingDays?: string): Set<number> {
-  const raw = String(workingDays || 'Mon-Fri').trim().toLowerCase();
-  if (!raw || raw.includes('all') || raw === 'daily') {
-    return new Set([0, 1, 2, 3, 4, 5, 6]);
-  }
-  const result = new Set<number>();
-  const parts = raw.split(/[,;/]+/).map((s) => s.trim()).filter(Boolean);
-  for (const part of parts) {
-    const range = part.split(/\s*[-–to]+\s*/).map((s) => s.trim()).filter(Boolean);
-    if (range.length === 2 && DAY_INDEX_MAP[range[0]] !== undefined && DAY_INDEX_MAP[range[1]] !== undefined) {
-      let cur = DAY_INDEX_MAP[range[0]];
-      const end = DAY_INDEX_MAP[range[1]];
-      for (let i = 0; i < 7; i++) {
-        result.add(cur);
-        if (cur === end) break;
-        cur = (cur + 1) % 7;
-      }
-    } else if (DAY_INDEX_MAP[part] !== undefined) {
-      result.add(DAY_INDEX_MAP[part]);
-    }
-  }
-  if (result.size === 0) {
-    return new Set([1, 2, 3, 4, 5]);
-  }
-  return result;
-}
 
 function addDaysToIso(isoDate: string, days: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -187,9 +153,15 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
   vacationMessage,
   vacationAttendanceRequired,
   onRequestsUpdated,
+  onSchoolMetaResolved,
   onClose,
 }) => {
+  const [liveTimezone, setLiveTimezone] = useState<string>(schoolTimezone);
+  const [liveWorkingDays, setLiveWorkingDays] = useState<string | undefined>(() =>
+    formatWorkingDaysLabel(workingDays)
+  );
   const [periods, setPeriods] = useState<TransferPeriodItem[]>([]);
+  const [assignedTodayPeriods, setAssignedTodayPeriods] = useState<DefaultPeriodItem[]>([]);
   const [nextDayPeriods, setNextDayPeriods] = useState<DefaultPeriodItem[]>([]);
   const [nextWorkingDate, setNextWorkingDate] = useState<string>('');
   const [teachers, setTeachers] = useState<TransferTeacherOption[]>([]);
@@ -223,9 +195,13 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
 
   // Keep latest callback in a ref so inline callbacks from parent never trigger an infinite load loop
   const onRequestsUpdatedRef = useRef(onRequestsUpdated);
+  const onSchoolMetaResolvedRef = useRef(onSchoolMetaResolved);
   useEffect(() => {
     onRequestsUpdatedRef.current = onRequestsUpdated;
   }, [onRequestsUpdated]);
+  useEffect(() => {
+    onSchoolMetaResolvedRef.current = onSchoolMetaResolved;
+  }, [onSchoolMetaResolved]);
 
   const mountedRef = useRef<boolean>(true);
   useEffect(() => {
@@ -247,7 +223,25 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
       setTeachersError(null);
 
       try {
-        const [periodsSettled, teachersSettled, requestsSettled] = await Promise.allSettled([
+        const storedPhone = getStoredSession()?.whatsappNumber || '';
+        const [
+          profileSettled,
+          schoolSettled,
+          periodsSettled,
+          teachersSettled,
+          requestsSettled,
+          defaultTtSettled,
+        ] = await Promise.allSettled([
+          withRpcTimeout(
+            fetchFreshTeacherProfile(
+              { teacherId, phone: storedPhone, pin, schoolId },
+              { force: true }
+            ),
+            'fetch_teacher_profile'
+          ),
+          schoolId
+            ? withRpcTimeout(getSchoolDetails(schoolId, { force: true }), 'get_school_details')
+            : Promise.resolve(null),
           withRpcTimeout(
             getMyPeriodsForTransfer(teacherId, pin),
             'get_my_periods_for_transfer'
@@ -260,16 +254,113 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
             getMyTransferRequests(teacherId, pin),
             'get_my_transfer_requests'
           ),
+          withRpcTimeout(
+            getTeacherDefaultTimetable({
+              schoolId,
+              teacherId,
+              timezone: schoolTimezone,
+            }),
+            'get_my_default_timetable'
+          ),
         ]);
 
         if (!mountedRef.current) return;
 
-        if (periodsSettled.status === 'fulfilled') {
-          if (periodsSettled.value.ok) {
-            setPeriods(periodsSettled.value.periods);
-            if (periodsSettled.value.periods.length === 0) {
-              const workingSet = parseWorkingDayIndexes(workingDays);
-              const todayStr = getTodayDateString(schoolTimezone);
+        const freshProfile = profileSettled.status === 'fulfilled' ? profileSettled.value : null;
+        const freshSchool = schoolSettled.status === 'fulfilled' ? schoolSettled.value : null;
+        const resolvedTz =
+          (freshSchool?.timezoneFromServer && freshSchool.school?.timezone) ||
+          freshProfile?.schoolTimezone ||
+          getSavedSchoolTimezone(schoolId) ||
+          schoolTimezone ||
+          'UTC';
+        const resolvedWorkingDays = freshProfile?.workingDays
+          ? formatWorkingDaysLabel(freshProfile.workingDays)
+          : freshProfile?.ok
+            ? undefined
+            : formatWorkingDaysLabel(workingDays);
+        const shouldClearWorkingDays = Boolean(freshProfile?.ok && !freshProfile.workingDays);
+
+        setLiveTimezone(resolvedTz);
+        setLiveWorkingDays(resolvedWorkingDays || '');
+        if (resolvedWorkingDays || shouldClearWorkingDays || freshProfile?.schoolName || resolvedTz) {
+          onSchoolMetaResolvedRef.current?.({
+            ...(freshProfile?.schoolName ? { schoolName: freshProfile.schoolName } : {}),
+            ...(resolvedTz ? { timezone: resolvedTz } : {}),
+            ...(resolvedWorkingDays ? { workingDays: resolvedWorkingDays } : {}),
+            ...(shouldClearWorkingDays ? { clearWorkingDays: true } : {}),
+          });
+        }
+
+        const todayStr = getTodayDateString(resolvedTz);
+        const nowHHMM = getCurrentSchoolTime(resolvedTz).timeString;
+
+        const rpcTransferPeriods =
+          periodsSettled.status === 'fulfilled' && periodsSettled.value.ok
+            ? periodsSettled.value.periods
+            : null;
+
+        if (rpcTransferPeriods && rpcTransferPeriods.length > 0) {
+          setPeriods(rpcTransferPeriods);
+          setAssignedTodayPeriods([]);
+          setNextDayPeriods([]);
+          setNextWorkingDate('');
+        } else {
+          // Check today's daily timetable for remaining assigned periods regardless of cached working_days
+          const todayTtRes = await getTeacherTodayTimetable({
+            schoolId,
+            teacherId,
+            timezone: resolvedTz,
+          }).catch(() => ({ periods: [] as any[], todayDate: todayStr, dayName: '' }));
+          if (!mountedRef.current) return;
+
+          const uuidRegex =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const remainingTodayTt = todayTtRes.periods.filter(
+            (p) => !p.isCovered && isPeriodRemainingAtTime(p.startTime, p.endTime, nowHHMM)
+          );
+          const mappedTransferable = remainingTodayTt
+            .filter((p) => uuidRegex.test(String(p.id || '')))
+            .map((p) => ({
+              daily_timetable_id: p.id,
+              date: todayStr,
+              class_name: p.className,
+              period_no: p.periodNumber,
+              subject_name: p.subjectName,
+            }));
+
+          if (mappedTransferable.length > 0) {
+            setPeriods(mappedTransferable);
+            setAssignedTodayPeriods([]);
+            setNextDayPeriods([]);
+            setNextWorkingDate('');
+          } else {
+            let defPeriods: DefaultPeriodItem[] = [];
+            if (resolvedTz !== schoolTimezone) {
+              const liveDefRes = await getTeacherDefaultTimetable({
+                schoolId,
+                teacherId,
+                timezone: resolvedTz,
+              }).catch(() => ({ periods: [] as DefaultPeriodItem[], dayName: '', todayDate: todayStr, error: undefined }));
+              if (!mountedRef.current) return;
+              defPeriods = !liveDefRes.error ? liveDefRes.periods : [];
+            } else {
+              defPeriods =
+                defaultTtSettled.status === 'fulfilled' && !defaultTtSettled.value.error
+                  ? defaultTtSettled.value.periods
+                  : [];
+            }
+            const remainingDefaultToday = defPeriods.filter((dp) =>
+              isPeriodRemainingAtTime(dp.startTime, dp.endTime, nowHHMM)
+            );
+            setPeriods([]);
+            if (remainingDefaultToday.length > 0) {
+              setAssignedTodayPeriods(remainingDefaultToday);
+              setNextDayPeriods([]);
+              setNextWorkingDate('');
+            } else {
+              setAssignedTodayPeriods([]);
+              const workingSet = parseWorkingDayIndexes(resolvedWorkingDays);
               const vacS = vacationStart ? String(vacationStart).slice(0, 10) : '';
               const vacE = vacationEnd ? String(vacationEnd).slice(0, 10) : '';
               let candidate = '';
@@ -277,45 +368,27 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                 const d = addDaysToIso(todayStr, offset);
                 const dow = getIsoDayOfWeek(d);
                 const inVac = Boolean(vacS && vacE && d >= vacS && d <= vacE);
-                if (workingSet.has(dow) && !inVac) {
+                if ((!workingSet || workingSet.has(dow)) && !inVac) {
                   candidate = d;
                   break;
                 }
               }
               setNextWorkingDate(candidate);
-              void getTeacherDefaultTimetable({
-                schoolId,
-                teacherId,
-                timezone: schoolTimezone,
-              })
-                .then((defRes) => {
-                  if (!mountedRef.current) return;
-                  if (!defRes.error && defRes.periods.length > 0) {
-                    setNextDayPeriods(defRes.periods);
-                  } else {
-                    setNextDayPeriods([]);
-                  }
-                })
-                .catch(() => {
-                  if (mountedRef.current) setNextDayPeriods([]);
-                });
-            } else {
-              setNextDayPeriods([]);
-              setNextWorkingDate('');
+              setNextDayPeriods(defPeriods);
             }
-          } else {
-            setPeriods([]);
+          }
+
+          if (periodsSettled.status === 'fulfilled' && !periodsSettled.value.ok) {
             setPeriodsError(
               periodsSettled.value.error ||
                 'Could not load your periods (get_my_periods_for_transfer). Please try again.'
             );
+          } else if (periodsSettled.status === 'rejected') {
+            setPeriodsError(
+              periodsSettled.reason?.message ||
+                'Could not load your periods (get_my_periods_for_transfer). Please try again.'
+            );
           }
-        } else {
-          setPeriods([]);
-          setPeriodsError(
-            periodsSettled.reason?.message ||
-              'Could not load your periods (get_my_periods_for_transfer). Please try again.'
-          );
         }
 
         if (teachersSettled.status === 'fulfilled') {
@@ -367,7 +440,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
         }
       }
     },
-    [teacherId, pin]
+    [teacherId, pin, schoolId, schoolTimezone, workingDays, vacationStart, vacationEnd]
   );
 
   useEffect(() => {
@@ -528,7 +601,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
   const pendingIncoming = incoming.filter((item) => item.status === 'pending');
 
   const formatPeriodLine = (date: string, periodNo: number) => {
-    const dateLabel = date ? formatVacationDate(date, schoolTimezone) : '';
+    const dateLabel = date ? formatVacationDate(date, liveTimezone) : '';
     const periodLabel = periodNo > 0 ? `Period ${periodNo}` : '';
     return [dateLabel, periodLabel].filter(Boolean).join(' · ');
   };
@@ -599,7 +672,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                   My Periods
                 </h3>
 
-                {periodsError ? (
+                {periodsError && periods.length === 0 && assignedTodayPeriods.length === 0 ? (
                   <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-3">
                     <div className="flex items-start gap-2 min-w-0">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
@@ -613,11 +686,46 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                       Retry
                     </button>
                   </div>
+                ) : periods.length === 0 && assignedTodayPeriods.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {periodsError && (
+                      <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{periodsError}</span>
+                      </div>
+                    )}
+                    {assignedTodayPeriods.map((ap) => (
+                      <div
+                        key={`assigned-today-${ap.id}-${ap.periodNumber}`}
+                        className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug truncate">
+                            {ap.subjectName || 'Period'}
+                          </h4>
+                          {ap.className && (
+                            <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300 mt-0.5 truncate">
+                              {ap.className}
+                            </p>
+                          )}
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                            {formatPeriodLine(getTodayDateString(liveTimezone), ap.periodNumber)} · {ap.startTime}–{ap.endTime}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] font-semibold shrink-0">
+                          Scheduled Today
+                        </span>
+                      </div>
+                    ))}
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 px-1 leading-relaxed">
+                      These remaining periods come from today&apos;s timetable schedule. If transfer isn&apos;t active on the server yet, ask your principal to check today&apos;s daily timetable generation.
+                    </p>
+                  </div>
                 ) : periods.length === 0 ? (() => {
-                  const workingSet = parseWorkingDayIndexes(workingDays);
-                  const todayStr = getTodayDateString(schoolTimezone);
-                  const todayDow = getDayOfWeekInTimezone(schoolTimezone);
-                  const isWorkingToday = workingSet.has(todayDow);
+                  const workingSet = parseWorkingDayIndexes(liveWorkingDays);
+                  const todayStr = getTodayDateString(liveTimezone);
+                  const todayDow = getDayOfWeekInTimezone(liveTimezone);
+                  const isWorkingToday = workingSet ? workingSet.has(todayDow) : true;
                   const vacS = vacationStart ? String(vacationStart).slice(0, 10) : '';
                   const vacE = vacationEnd ? String(vacationEnd).slice(0, 10) : '';
                   const isVacationToday = Boolean(
@@ -627,8 +735,8 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                     ? vacationAttendanceRequired
                       ? vacationMessage || 'Today is a special school event day with no regular timetable periods.'
                       : vacationMessage || 'School is on vacation today, so there are no periods to transfer.'
-                    : !isWorkingToday
-                      ? `Today (${DAY_NAMES_SHORT[todayDow]}) is not one of your working days${workingDays ? ` (${workingDays})` : ''}.`
+                    : workingSet && !isWorkingToday && liveWorkingDays
+                      ? `Today (${DAY_NAMES_SHORT[todayDow]}) is not one of your working days (${liveWorkingDays}).`
                       : 'No transferable periods left today. Your scheduled periods may have ended or none are assigned today.';
 
                   return (
@@ -647,7 +755,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                           <div className="space-y-0.5">
                             <p className="text-[11px] font-bold uppercase tracking-wider text-[#C9A227]">
                               Next Working Day Schedule
-                              {nextWorkingDate ? ` · ${formatFriendlyDate(nextWorkingDate, schoolTimezone)}` : ''}
+                              {nextWorkingDate ? ` · ${formatFriendlyDate(nextWorkingDate, liveTimezone)}` : ''}
                             </p>
                             <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
                               Preview only — transfers become available once the school day starts.

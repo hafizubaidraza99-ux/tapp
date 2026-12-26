@@ -43,7 +43,12 @@ import {
   saveParentSession,
   saveRememberedParent,
 } from '../../services/parentService';
-import { getSchoolDetails, isGenericSchoolName } from '../../services/schoolService';
+import {
+  getSavedSchoolName,
+  getSchoolDetails,
+  isGenericSchoolName,
+  saveSchoolName,
+} from '../../services/schoolService';
 import { getChats, getTotalUnreadCount } from '../../services/chatService';
 import { requestAndRegisterParentPushToken } from '../../services/pushService';
 import { AmelinaLogo } from '../common/AmelinaLogo';
@@ -70,6 +75,7 @@ import {
   mergeNotificationsNewestFirst,
   buildParentLeaveNotificationItems,
   buildParentFeeNotificationItems,
+  normalizeMonthKey,
 } from '../../utils/dateUtils';
 
 interface ParentHomeScreenProps {
@@ -211,7 +217,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const [children, setChildren] = useState<ParentChild[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [schoolName, setSchoolName] = useState<string>(
-    !isGenericSchoolName(session.school_name) ? session.school_name : 'School'
+    !isGenericSchoolName(session.school_name)
+      ? session.school_name
+      : getSavedSchoolName(session.school_id) || 'School'
   );
   const schoolNameRef = useRef<string>(schoolName);
   useEffect(() => {
@@ -387,6 +395,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     (candidate?: string | null) => {
       const trimmed = String(candidate || '').trim();
       if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      if (session.school_id) {
+        saveSchoolName(session.school_id, trimmed);
+      }
       setSchoolName((prev) => (prev === trimmed ? prev : trimmed));
       try {
         const updatedSession: ParentSession = { ...session, school_name: trimmed };
@@ -607,7 +618,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       return;
     }
     try {
-      const currentMonth = getDeviceTodayDateString().slice(0, 7);
+      const currentMonth =
+        normalizeMonthKey(getDeviceTodayDateString()) || getDeviceTodayDateString().slice(0, 7);
       const report = await getParentMonthlyReport(session.parent_id, session.pin, currentMonth, {
         force,
       });
@@ -734,16 +746,20 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
   // Prioritize current month's challan first, then fall back to most recent challan
   const currentMonthChallan =
-    feeChallans.find((c) => String(c.month || '').slice(0, 7) === currentMonthStr) || null;
+    feeChallans.find(
+      (c) => (normalizeMonthKey(c.month) || String(c.month || '').slice(0, 7)) === currentMonthStr
+    ) || null;
   const newestChallan = currentMonthChallan || feeChallans[0] || null;
   const olderChallans = newestChallan
     ? feeChallans.filter((c) => c.challan_id !== newestChallan.challan_id)
     : [];
 
+  const normalizedReportMonth = normalizeMonthKey(monthlyReport.month);
+
   // Default Monthly Report to current month (e.g. December 2026) even if backend RPC returns previous month
   const effectiveMonthlyReport: ParentMonthlyReport = (() => {
-    if (monthlyReport.month === currentMonthStr && monthlyReport.children.length > 0) {
-      return monthlyReport;
+    if (normalizedReportMonth === currentMonthStr && monthlyReport.children.length > 0) {
+      return { ...monthlyReport, month: normalizedReportMonth };
     }
     if (children.length === 0) {
       return monthlyReport;
@@ -753,9 +769,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         monthlyReport.children.find(
           (c) =>
             c.student_id === child.student_id &&
-            String(c.month || '').slice(0, 7) === currentMonthStr
+            (normalizeMonthKey(c.month) || String(c.month || '').slice(0, 7)) === currentMonthStr
         ) ||
-        (!monthlyReport.month || monthlyReport.month === currentMonthStr
+        (!normalizedReportMonth || normalizedReportMonth === currentMonthStr
           ? monthlyReport.children.find((c) => c.student_id === child.student_id)
           : undefined);
       const isSelected = selectedChild?.student_id === child.student_id;
@@ -772,12 +788,15 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       }
       const childChallan =
         (isSelected
-          ? feeChallans.find((c) => String(c.month || '').slice(0, 7) === currentMonthStr)
+          ? feeChallans.find(
+              (c) =>
+                (normalizeMonthKey(c.month) || String(c.month || '').slice(0, 7)) === currentMonthStr
+            )
           : null) ||
         allChildFeeChallans.find(
           (c) =>
             c.student_name === child.student_name &&
-            String(c.month || '').slice(0, 7) === currentMonthStr
+            (normalizeMonthKey(c.month) || String(c.month || '').slice(0, 7)) === currentMonthStr
         ) ||
         null;
       const feeStatus =
@@ -808,13 +827,17 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         remark: matchedCurrent?.remark ?? null,
       };
     });
-    return { month: currentMonthStr, children: builtChildren };
+    return {
+      month: currentMonthStr,
+      children: builtChildren,
+      ...(monthlyReport.error ? { error: monthlyReport.error } : {}),
+    };
   })();
   const previousMonthReport =
-    monthlyReport.month &&
-    monthlyReport.month !== currentMonthStr &&
+    normalizedReportMonth &&
+    normalizedReportMonth !== currentMonthStr &&
     monthlyReport.children.length > 0
-      ? monthlyReport
+      ? { ...monthlyReport, month: normalizedReportMonth }
       : null;
 
   const handleRefresh = () => {
@@ -1036,12 +1059,16 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       {activeTab === 'chat' ? (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <ChatScreen
-            key={session.parent_id}
+            key={`${session.parent_id}:${children.map((c) => c.class_id || c.class_name || '').join(',')}`}
             role="parent"
             userId={session.parent_id}
             pin={session.pin}
             userName={accountName || children[0]?.student_name || ''}
             schoolId={session.school_id}
+            parentChildrenClasses={children.map((c) => ({
+              classId: c.class_id,
+              className: c.class_name,
+            }))}
             mode="tab"
             onUnreadChange={setChatUnreadCount}
           />
@@ -1679,7 +1706,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               {selectedChild && (
                 <>
                 {/* Monthly Report Card */}
-                {schoolFunctions.monthly_report && effectiveMonthlyReport.children.length > 0 && (
+                {schoolFunctions.monthly_report &&
+                  (effectiveMonthlyReport.children.length > 0 || effectiveMonthlyReport.error) && (
                   <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm overflow-hidden">
                     <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
                       <FileText className="w-4 h-4 text-[#C9A227] shrink-0" />
@@ -1689,6 +1717,13 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                           : 'Monthly Report'}
                       </h3>
                     </div>
+
+                    {effectiveMonthlyReport.error && (
+                      <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{effectiveMonthlyReport.error}</span>
+                      </div>
+                    )}
 
                     <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
                       {effectiveMonthlyReport.children.map((child) => {

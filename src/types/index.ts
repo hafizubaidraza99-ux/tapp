@@ -291,6 +291,7 @@ export interface ParentMonthlyReportChild {
 export interface ParentMonthlyReport {
   month: string;
   children: ParentMonthlyReportChild[];
+  error?: string;
 }
 
 export interface ClassRemarkStudent {

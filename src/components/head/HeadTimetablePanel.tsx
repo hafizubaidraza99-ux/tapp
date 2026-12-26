@@ -46,6 +46,7 @@ import {
   HeadLoadingState,
   ToastMessage,
 } from './HeadUI';
+import { isWorkingDayOnDate } from '../../utils/workingDays';
 
 interface HeadTimetablePanelProps {
   session: HeadSession;
@@ -728,11 +729,27 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                             </option>
                             <option value="__revert__">Original / Revert</option>
                             <option value="__none__">Uncovered / None</option>
-                            {teachers.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
+                            {(() => {
+                              const todayIso = getTodayIso();
+                              const activeTeachers = teachers
+                                .filter((t) => t.is_active !== false)
+                                .slice()
+                                .sort((a, b) => {
+                                  const aWorks = isWorkingDayOnDate(a.working_days, todayIso) ? 0 : 1;
+                                  const bWorks = isWorkingDayOnDate(b.working_days, todayIso) ? 0 : 1;
+                                  return aWorks !== bWorks
+                                    ? aWorks - bWorks
+                                    : a.name.localeCompare(b.name);
+                                });
+                              return activeTeachers.map((t) => {
+                                const worksToday = isWorkingDayOnDate(t.working_days, todayIso);
+                                return (
+                                  <option key={t.id} value={t.id}>
+                                    {worksToday ? t.name : `${t.name} (Off today)`}
+                                  </option>
+                                );
+                              });
+                            })()}
                           </select>
                           {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C9A227]" />}
                         </div>

@@ -20,7 +20,13 @@ import {
   StudentAttendanceStatus,
 } from '../types';
 import { hashParentCode, normalizeParentCode } from '../utils/cryptoUtils';
-import { getSchoolDetails, isGenericSchoolName } from './schoolService';
+import { normalizeMonthKey } from '../utils/dateUtils';
+import {
+  getSavedSchoolName,
+  getSchoolDetails,
+  isGenericSchoolName,
+  saveSchoolName,
+} from './schoolService';
 
 export const PARENT_SESSION_STORAGE_KEY = 'parent_app_session';
 export const REMEMBERED_PARENT_STORAGE_KEY = 'parent_app_remembered_parent';
@@ -157,12 +163,20 @@ export async function joinParentApp(params: {
 
     let schoolName = String(row.out_school_name ?? row.school_name ?? '').trim();
     if (isGenericSchoolName(schoolName)) {
-      const details = await getSchoolDetails(schoolId).catch(() => null);
-      if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
-        schoolName = details.school.name.trim();
+      const cachedName = getSavedSchoolName(schoolId);
+      if (cachedName) {
+        schoolName = cachedName;
       } else {
-        schoolName = 'School';
+        const details = await getSchoolDetails(schoolId).catch(() => null);
+        if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
+          schoolName = details.school.name.trim();
+        } else {
+          schoolName = 'School';
+        }
       }
+    }
+    if (!isGenericSchoolName(schoolName)) {
+      saveSchoolName(schoolId, schoolName);
     }
 
     const session: ParentSession = {
@@ -245,11 +259,19 @@ function handleParentPinResponse(
     return { success: false, error: 'Wrong PIN.' };
   }
 
-  const rawNameCandidates = [row.out_school_name, row.school_name, fallback?.school_name];
+  const rawNameCandidates = [
+    row.out_school_name,
+    row.school_name,
+    fallback?.school_name,
+    getSavedSchoolName(schoolId),
+  ];
   const schoolName =
     rawNameCandidates
       .map((v) => String(v ?? '').trim())
       .find((v) => v && !isGenericSchoolName(v)) || 'School';
+  if (!isGenericSchoolName(schoolName)) {
+    saveSchoolName(schoolId, schoolName);
+  }
   const phone = fallback?.phone || (row.out_phone ? String(row.out_phone) : undefined);
 
   const session: ParentSession = {
@@ -498,6 +520,13 @@ export async function getMyChildren(
       });
     });
 
+    if (schoolId && schoolName && !isGenericSchoolName(schoolName)) {
+      saveSchoolName(schoolId, schoolName);
+    } else if (schoolId && !schoolName) {
+      const saved = getSavedSchoolName(schoolId);
+      if (saved) schoolName = saved;
+    }
+
     return { children, schoolId, schoolName };
       } catch (err: any) {
         return {
@@ -710,10 +739,11 @@ export async function getMyChildFees(
       const rawMonth = String(row.out_month ?? row.month ?? '').trim();
       const rawAmount = row.out_amount ?? row.amount ?? '';
       const rawDueDay = row.out_due_day ?? row.due_day ?? null;
+      const normalizedMonth = normalizeMonthKey(rawMonth) || (rawMonth ? rawMonth.slice(0, 7) : '');
 
       challans.push({
         challan_id: challanId,
-        month: rawMonth ? rawMonth.slice(0, 7) : '',
+        month: normalizedMonth,
         amount: rawAmount,
         challan_no: String(row.out_challan_no ?? row.challan_no ?? '').trim(),
         status: normalizeFeeStatus(row.out_status ?? row.status),
@@ -960,16 +990,47 @@ function extractReportRemark(item: Record<string, any>): string | null {
     item.head_remark,
     item.student_remark,
     item.out_remark,
+    item.out_teacher_remark,
+    item.out_monthly_remark,
+    item.out_head_remark,
+    item.out_student_remark,
+    item.teacher_remarks,
+    item.monthly_remarks,
     item.remarks,
     item.note,
     item.comment,
+    item.feedback,
   ];
   for (const val of candidates) {
     if (typeof val === 'string' && val.trim().length > 0) {
       return val.trim();
     }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const nested = (val as Record<string, any>).remark ?? (val as Record<string, any>).text;
+      if (typeof nested === 'string' && nested.trim().length > 0) {
+        return nested.trim();
+      }
+    }
   }
   return null;
+}
+
+function extractParentRpcError(source: unknown): string {
+  if (!source) return '';
+  if (typeof source === 'string') {
+    const clean = source.trim();
+    return clean && clean !== CONNECTION_ERROR_MESSAGE ? clean : '';
+  }
+  if (typeof source === 'object' && !Array.isArray(source)) {
+    const obj = source as Record<string, any>;
+    for (const key of ['message', 'error', 'reason', 'detail', 'details', 'hint', 'msg']) {
+      const val = obj[key];
+      if (typeof val === 'string' && val.trim() && val.trim() !== CONNECTION_ERROR_MESSAGE) {
+        return val.trim();
+      }
+    }
+  }
+  return '';
 }
 
 /**
@@ -986,7 +1047,7 @@ export async function getParentMonthlyReport(
     return { month: '', children: [] };
   }
 
-  const cleanMonth = preferredMonth && /^\d{4}-\d{2}$/.test(preferredMonth) ? preferredMonth : '';
+  const cleanMonth = normalizeMonthKey(preferredMonth);
 
   return fetchDeduped(
     `${parentScope(parentId)}:monthly_report:${cleanMonth || 'default'}`,
@@ -1033,21 +1094,60 @@ export async function getParentMonthlyReport(
 
     if (error) {
       console.warn('Could not load parent monthly report:', error);
-      return { month: '', children: [] };
+      const msg = extractParentRpcError(error);
+      return {
+        month: cleanMonth || '',
+        children: [],
+        error: isConnectionError(error)
+          ? CONNECTION_ERROR_MESSAGE
+          : msg
+            ? `${msg} (get_parent_monthly_report)`
+            : 'Could not load monthly report (get_parent_monthly_report). Please try again.',
+      };
     }
 
-    const row = extractFirstRow(data);
-    const rawChildren = Array.isArray(row?.children)
-      ? row!.children
-      : Array.isArray(data) && !row?.children && row?.student_id
-        ? data
-        : null;
-
-    if (!rawChildren || (row && row.ok === false)) {
-      return { month: '', children: [] };
+    const topRow = extractFirstRow(data);
+    if (topRow && (topRow.ok === false || topRow.success === false)) {
+      const msg = extractParentRpcError(topRow);
+      return {
+        month: cleanMonth || '',
+        children: [],
+        error: msg
+          ? `${msg} (get_parent_monthly_report)`
+          : 'Could not load monthly report (get_parent_monthly_report).',
+      };
     }
 
-    const rawMonth = String(row?.month ?? '').trim().slice(0, 7);
+    const payloadRow =
+      topRow?.report && typeof topRow.report === 'object' && !Array.isArray(topRow.report)
+        ? (topRow.report as Record<string, any>)
+        : topRow?.monthly_report &&
+            typeof topRow.monthly_report === 'object' &&
+            !Array.isArray(topRow.monthly_report)
+          ? (topRow.monthly_report as Record<string, any>)
+          : topRow?.data && typeof topRow.data === 'object' && !Array.isArray(topRow.data)
+            ? (topRow.data as Record<string, any>)
+            : topRow;
+
+    const rawChildren = Array.isArray(payloadRow?.children)
+      ? payloadRow!.children
+      : Array.isArray(payloadRow?.students)
+        ? payloadRow!.students
+        : Array.isArray(payloadRow?.reports)
+          ? payloadRow!.reports
+          : Array.isArray(payloadRow?.items)
+            ? payloadRow!.items
+            : Array.isArray(data) &&
+                (topRow?.student_id || topRow?.out_student_id)
+              ? data
+              : null;
+
+    if (!rawChildren) {
+      return { month: cleanMonth || '', children: [] };
+    }
+
+    const rawMonth =
+      normalizeMonthKey(payloadRow?.month ?? payloadRow?.out_month ?? topRow?.month) || '';
     const children: ParentMonthlyReportChild[] = [];
 
     rawChildren.forEach((item: any) => {
@@ -1058,7 +1158,8 @@ export async function getParentMonthlyReport(
       const presentDays = Number(item.present_days ?? item.out_present_days ?? 0);
       const absentDays = Number(item.absent_days ?? item.out_absent_days ?? 0);
       const lateDays = Number(item.late_days ?? item.out_late_days ?? 0);
-      const itemMonth = String(item.month ?? item.out_month ?? rawMonth).trim().slice(0, 7);
+      const itemMonth =
+        normalizeMonthKey(item.month ?? item.out_month ?? rawMonth) || rawMonth;
 
       children.push({
         student_id: studentId,
@@ -1078,12 +1179,21 @@ export async function getParentMonthlyReport(
       month: rawMonth || children[0]?.month || '',
       children,
     };
-      } catch (err) {
+      } catch (err: any) {
         console.warn('Error loading parent monthly report:', err);
-        return { month: '', children: [] };
+        const msg = extractParentRpcError(err);
+        return {
+          month: cleanMonth || '',
+          children: [],
+          error: isConnectionError(err)
+            ? CONNECTION_ERROR_MESSAGE
+            : msg
+              ? `${msg} (get_parent_monthly_report)`
+              : 'Could not load monthly report (get_parent_monthly_report).',
+        };
       }
     },
-    { ttlMs: 30_000, force: options?.force }
+    { ttlMs: 30_000, force: options?.force, shouldCache: (r) => !r.error }
   );
 }
 

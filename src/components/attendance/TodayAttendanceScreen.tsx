@@ -44,13 +44,13 @@ import {
   getClassLeaveApplications,
   getMyTransferRequests,
 } from '../../services/teacherService';
-import { getStoredSession } from '../../services/authService';
+import { fetchFreshTeacherProfile, getStoredSession } from '../../services/authService';
 import { StudentReportsModal } from './StudentReportsModal';
 import { ClassLeaveApplicationsModal } from './ClassLeaveApplicationsModal';
 import { PeriodTransferModal } from '../timetable/PeriodTransferModal';
 import {
   getMyHalfLeave,
-  getMyHalfLeavePeriods,
+  getRemainingPeriodsForHalfLeave,
   applyMyHalfLeave,
   cancelMyHalfLeave,
   HalfLeaveInfo,
@@ -65,8 +65,10 @@ import {
   formatAnnouncementDate,
   isAnnouncementFromToday,
   getCurrentSchoolTime,
+  getDayOfWeekInTimezone,
   getTodayDateString,
 } from '../../utils/dateUtils';
+import { formatWorkingDaysLabel, parseWorkingDayIndexes } from '../../utils/workingDays';
 
 const TODAY_RPC_TIMEOUT_MS = 10000;
 
@@ -99,7 +101,12 @@ interface TodayAttendanceScreenProps {
     incoming: IncomingTransferRequest[],
     outgoing: OutgoingTransferRequest[]
   ) => void;
-  onSchoolMetaResolved?: (meta: { schoolName?: string; timezone?: string }) => void;
+  onSchoolMetaResolved?: (meta: {
+    schoolName?: string;
+    timezone?: string;
+    workingDays?: string;
+    clearWorkingDays?: boolean;
+  }) => void;
 }
 
 export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
@@ -124,6 +131,10 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     vacation_attendance_required: false,
   });
   const [liveTimezone, setLiveTimezone] = useState<string>(session.schoolTimezone || 'UTC');
+  const [liveWorkingDays, setLiveWorkingDays] = useState<string | undefined>(() =>
+    formatWorkingDaysLabel(session.workingDays)
+  );
+  const [usedTimetableFallback, setUsedTimetableFallback] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState<boolean>(false);
   const [settingsError, setSettingsError] = useState<boolean>(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
@@ -194,24 +205,45 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setPendingTransferCount(0);
     setShowPeriodTransfer(false);
     setLiveTimezone(session.schoolTimezone || 'UTC');
+    setLiveWorkingDays(formatWorkingDaysLabel(session.workingDays));
+    setUsedTimetableFallback(false);
     setSettingsLoaded(false);
     setSettingsError(false);
-  }, [session.teacherId, session.schoolTimezone]);
+  }, [session.teacherId, session.schoolTimezone, session.workingDays]);
 
   // Load school settings (ALWAYS fresh from server), today's attendance, and half leave status
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      // Always bypass cache for cutoff_time & timezone so Dashboard changes take effect immediately
+      // Always bypass cache for cutoff_time, timezone, and teacher profile
       invalidateSchoolCache(session.schoolId);
-      const schoolRes = await withTimeout(
-        getSchoolDetails(session.schoolId, { force: true }),
-        'get_school_details'
-      ).catch(() => null);
+      const effectivePin = session.pin || getStoredSession()?.pin || '';
+      const [schoolRes, profileRes] = await Promise.all([
+        withTimeout(
+          getSchoolDetails(session.schoolId, { force: true }),
+          'get_school_details'
+        ).catch(() => null),
+        effectivePin
+          ? withTimeout(
+              fetchFreshTeacherProfile(
+                {
+                  teacherId: session.teacherId,
+                  phone: session.whatsappNumber,
+                  pin: effectivePin,
+                  schoolId: session.schoolId,
+                },
+                { force: true }
+              ),
+              'fetch_teacher_profile'
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
       const savedTz = getSavedSchoolTimezone(session.schoolId);
-      const serverTz = schoolRes?.timezoneFromServer ? schoolRes.school?.timezone : undefined;
+      const serverTz = schoolRes?.timezoneFromServer
+        ? schoolRes.school?.timezone
+        : profileRes?.schoolTimezone;
       const resolvedTz =
         serverTz && (serverTz.toUpperCase() !== 'UTC' || !savedTz || savedTz.toUpperCase() === 'UTC')
           ? serverTz
@@ -220,23 +252,42 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
               ? schoolRes.school.timezone
               : liveTimezoneRef.current || session.schoolTimezone || 'UTC');
 
+      const freshWorkingDays = profileRes?.workingDays
+        ? formatWorkingDaysLabel(profileRes.workingDays)
+        : undefined;
+      const shouldClearWorkingDays = Boolean(profileRes?.ok && !freshWorkingDays);
+      if (freshWorkingDays) {
+        setLiveWorkingDays(freshWorkingDays);
+      } else if (shouldClearWorkingDays) {
+        setLiveWorkingDays(undefined);
+      }
+
       if (schoolRes?.loadedFromServer && schoolRes.settings) {
         setSettings(schoolRes.settings);
         setLiveTimezone(resolvedTz);
         setSettingsLoaded(true);
         setSettingsError(false);
         const resolvedSchoolName =
-          schoolRes.school?.name && !isGenericSchoolName(schoolRes.school.name)
+          (schoolRes.school?.name && !isGenericSchoolName(schoolRes.school.name)
             ? schoolRes.school.name
-            : undefined;
+            : undefined) || profileRes?.schoolName;
         onSchoolMetaResolvedRef.current?.({
           ...(resolvedSchoolName ? { schoolName: resolvedSchoolName } : {}),
           ...(resolvedTz ? { timezone: resolvedTz } : {}),
+          ...(freshWorkingDays ? { workingDays: freshWorkingDays } : {}),
+          ...(shouldClearWorkingDays ? { clearWorkingDays: true } : {}),
         });
       } else {
         if (savedTz && savedTz !== liveTimezoneRef.current) {
           setLiveTimezone(savedTz);
-          onSchoolMetaResolvedRef.current?.({ timezone: savedTz });
+        }
+        if (savedTz || freshWorkingDays || shouldClearWorkingDays || profileRes?.schoolName) {
+          onSchoolMetaResolvedRef.current?.({
+            ...(profileRes?.schoolName ? { schoolName: profileRes.schoolName } : {}),
+            ...(savedTz ? { timezone: savedTz } : {}),
+            ...(freshWorkingDays ? { workingDays: freshWorkingDays } : {}),
+            ...(shouldClearWorkingDays ? { clearWorkingDays: true } : {}),
+          });
         }
         setSettingsError(true);
       }
@@ -275,7 +326,12 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       }
 
       if (halfLeaveSettled.status === 'fulfilled' && !halfLeaveSettled.value.error && halfLeaveSettled.value.info) {
-        setHalfLeave(halfLeaveSettled.value.info);
+        const hlInfo = halfLeaveSettled.value.info;
+        setHalfLeave(hlInfo);
+        if (hlInfo.workingDays) {
+          setLiveWorkingDays(hlInfo.workingDays);
+          onSchoolMetaResolvedRef.current?.({ workingDays: hlInfo.workingDays });
+        }
       }
       setNowTick(Date.now());
     } catch (err: any) {
@@ -291,7 +347,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       setLoading(false);
       setInitialLoading(false);
     }
-  }, [session.schoolId, session.teacherId, session.schoolTimezone, schoolFunctions.teacher_attendance]);
+  }, [session.schoolId, session.teacherId, session.whatsappNumber, session.pin, session.schoolTimezone, schoolFunctions.teacher_attendance]);
 
   const loadAnnouncements = useCallback(async () => {
     if (!schoolFunctions.announcements) {
@@ -440,48 +496,89 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setHalfLeaveNotice(null);
     setApplyResultMessage(null);
     setPanelError(null);
+    setUsedTimetableFallback(false);
     setShowHalfLeavePanel(true);
     setPanelLoading(true);
     try {
-      const [infoSettled, periodsSettled] = await Promise.allSettled([
-        withTimeout(getMyHalfLeave(), 'get_my_half_leave'),
-        withTimeout(getMyHalfLeavePeriods(), 'get_my_half_leave_periods'),
+      const effectivePin = session.pin || getStoredSession()?.pin || '';
+      const [profileSettled, schoolSettled] = await Promise.allSettled([
+        effectivePin
+          ? withTimeout(
+              fetchFreshTeacherProfile(
+                {
+                  teacherId: session.teacherId,
+                  phone: session.whatsappNumber,
+                  pin: effectivePin,
+                  schoolId: session.schoolId,
+                },
+                { force: true }
+              ),
+              'fetch_teacher_profile'
+            )
+          : Promise.resolve(null),
+        withTimeout(getSchoolDetails(session.schoolId, { force: true }), 'get_school_details'),
       ]);
-      if (infoSettled.status === 'fulfilled') {
-        if (infoSettled.value.error) {
-          setPanelError(infoSettled.value.error);
-        } else {
-          setPanelInfo(infoSettled.value.info);
-          if (infoSettled.value.info) {
-            setHalfLeave(infoSettled.value.info);
-          }
-        }
-      } else {
-        setPanelError(
-          infoSettled.reason?.message ||
-            'Could not load half leave status (get_my_half_leave). Please try again.'
-        );
+
+      const freshProfile = profileSettled.status === 'fulfilled' ? profileSettled.value : null;
+      const freshSchool = schoolSettled.status === 'fulfilled' ? schoolSettled.value : null;
+
+      const resolvedTz =
+        (freshSchool?.timezoneFromServer && freshSchool.school?.timezone) ||
+        freshProfile?.schoolTimezone ||
+        getSavedSchoolTimezone(session.schoolId) ||
+        liveTimezoneRef.current ||
+        session.schoolTimezone ||
+        'UTC';
+
+      if (freshSchool?.loadedFromServer && freshSchool.settings) {
+        setSettings(freshSchool.settings);
+        setLiveTimezone(resolvedTz);
       }
-      if (periodsSettled.status === 'fulfilled') {
-        if (periodsSettled.value.error && infoSettled.status === 'fulfilled' && !infoSettled.value.error) {
-          setPanelError(periodsSettled.value.error);
-        } else {
-          setPanelPeriods(periodsSettled.value.periods);
-        }
-      } else if (infoSettled.status === 'fulfilled' && !infoSettled.value.error) {
-        setPanelError(
-          periodsSettled.reason?.message ||
-            'Could not load remaining periods (get_my_half_leave_periods). Please try again.'
-        );
+      const panelClearWorkingDays = Boolean(freshProfile?.ok && !freshProfile.workingDays);
+      if (freshProfile?.workingDays) {
+        setLiveWorkingDays(freshProfile.workingDays);
+      } else if (panelClearWorkingDays) {
+        setLiveWorkingDays(undefined);
       }
-    } catch {
-      setPanelError('Could not load half leave details. Please try again.');
+      if (freshProfile?.workingDays || panelClearWorkingDays || freshProfile?.schoolName || resolvedTz) {
+        onSchoolMetaResolvedRef.current?.({
+          ...(freshProfile?.schoolName ? { schoolName: freshProfile.schoolName } : {}),
+          ...(resolvedTz ? { timezone: resolvedTz } : {}),
+          ...(freshProfile?.workingDays ? { workingDays: freshProfile.workingDays } : {}),
+          ...(panelClearWorkingDays ? { clearWorkingDays: true } : {}),
+        });
+      }
+
+      const combined = await withTimeout(
+        getRemainingPeriodsForHalfLeave({
+          schoolId: session.schoolId,
+          teacherId: session.teacherId,
+          timezone: resolvedTz,
+        }),
+        'get_my_half_leave_periods'
+      );
+
+      if (combined.info) {
+        setPanelInfo(combined.info);
+        setHalfLeave(combined.info);
+        if (combined.info.workingDays) {
+          setLiveWorkingDays(combined.info.workingDays);
+          onSchoolMetaResolvedRef.current?.({ workingDays: combined.info.workingDays });
+        }
+      }
+      setPanelPeriods(combined.periods);
+      setUsedTimetableFallback(combined.usedTimetableFallback);
+      if (combined.error && combined.periods.length === 0) {
+        setPanelError(combined.error);
+      }
+    } catch (err: any) {
+      setPanelError(err?.message || 'Could not load half leave details. Please try again.');
     } finally {
       setPanelLoading(false);
     }
   };
 
-  const getApplyMessage = (code: ApplyHalfLeaveResultCode): string => {
+  const getApplyMessage = (code: ApplyHalfLeaveResultCode, rpcError?: string): string => {
     switch (code) {
       case 'applied':
         return 'Done. Your remaining periods will be covered.';
@@ -490,19 +587,31 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       case 'not_present':
         return 'You can take half leave only after you mark yourself present.';
       case 'no_timetable':
-        return "Half leave opens after today's timetable is ready.";
+        return rpcError
+          ? `Half leave could not be applied (${rpcError}).`
+          : usedTimetableFallback
+            ? "Server half-leave check (no_timetable) has not synced today's schedule yet — please ask your principal to regenerate today's daily timetable or check working_days."
+            : "Half leave opens after today's timetable is ready.";
       case 'day_over':
-        return 'The school day is over. There are no periods left to hand over.';
+        return rpcError
+          ? `Half leave could not be applied (${rpcError}).`
+          : usedTimetableFallback
+            ? "Server half-leave check (day_over) still treats today as non-working or closed — please verify teacher working_days on the server."
+            : 'The school day is over. There are no periods left to hand over.';
       case 'nothing_left':
-        return 'You have no periods left today to hand over.';
+        return rpcError
+          ? `Half leave could not be applied (${rpcError}).`
+          : usedTimetableFallback
+            ? "Server half-leave check (nothing_left) did not see today's assigned period — please verify server working_days / daily timetable sync."
+            : 'You have no periods left today to hand over.';
       case 'already':
         return 'You have already applied for half leave today.';
       case 'too_early':
         return 'Half leave opens when school starts.';
       case 'connection_error':
-        return CONNECTION_ERROR_MESSAGE;
+        return rpcError || CONNECTION_ERROR_MESSAGE;
       default:
-        return 'Something went wrong. Please try again.';
+        return rpcError || 'Could not apply half leave (apply_my_half_leave). Please try again.';
     }
   };
 
@@ -510,8 +619,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setApplyingHalfLeave(true);
     setApplyResultMessage(null);
     try {
-      const code = await applyMyHalfLeave();
-      const message = getApplyMessage(code);
+      const { code, error: rpcError } = await applyMyHalfLeave();
+      const message = getApplyMessage(code, rpcError);
       if (code === 'applied' || code === 'pending') {
         setShowHalfLeavePanel(false);
         setHalfLeaveNotice({ type: 'success', text: message });
@@ -522,8 +631,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
           await loadData();
         }
       }
-    } catch {
-      setApplyResultMessage('Something went wrong. Please try again.');
+    } catch (err: any) {
+      setApplyResultMessage(err?.message || 'Could not apply half leave (apply_my_half_leave). Please try again.');
     } finally {
       setApplyingHalfLeave(false);
     }
@@ -533,22 +642,28 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setCancellingHalfLeave(true);
     setHalfLeaveNotice(null);
     try {
-      const code = await cancelMyHalfLeave();
+      const { code, error: rpcError } = await cancelMyHalfLeave();
       if (code === 'cancelled') {
         setHalfLeaveNotice({ type: 'success', text: 'Your half leave is cancelled.' });
       } else if (code === 'too_late') {
         setHalfLeaveNotice({
           type: 'error',
-          text: 'It is too late to cancel now. Please talk to your principal.',
+          text: rpcError || 'It is too late to cancel now. Please talk to your principal.',
         });
       } else if (code === 'connection_error') {
-        setHalfLeaveNotice({ type: 'error', text: CONNECTION_ERROR_MESSAGE });
+        setHalfLeaveNotice({ type: 'error', text: rpcError || CONNECTION_ERROR_MESSAGE });
       } else {
-        setHalfLeaveNotice({ type: 'error', text: 'Something went wrong. Please try again.' });
+        setHalfLeaveNotice({
+          type: 'error',
+          text: rpcError || 'Could not cancel half leave (cancel_my_half_leave). Please try again.',
+        });
       }
       await loadData();
-    } catch {
-      setHalfLeaveNotice({ type: 'error', text: 'Something went wrong. Please try again.' });
+    } catch (err: any) {
+      setHalfLeaveNotice({
+        type: 'error',
+        text: err?.message || 'Could not cancel half leave (cancel_my_half_leave). Please try again.',
+      });
     } finally {
       setCancellingHalfLeave(false);
     }
@@ -1379,22 +1494,31 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
 
               {!panelLoading && !panelError && panelInfo && !isFullVacationDay && (currentStatus === 'present' || currentStatus === 'late') && (
                 <>
-                  {panelInfo.dayOver ? (
+                  {panelPeriods.length === 0 && panelInfo.dayOver ? (
                     <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
                       The school day is over. There are no periods left to hand over.
                     </div>
-                  ) : panelPeriods.length === 0 ? (
-                    <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed space-y-1">
-                      <p className="font-semibold text-[#1D0410] dark:text-white">
-                        No remaining periods to hand over today.
-                      </p>
-                      <p className="text-neutral-500 dark:text-neutral-400">
-                        {isInVacationRange
-                          ? vacationMessage || 'School is on vacation today, so no regular periods are scheduled.'
-                          : `Either today is not a scheduled teaching day${session.workingDays ? ` (your working days: ${session.workingDays})` : ''}, no periods are assigned to you today, or all of today's periods have ended.`}
-                      </p>
-                    </div>
-                  ) : (
+                  ) : panelPeriods.length === 0 ? (() => {
+                    const workingSet = parseWorkingDayIndexes(liveWorkingDays);
+                    const todayDow = getDayOfWeekInTimezone(liveTimezone);
+                    const dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                    const hasWorkingDays = Boolean(workingSet && liveWorkingDays);
+                    const isNonWorkingToday = Boolean(workingSet && !workingSet.has(todayDow));
+                    return (
+                      <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0A0A0A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed space-y-1">
+                        <p className="font-semibold text-[#1D0410] dark:text-white">
+                          No remaining periods to hand over today.
+                        </p>
+                        <p className="text-neutral-500 dark:text-neutral-400">
+                          {isInVacationRange
+                            ? vacationMessage || 'School is on vacation today, so no regular periods are scheduled.'
+                            : isNonWorkingToday && hasWorkingDays
+                              ? `Today (${dayNamesShort[todayDow]}) is not one of your working days (${liveWorkingDays}), and no periods are assigned to you today.`
+                              : "No remaining periods are assigned to you today, or all of today's periods have already ended."}
+                        </p>
+                      </div>
+                    );
+                  })() : (
                     <>
                       <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
                         Your periods from Period {panelInfo.currentFromPeriod ?? panelPeriods[0].periodNumber} onwards will be handed over.
@@ -1458,8 +1582,6 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 !panelError &&
                 !isFullVacationDay &&
                 (currentStatus === 'present' || currentStatus === 'late') &&
-                panelInfo &&
-                !panelInfo.dayOver &&
                 panelPeriods.length > 0 && (
                   <button
                     type="button"
@@ -1515,8 +1637,13 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
           pin={session.pin || getStoredSession()?.pin || ''}
           schoolId={session.schoolId}
           schoolTimezone={liveTimezone}
-          workingDays={session.workingDays}
+          workingDays={liveWorkingDays}
           vacationStart={settings.vacation_start}
+          onSchoolMetaResolved={(meta) => {
+            if (meta.workingDays) setLiveWorkingDays(meta.workingDays);
+            if (meta.timezone) setLiveTimezone(meta.timezone);
+            onSchoolMetaResolvedRef.current?.(meta);
+          }}
           vacationEnd={settings.vacation_end}
           vacationMessage={settings.vacation_message}
           vacationAttendanceRequired={settings.vacation_attendance_required}
