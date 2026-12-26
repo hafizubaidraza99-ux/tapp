@@ -100,7 +100,7 @@ export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> =
     const marks: Array<{ studentId: string; status: StudentAttendanceStatus }> = [];
     group.students.forEach((st) => {
       const sel = classSelections[st.studentId];
-      if (sel === 'present' || sel === 'absent' || sel === 'late') {
+      if (sel === 'present' || sel === 'absent' || sel === 'late' || sel === 'leave') {
         marks.push({ studentId: st.studentId, status: sel });
       }
     });
@@ -142,7 +142,7 @@ export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> =
   const hasSelectedStudents = activeStudentGroup
     ? activeStudentGroup.students.some((st) => {
         const sel = studentSelectionsByClass[activeStudentGroup.classId]?.[st.studentId];
-        return sel === 'present' || sel === 'absent' || sel === 'late';
+        return sel === 'present' || sel === 'absent' || sel === 'late' || sel === 'leave';
       })
     : false;
 
@@ -245,12 +245,13 @@ export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> =
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5 shrink-0">
+                  <div className="grid grid-cols-4 gap-1.5 shrink-0">
                     {(
                       [
                         { key: 'present', label: 'Present', dot: 'bg-emerald-500' },
                         { key: 'absent', label: 'Absent', dot: 'bg-rose-500' },
                         { key: 'late', label: 'Late', dot: 'bg-amber-500' },
+                        { key: 'leave', label: 'Leave', dot: 'bg-sky-500' },
                       ] as const
                     ).map((opt) => {
                       const isActive = selectedStatus === opt.key;
@@ -266,7 +267,7 @@ export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> =
                               opt.key
                             )
                           }
-                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                          className={`min-h-[36px] px-2 py-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                             isActive
                               ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF]'
                               : 'bg-white dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-[#262626]'

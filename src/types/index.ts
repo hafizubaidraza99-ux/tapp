@@ -140,11 +140,11 @@ export interface TeacherSession {
   pin?: string;
 }
 
-export type TabKey = 'today' | 'timetable' | 'chat' | 'history' | 'profile';
+export type TabKey = 'today' | 'timetable' | 'head' | 'chat' | 'history' | 'profile';
 
 export type ParentTabKey = 'home' | 'fees' | 'chat' | 'leave' | 'profile';
 
-export type StudentAttendanceStatus = 'present' | 'absent' | 'late';
+export type StudentAttendanceStatus = 'present' | 'absent' | 'late' | 'leave';
 
 export interface ClassStudentRow {
   out_class_id: string;

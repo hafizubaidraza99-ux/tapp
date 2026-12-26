@@ -374,7 +374,10 @@ export async function getClassStudents(params: {
       }
       const rawStatus = row.out_status;
       const status: StudentAttendanceStatus | null =
-        rawStatus === 'present' || rawStatus === 'absent' || rawStatus === 'late'
+        rawStatus === 'present' ||
+        rawStatus === 'absent' ||
+        rawStatus === 'late' ||
+        rawStatus === 'leave'
           ? rawStatus
           : null;
 
@@ -461,7 +464,16 @@ export async function markClassAttendance(params: {
         return { success: false, error: CONNECTION_ERROR_MESSAGE };
       }
       console.warn('Could not save student attendance:', error);
-      return { success: false, error: 'Something went wrong. Please try again.' };
+      const serverMsg =
+        typeof error === 'string'
+          ? error.trim()
+          : typeof error?.message === 'string'
+            ? error.message.trim()
+            : '';
+      return {
+        success: false,
+        error: serverMsg || 'Something went wrong. Please try again.',
+      };
     }
 
     const code = extractScalarText(data);
@@ -492,10 +504,16 @@ export async function markClassAttendance(params: {
         error: buildMarkingWindowMessage(params.windowStart, params.windowEnd),
       };
     }
+    if (code === 'invalid_status') {
+      return {
+        success: false,
+        error: 'Server rejected this attendance status (invalid_status). Note: the deployed mark_my_class_attendance RPC may not yet accept "leave".',
+      };
+    }
 
     return {
       success: false,
-      error: 'Something went wrong. Please try again.',
+      error: code ? `Could not save attendance (${code}).` : 'Something went wrong. Please try again.',
     };
   } catch (err: any) {
     if (isConnectionError(err)) {

@@ -32,7 +32,7 @@ import {
   SchoolFunctions,
 } from '../../types';
 import { getTodayAttendance, submitTodayAttendance } from '../../services/attendanceService';
-import { getSchoolDetails } from '../../services/schoolService';
+import { getSchoolDetails, invalidateSchoolCache } from '../../services/schoolService';
 import {
   getMyAnnouncements,
   getMyClassRemarks,
@@ -86,6 +86,8 @@ function withTimeout<T>(promise: Promise<T>, rpcName: string, timeoutMs = TODAY_
 interface TodayAttendanceScreenProps {
   session: TeacherSession;
   schoolFunctions?: SchoolFunctions;
+  isHeadDetected?: boolean;
+  onOpenHeadTab?: () => void;
   onAnnouncementsLoaded?: (items: AnnouncementItem[]) => void;
   onLeaveApplicationsLoaded?: (isHead: boolean, apps: ClassLeaveApplication[]) => void;
   onTransferRequestsLoaded?: (
@@ -97,6 +99,8 @@ interface TodayAttendanceScreenProps {
 export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   session,
   schoolFunctions = DEFAULT_SCHOOL_FUNCTIONS,
+  isHeadDetected = false,
+  onOpenHeadTab,
   onAnnouncementsLoaded,
   onLeaveApplicationsLoaded,
   onTransferRequestsLoaded,
@@ -112,6 +116,10 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     vacation_message: null,
     vacation_attendance_required: false,
   });
+  const [liveTimezone, setLiveTimezone] = useState<string>(session.schoolTimezone || 'UTC');
+  const [settingsLoaded, setSettingsLoaded] = useState<boolean>(false);
+  const [settingsError, setSettingsError] = useState<boolean>(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [initialLoading, setInitialLoading] = useState(true);
   const [submitting, setSubmitting] = useState<string | null>(null);
@@ -170,26 +178,49 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setShowLeaveApplications(false);
     setPendingTransferCount(0);
     setShowPeriodTransfer(false);
-  }, [session.teacherId]);
+    setLiveTimezone(session.schoolTimezone || 'UTC');
+    setSettingsLoaded(false);
+    setSettingsError(false);
+  }, [session.teacherId, session.schoolTimezone]);
 
-  // Load school settings, today's attendance, and half leave status
+  // Load school settings (ALWAYS fresh from server), today's attendance, and half leave status
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const [attSettled, halfLeaveSettled, schoolSettled] = await Promise.allSettled([
+      // Always bypass cache for cutoff_time & timezone so Dashboard changes take effect immediately
+      invalidateSchoolCache(session.schoolId);
+      const schoolRes = await withTimeout(
+        getSchoolDetails(session.schoolId, { force: true }),
+        'get_school_details'
+      ).catch(() => null);
+
+      const resolvedTz =
+        schoolRes?.loadedFromServer && schoolRes.school?.timezone
+          ? schoolRes.school.timezone
+          : liveTimezone || session.schoolTimezone || 'UTC';
+
+      if (schoolRes?.loadedFromServer && schoolRes.settings) {
+        setSettings(schoolRes.settings);
+        setLiveTimezone(resolvedTz);
+        setSettingsLoaded(true);
+        setSettingsError(false);
+      } else {
+        setSettingsError(true);
+      }
+
+      const [attSettled, halfLeaveSettled] = await Promise.allSettled([
         schoolFunctions.teacher_attendance
           ? withTimeout(
               getTodayAttendance({
                 schoolId: session.schoolId,
                 teacherId: session.teacherId,
-                timezone: session.schoolTimezone,
+                timezone: resolvedTz,
               }),
               'get_today_attendance'
             )
           : Promise.resolve(null),
         withTimeout(getMyHalfLeave(), 'get_my_half_leave'),
-        withTimeout(getSchoolDetails(session.schoolId), 'get_school_details'),
       ]);
 
       if (schoolFunctions.teacher_attendance) {
@@ -214,10 +245,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       if (halfLeaveSettled.status === 'fulfilled' && !halfLeaveSettled.value.error && halfLeaveSettled.value.info) {
         setHalfLeave(halfLeaveSettled.value.info);
       }
-
-      if (schoolSettled.status === 'fulfilled' && schoolSettled.value.settings) {
-        setSettings(schoolSettled.value.settings);
-      }
+      setNowTick(Date.now());
     } catch (err: any) {
       console.warn('Could not load attendance data:', err);
       if (schoolFunctions.teacher_attendance) {
@@ -231,7 +259,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       setLoading(false);
       setInitialLoading(false);
     }
-  }, [session.schoolId, session.teacherId, session.schoolTimezone, schoolFunctions.teacher_attendance]);
+  }, [session.schoolId, session.teacherId, session.schoolTimezone, liveTimezone, schoolFunctions.teacher_attendance]);
 
   const loadAnnouncements = useCallback(async () => {
     if (!schoolFunctions.announcements) {
@@ -270,7 +298,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setRemarksLoading(true);
     setRemarksError(null);
     try {
-      const month = getTodayDateString(session.schoolTimezone).slice(0, 7);
+      const month = getTodayDateString(liveTimezone).slice(0, 7);
       const res = await withTimeout(
         getMyClassRemarks(session.teacherId, pin, month),
         'get_my_class_remarks'
@@ -292,9 +320,9 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     } finally {
       setRemarksLoading(false);
     }
-  }, [session.teacherId, session.pin, session.schoolTimezone, schoolFunctions.monthly_report]);
+  }, [session.teacherId, session.pin, liveTimezone, schoolFunctions.monthly_report]);
 
-  const currentMonthStr = getTodayDateString(session.schoolTimezone).slice(0, 7);
+  const currentMonthStr = getTodayDateString(liveTimezone).slice(0, 7);
   const handleRemarksUpdated = useCallback(
     (updatedMonth: string, updatedStudents: ClassRemarkStudent[]) => {
       if (updatedMonth === currentMonthStr) {
@@ -349,12 +377,31 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       loadLeaveSummary(),
       loadTransferSummary(),
     ]);
-    // Poll every 30 seconds to update cutoff status and sync with backend apply_attendance_cutoff()
+    // Poll every 30 seconds to update cutoff status and sync with backend settings
     const timer = setInterval(() => {
       void loadData();
       void loadAnnouncements();
     }, 30000);
-    return () => clearInterval(timer);
+    // Lightweight 15s tick to update minutes remaining / lock status
+    const ticker = setInterval(() => {
+      setNowTick(Date.now());
+    }, 15000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadData();
+      }
+    };
+    const handleFocus = () => {
+      void loadData();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      clearInterval(timer);
+      clearInterval(ticker);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [loadData, loadAnnouncements, loadRemarksSummary, loadLeaveSummary, loadTransferSummary]);
 
   const handleOpenHalfLeavePanel = async () => {
@@ -480,9 +527,25 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     setErrorMessage(null);
     setSuccessToast(null);
 
-    const cutoff = isCutoffPassed(settings.cutoff_time, session.schoolTimezone);
+    // Always check fresh server cutoff right before submitting
+    invalidateSchoolCache(session.schoolId);
+    const freshSchool = await getSchoolDetails(session.schoolId, { force: true }).catch(() => null);
+    const effectiveSettings =
+      freshSchool?.loadedFromServer && freshSchool.settings ? freshSchool.settings : settings;
+    const effectiveTz =
+      freshSchool?.loadedFromServer && freshSchool.school?.timezone
+        ? freshSchool.school.timezone
+        : liveTimezone;
+    if (freshSchool?.loadedFromServer && freshSchool.settings) {
+      setSettings(freshSchool.settings);
+      setLiveTimezone(effectiveTz);
+      setSettingsLoaded(true);
+      setSettingsError(false);
+    }
+
+    const cutoff = isCutoffPassed(effectiveSettings.cutoff_time, effectiveTz);
     if (cutoff.passed) {
-      setErrorMessage(`Attendance locked at ${cutoff.cutoffFormatted} in school timezone (${session.schoolTimezone}). Changes are closed.`);
+      setErrorMessage(`Attendance locked at ${cutoff.cutoffFormatted} in school timezone (${effectiveTz}). Changes are closed.`);
       return;
     }
 
@@ -491,8 +554,8 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       const result = await submitTodayAttendance({
         schoolId: session.schoolId,
         teacherId: session.teacherId,
-        timezone: session.schoolTimezone,
-        cutoffTime: settings.cutoff_time,
+        timezone: effectiveTz,
+        cutoffTime: effectiveSettings.cutoff_time,
         status,
         phone: session.whatsappNumber,
         pin: session.pin || getStoredSession()?.pin,
@@ -524,10 +587,11 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     }
   };
 
-  const cutoffInfo = isCutoffPassed(settings.cutoff_time, session.schoolTimezone);
-  const todayDateStr = getTodayDateString(session.schoolTimezone);
-  const friendlyDate = formatFriendlyDate(todayDateStr, session.schoolTimezone);
-  const currentSchoolTime = getCurrentSchoolTime(session.schoolTimezone);
+  void nowTick;
+  const cutoffInfo = isCutoffPassed(settings.cutoff_time, liveTimezone);
+  const todayDateStr = getTodayDateString(liveTimezone);
+  const friendlyDate = formatFriendlyDate(todayDateStr, liveTimezone);
+  const currentSchoolTime = getCurrentSchoolTime(liveTimezone);
 
   const vacStart = settings.vacation_start ? String(settings.vacation_start).slice(0, 10) : null;
   const vacEnd = settings.vacation_end ? String(settings.vacation_end).slice(0, 10) : null;
@@ -665,9 +729,11 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                     <Clock3 className="w-4 h-4 text-[#1D0410] dark:text-white shrink-0" />
                   )}
                   <span className="text-xs font-semibold">
-                    {isLocked
-                      ? `Cutoff Passed (${settings.cutoff_time}) · Responses Locked`
-                      : `Cutoff at ${settings.cutoff_time} · ${cutoffInfo.minutesRemaining}m remaining`}
+                    {!settingsLoaded && settingsError
+                      ? 'Could not load latest cutoff time'
+                      : isLocked
+                        ? `Cutoff Passed (${cutoffInfo.cutoffFormatted}) · Responses Locked`
+                        : `Cutoff at ${cutoffInfo.cutoffFormatted} · ${cutoffInfo.minutesRemaining}m remaining`}
                   </span>
                 </div>
                 <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
@@ -675,15 +741,17 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 leading-relaxed">
-                {isLocked
-                  ? isUnrepliedAfterCutoff
-                    ? keepNoReply
-                      ? 'Attendance for today is finalized. No reply was received — marked No Reply.'
-                      : 'Attendance for today is finalized. No reply was received — marked Absent.'
-                    : 'Attendance for today is now finalized.'
-                  : attendance
-                    ? `Saved as ${attendance.status.toUpperCase()}. Tap any button below to change before ${cutoffInfo.cutoffFormatted}.`
-                    : 'You can change your response freely until the school cutoff time.'}
+                {!settingsLoaded && settingsError
+                  ? 'Tap Refresh above to fetch the latest cutoff time from school settings.'
+                  : isLocked
+                    ? isUnrepliedAfterCutoff
+                      ? keepNoReply
+                        ? 'Attendance for today is finalized. No reply was received — marked No Reply.'
+                        : 'Attendance for today is finalized. No reply was received — marked Absent.'
+                      : 'Attendance for today is now finalized.'
+                    : attendance
+                      ? `Saved as ${attendance.status.toUpperCase()}. Tap any button below to change before ${cutoffInfo.cutoffFormatted}.`
+                      : 'You can change your response freely until the school cutoff time.'}
               </p>
             </div>
 
@@ -1100,12 +1168,30 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 Retry
               </button>
             </div>
-          ) : remarksSummary?.ok && !remarksSummary.is_head ? (
+          ) : remarksSummary?.ok &&
+              !remarksSummary.is_head &&
+              !(isHeadDetected || session.isHeadTeacher || Boolean(session.classId) || leaveSummary?.is_head) ? (
             <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 shadow-sm">
               <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300 leading-relaxed">
                 You are not a head teacher, so remarks are not available.
               </p>
             </div>
+          ) : (remarksSummary?.ok && !remarksSummary.is_head && (isHeadDetected || session.isHeadTeacher || Boolean(session.classId) || leaveSummary?.is_head)) ? (
+            <button
+              type="button"
+              onClick={() => (onOpenHeadTab ? onOpenHeadTab() : setShowStudentReports(true))}
+              className="w-full min-h-[56px] p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] ios-active"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug">
+                  Open Head Class — Attendance & Remarks
+                </p>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
+                  Mark student attendance and write monthly remarks
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+            </button>
           ) : remarksSummary?.ok && remarksSummary.is_head ? (
             (() => {
               const totalStudents = remarksSummary.students.length;
@@ -1178,7 +1264,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                     )}
                     {item.created_at && (
                       <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
-                        {formatAnnouncementDate(item.created_at, session.schoolTimezone)}
+                        {formatAnnouncementDate(item.created_at, liveTimezone)}
                       </span>
                     )}
                   </div>
@@ -1396,7 +1482,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
           teacherId={session.teacherId}
           pin={session.pin || getStoredSession()?.pin || ''}
           schoolId={session.schoolId}
-          schoolTimezone={session.schoolTimezone}
+          schoolTimezone={liveTimezone}
           workingDays={session.workingDays}
           vacationStart={settings.vacation_start}
           vacationEnd={settings.vacation_end}

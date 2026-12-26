@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarCheck, CalendarDays, History, MessageSquare, User } from 'lucide-react';
+import { CalendarCheck, CalendarDays, GraduationCap, History, MessageSquare, User } from 'lucide-react';
 import { TabKey } from '../../types';
 
 interface TabBarProps {
@@ -7,6 +7,7 @@ interface TabBarProps {
   onTabChange: (tab: TabKey) => void;
   pendingAttention?: boolean;
   chatUnreadCount?: number;
+  showHeadTab?: boolean;
 }
 
 export const TabBar: React.FC<TabBarProps> = ({
@@ -14,10 +15,12 @@ export const TabBar: React.FC<TabBarProps> = ({
   onTabChange,
   pendingAttention,
   chatUnreadCount = 0,
+  showHeadTab = false,
 }) => {
   const tabs: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'today', label: 'Today', icon: CalendarCheck },
     { key: 'timetable', label: 'Timetable', icon: CalendarDays },
+    ...(showHeadTab ? [{ key: 'head' as TabKey, label: 'Head', icon: GraduationCap }] : []),
     { key: 'chat', label: 'Chat', icon: MessageSquare },
     { key: 'history', label: 'History', icon: History },
     { key: 'profile', label: 'Profile', icon: User },
@@ -25,7 +28,9 @@ export const TabBar: React.FC<TabBarProps> = ({
 
   return (
     <nav className="shrink-0 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-lg border-t border-neutral-200 dark:border-neutral-800 z-30">
-      <div className="grid grid-cols-5 items-center gap-1 h-16 px-1.5 py-1.5">
+      <div
+        className={`grid ${showHeadTab ? 'grid-cols-6' : 'grid-cols-5'} items-center gap-0.5 h-16 px-1 py-1.5`}
+      >
         {tabs.map((tab) => {
           const isActive = currentTab === tab.key;
           const Icon = tab.icon;

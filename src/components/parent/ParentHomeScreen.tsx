@@ -53,7 +53,7 @@ import { ThemeToggleButton } from '../common/ThemeToggleButton';
 import { ApplyLeaveModal } from './ApplyLeaveModal';
 import { ParentTabBar } from './ParentTabBar';
 import { ChatScreen } from '../chat/ChatScreen';
-import { getAccountKey } from '../../services/accountService';
+import { fromParentSession, getAccountKey, upsertAccount } from '../../services/accountService';
 import {
   clearRateLimit,
   hasExplicitAppPin,
@@ -79,6 +79,7 @@ interface ParentHomeScreenProps {
   onOpenAccounts?: () => void;
   onSignOut: () => void | Promise<void>;
   onAddAnotherChild: () => void;
+  onSchoolNameResolved?: (schoolName: string) => void;
 }
 
 function getDeviceTodayDateString(): string {
@@ -186,6 +187,15 @@ function getStatusMeta(status: StudentAttendanceStatus): {
         textClass: 'text-amber-700 dark:text-amber-400',
         Icon: Clock3,
       };
+    case 'leave':
+      return {
+        label: 'Leave',
+        dotClass: 'bg-sky-500',
+        chipClass:
+          'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/70',
+        textClass: 'text-sky-700 dark:text-sky-400',
+        Icon: Calendar,
+      };
   }
 }
 
@@ -196,6 +206,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   onOpenAccounts,
   onSignOut,
   onAddAnotherChild,
+  onSchoolNameResolved,
 }) => {
   const isGenericSchoolName = (val?: string | null): boolean => {
     const clean = String(val || '').trim().toLowerCase();
@@ -375,8 +386,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       if (!trimmed || trimmed.toLowerCase() === 'school') return;
       setSchoolName((prev) => (prev === trimmed ? prev : trimmed));
       try {
+        const updatedSession: ParentSession = { ...session, school_name: trimmed };
         if (session.school_name !== trimmed) {
-          saveParentSession({ ...session, school_name: trimmed });
+          saveParentSession(updatedSession);
           saveRememberedParent({
             parent_id: session.parent_id,
             phone: session.phone || '',
@@ -384,11 +396,17 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             school_name: trimmed,
           });
         }
+        const baseAccount = fromParentSession(updatedSession);
+        upsertAccount(
+          accountName ? { ...baseAccount, name: accountName } : baseAccount,
+          false
+        );
+        onSchoolNameResolved?.(trimmed);
       } catch {
         // Ignore storage errors
       }
     },
-    [session]
+    [session, accountName, onSchoolNameResolved]
   );
 
   const loadChildren = useCallback(async () => {

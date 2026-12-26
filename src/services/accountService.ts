@@ -247,12 +247,20 @@ export function upsertAccount(
   if (existingIndex >= 0) {
     alreadyExisted = true;
     const prev = accounts[existingIndex];
+    const prevRealName =
+      prev.schoolName && prev.schoolName.trim().toLowerCase() !== 'school'
+        ? prev.schoolName.trim()
+        : '';
+    const nextRealName =
+      account.schoolName && account.schoolName.trim().toLowerCase() !== 'school'
+        ? account.schoolName.trim()
+        : '';
     savedEntry = {
       ...prev,
       ...account,
       pin: account.pin || prev.pin,
       name: account.name || prev.name,
-      schoolName: account.schoolName || prev.schoolName,
+      schoolName: nextRealName || prevRealName || account.schoolName || prev.schoolName || 'School',
     };
     nextAccounts = [...accounts];
     nextAccounts[existingIndex] = savedEntry;

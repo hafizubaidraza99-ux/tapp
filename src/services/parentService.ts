@@ -20,6 +20,7 @@ import {
   StudentAttendanceStatus,
 } from '../types';
 import { hashParentCode, normalizeParentCode } from '../utils/cryptoUtils';
+import { getSchoolDetails, isGenericSchoolName } from './schoolService';
 
 export const PARENT_SESSION_STORAGE_KEY = 'parent_app_session';
 export const REMEMBERED_PARENT_STORAGE_KEY = 'parent_app_remembered_parent';
@@ -154,7 +155,15 @@ export async function joinParentApp(params: {
       return { success: false, error: PARENT_JOIN_ERROR };
     }
 
-    const schoolName = String(row.out_school_name ?? row.school_name ?? 'School');
+    let schoolName = String(row.out_school_name ?? row.school_name ?? '').trim();
+    if (isGenericSchoolName(schoolName)) {
+      const details = await getSchoolDetails(schoolId).catch(() => null);
+      if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
+        schoolName = details.school.name.trim();
+      } else {
+        schoolName = 'School';
+      }
+    }
 
     const session: ParentSession = {
       parent_id: parentId,
@@ -236,9 +245,11 @@ function handleParentPinResponse(
     return { success: false, error: 'Wrong PIN.' };
   }
 
-  const schoolName = String(
-    row.out_school_name ?? row.school_name ?? fallback?.school_name ?? 'School'
-  );
+  const rawNameCandidates = [row.out_school_name, row.school_name, fallback?.school_name];
+  const schoolName =
+    rawNameCandidates
+      .map((v) => String(v ?? '').trim())
+      .find((v) => v && !isGenericSchoolName(v)) || 'School';
   const phone = fallback?.phone || (row.out_phone ? String(row.out_phone) : undefined);
 
   const session: ParentSession = {
@@ -290,12 +301,27 @@ export async function loginParentWithPinById(
       p_pin: cleanedPin,
     });
 
-    return handleParentPinResponse(data, error, cleanedPin, {
+    const res = handleParentPinResponse(data, error, cleanedPin, {
       parent_id: parentId,
       school_id: remembered?.school_id,
       school_name: remembered?.school_name,
       phone: remembered?.phone,
     });
+    if (res.success && res.session && isGenericSchoolName(res.session.school_name)) {
+      const details = await getSchoolDetails(res.session.school_id).catch(() => null);
+      if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
+        const realName = details.school.name.trim();
+        res.session = { ...res.session, school_name: realName };
+        saveParentSession(res.session);
+        saveRememberedParent({
+          parent_id: res.session.parent_id,
+          school_id: res.session.school_id,
+          school_name: realName,
+          ...(res.session.phone ? { phone: res.session.phone } : {}),
+        });
+      }
+    }
+    return res;
   } catch (err: any) {
     return {
       success: false,
@@ -332,9 +358,24 @@ export async function loginParentWithPin(
       p_pin: cleanedPin,
     });
 
-    return handleParentPinResponse(data, error, cleanedPin, {
+    const res = handleParentPinResponse(data, error, cleanedPin, {
       phone: cleanedPhone,
     });
+    if (res.success && res.session && isGenericSchoolName(res.session.school_name)) {
+      const details = await getSchoolDetails(res.session.school_id).catch(() => null);
+      if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
+        const realName = details.school.name.trim();
+        res.session = { ...res.session, school_name: realName };
+        saveParentSession(res.session);
+        saveRememberedParent({
+          parent_id: res.session.parent_id,
+          school_id: res.session.school_id,
+          school_name: realName,
+          ...(res.session.phone ? { phone: res.session.phone } : {}),
+        });
+      }
+    }
+    return res;
   } catch (err: any) {
     return {
       success: false,

@@ -15,6 +15,7 @@ import { HeadShell } from './components/head/HeadShell';
 import { HeadToastBanner, ToastMessage } from './components/head/HeadUI';
 import { TodayAttendanceScreen } from './components/attendance/TodayAttendanceScreen';
 import { TimetableScreen } from './components/timetable/TimetableScreen';
+import { HeadClassTab } from './components/teacher/HeadClassTab';
 import { HistoryScreen } from './components/history/HistoryScreen';
 import { ProfileScreen } from './components/profile/ProfileScreen';
 import { ChatScreen } from './components/chat/ChatScreen';
@@ -42,16 +43,22 @@ import {
 } from './services/authService';
 import {
   getMyAnnouncements,
+  getMyClassRemarks,
   getClassLeaveApplications,
   getMyTransferRequests,
 } from './services/teacherService';
+import { getClassStudents } from './services/attendanceService';
+import { getTeacherClassTimetable } from './services/timetableService';
 import { getChats, getTotalUnreadCount } from './services/chatService';
 import { getCachedSchoolFunctions, getSchoolFunctions } from './services/schoolService';
+import { getTodayDateString } from './utils/dateUtils';
 import {
   clearParentSession,
   clearRememberedParent,
   getRememberedParent,
   getStoredParentSession,
+  saveParentSession,
+  saveRememberedParent,
 } from './services/parentService';
 import {
   clearHeadSession,
@@ -159,6 +166,8 @@ export default function App() {
   const [showTeacherNotifications, setShowTeacherNotifications] = useState<boolean>(false);
   const [teacherNotifLastSeen, setTeacherNotifLastSeen] = useState<string | null>(null);
   const [schoolFunctions, setSchoolFunctions] = useState<SchoolFunctions>(DEFAULT_SCHOOL_FUNCTIONS);
+  const [isTeacherHeadDetected, setIsTeacherHeadDetected] = useState<boolean>(false);
+  const [detectedHeadClassName, setDetectedHeadClassName] = useState<string>('');
   const [appToast, setAppToast] = useState<ToastMessage | null>(null);
   // In-memory only app lock state (NEVER persisted so every cold start locks again)
   const [appUnlocked, setAppUnlocked] = useState<boolean>(PREVIEW_MODE);
@@ -443,6 +452,75 @@ export default function App() {
   useEffect(() => {
     setTeacherChatUnread(0);
   }, [role, activeSession?.teacherId, activeAccountKey]);
+
+  // Detect head teacher across all available RPCs (since client cannot query classes/class_teachers tables directly)
+  useEffect(() => {
+    if (role !== 'teacher' || !activeSession?.teacherId || (!PREVIEW_MODE && !appUnlocked)) {
+      setIsTeacherHeadDetected(false);
+      setDetectedHeadClassName('');
+      return;
+    }
+
+    const baseHead = Boolean(activeSession.isHeadTeacher || activeSession.classId);
+    setIsTeacherHeadDetected(baseHead);
+    setDetectedHeadClassName('');
+
+    const pin = activeSession.pin || getStoredSession()?.pin || '';
+    if (!pin) return;
+
+    let cancelled = false;
+    const monthStr = getTodayDateString(activeSession.schoolTimezone).slice(0, 7);
+
+    void Promise.allSettled([
+      getMyClassRemarks(activeSession.teacherId, pin, monthStr),
+      getClassLeaveApplications(activeSession.teacherId, pin),
+      getTeacherClassTimetable({
+        schoolId: activeSession.schoolId,
+        teacherId: activeSession.teacherId,
+        timezone: activeSession.schoolTimezone,
+      }),
+      getClassStudents({
+        teacherId: activeSession.teacherId,
+        timezone: activeSession.schoolTimezone,
+        pin,
+      }),
+    ]).then(([remarksRes, leavesRes, classTtRes, studentsRes]) => {
+      if (cancelled) return;
+      const remarksHead =
+        remarksRes.status === 'fulfilled' && remarksRes.value.ok && remarksRes.value.is_head;
+      const leavesHead =
+        leavesRes.status === 'fulfilled' && leavesRes.value.ok && leavesRes.value.is_head;
+      const ttHead =
+        classTtRes.status === 'fulfilled' && classTtRes.value.periods.length > 0;
+      const studentsHead =
+        studentsRes.status === 'fulfilled' && studentsRes.value.groups.length > 0;
+
+      const resolvedHead = baseHead || remarksHead || leavesHead || ttHead || studentsHead;
+      setIsTeacherHeadDetected(resolvedHead);
+
+      const resolvedClassName =
+        (remarksRes.status === 'fulfilled' && remarksRes.value.class_name) ||
+        (studentsRes.status === 'fulfilled' && studentsRes.value.groups[0]?.className) ||
+        (classTtRes.status === 'fulfilled' && classTtRes.value.className) ||
+        '';
+      if (resolvedClassName) {
+        setDetectedHeadClassName(resolvedClassName);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    role,
+    appUnlocked,
+    activeSession?.teacherId,
+    activeSession?.pin,
+    activeSession?.schoolId,
+    activeSession?.schoolTimezone,
+    activeSession?.isHeadTeacher,
+    activeSession?.classId,
+  ]);
 
   useEffect(() => {
     if (role === 'teacher' && activeSession?.teacherId && (currentTab === 'today' || currentTab === 'chat')) {
@@ -968,6 +1046,75 @@ export default function App() {
     );
   }, [headSession]);
 
+  const handleLockScreenSchoolNameResolved = useCallback(
+    (targetAccount: SavedAccount, schoolName: string) => {
+      const trimmed = schoolName.trim();
+      if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      const targetKey = getAccountKey(targetAccount.role, targetAccount.id);
+
+      let updated: SavedAccount = { ...targetAccount, schoolName: trimmed };
+      if (targetAccount.role === 'parent' && targetAccount.parentSession) {
+        const nextParentSession: ParentSession = {
+          ...targetAccount.parentSession,
+          school_name: trimmed,
+        };
+        updated = { ...updated, parentSession: nextParentSession };
+        const remembered = getRememberedParent();
+        if (remembered && remembered.parent_id === nextParentSession.parent_id) {
+          saveRememberedParent({ ...remembered, school_name: trimmed });
+        }
+      } else if (targetAccount.role === 'teacher' && targetAccount.teacherSession) {
+        updated = {
+          ...updated,
+          teacherSession: { ...targetAccount.teacherSession, schoolName: trimmed },
+        };
+      } else if (targetAccount.role === 'head' && targetAccount.headSession) {
+        updated = {
+          ...updated,
+          headSession: { ...targetAccount.headSession, schoolName: trimmed },
+        };
+      }
+
+      upsertAccount(updated, false);
+      setSavedAccounts((prev) =>
+        prev.map((acc) => (getAccountKey(acc.role, acc.id) === targetKey ? updated : acc))
+      );
+      setLockedAccount((prev) =>
+        prev && getAccountKey(prev.role, prev.id) === targetKey ? updated : prev
+      );
+    },
+    []
+  );
+
+  const handleParentSchoolNameResolved = useCallback(
+    (schoolName: string) => {
+      const trimmed = schoolName.trim();
+      if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      setParentSession((prev) => {
+        if (!prev || prev.school_name === trimmed) return prev;
+        const next = { ...prev, school_name: trimmed };
+        saveParentSession(next);
+        saveRememberedParent({
+          parent_id: next.parent_id,
+          school_id: next.school_id,
+          school_name: trimmed,
+          ...(next.phone ? { phone: next.phone } : {}),
+        });
+        const existingParentName = savedAccounts.find(
+          (a) => a.role === 'parent' && a.id === next.parent_id
+        )?.name;
+        const baseAccount = fromParentSession(next);
+        const { accounts } = upsertAccount(
+          existingParentName ? { ...baseAccount, name: existingParentName } : baseAccount,
+          false
+        );
+        setSavedAccounts(accounts);
+        return next;
+      });
+    },
+    [savedAccounts]
+  );
+
   if (initializing) {
     return (
       <IPhoneFrame>
@@ -1002,6 +1149,7 @@ export default function App() {
           onSwitchAccount={handleSwitchLockedAccount}
           onAddAccount={() => setAddingAccount('role_choice')}
           onForgotPin={handleForgotPinFromLock}
+          onSchoolNameResolved={handleLockScreenSchoolNameResolved}
         />
         <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
       </IPhoneFrame>
@@ -1174,6 +1322,7 @@ export default function App() {
             onOpenAccounts={() => setShowAccountsModal(true)}
             onSignOut={handleParentSignOut}
             onAddAnotherChild={() => setIsAddingChild(true)}
+            onSchoolNameResolved={handleParentSchoolNameResolved}
           />
         ) : parentAuthMode === 'login' ? (
           <ParentPinLoginScreen
@@ -1248,6 +1397,8 @@ export default function App() {
         return activeSession.teacherName;
       case 'timetable':
         return 'My Timetable';
+      case 'head':
+        return 'Head Class';
       case 'chat':
         return 'Chats';
       case 'history':
@@ -1265,6 +1416,8 @@ export default function App() {
         return 'Morning Check-In';
       case 'timetable':
         return 'Class Periods & Covers';
+      case 'head':
+        return detectedHeadClassName || 'Student Attendance & Remarks';
       case 'chat':
         return 'Messages & Class Groups';
       case 'history':
@@ -1375,6 +1528,8 @@ export default function App() {
             key={activeSession.teacherId}
             session={activeSession}
             schoolFunctions={schoolFunctions}
+            isHeadDetected={isTeacherHeadDetected}
+            onOpenHeadTab={() => setCurrentTab('head')}
             onAnnouncementsLoaded={handleTeacherAnnouncementsLoaded}
             onLeaveApplicationsLoaded={handleTeacherLeaveApplicationsLoaded}
             onTransferRequestsLoaded={handleTeacherTransferRequestsLoaded}
@@ -1385,6 +1540,14 @@ export default function App() {
             key={activeSession.teacherId}
             session={activeSession}
             schoolFunctions={schoolFunctions}
+          />
+        )}
+        {currentTab === 'head' && isTeacherHeadDetected && (
+          <HeadClassTab
+            key={activeSession.teacherId}
+            session={activeSession}
+            schoolFunctions={schoolFunctions}
+            detectedClassName={detectedHeadClassName}
           />
         )}
         {currentTab === 'chat' && (
@@ -1419,6 +1582,7 @@ export default function App() {
         currentTab={currentTab}
         onTabChange={setCurrentTab}
         chatUnreadCount={teacherChatUnread}
+        showHeadTab={isTeacherHeadDetected}
       />
       <HeadToastBanner toast={appToast} onDismiss={() => setAppToast(null)} />
     </IPhoneFrame>

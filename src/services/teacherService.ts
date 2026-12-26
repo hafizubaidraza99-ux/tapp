@@ -229,22 +229,34 @@ export async function saveStudentRemark(
 
     if (error) {
       console.warn('Could not save student remark:', error);
+      const serverMsg =
+        typeof error === 'string'
+          ? error.trim()
+          : typeof error?.message === 'string'
+            ? error.message.trim()
+            : '';
       return {
         ok: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : 'Could not save. Please try again.',
+          : serverMsg || 'Could not save. Please try again.',
       };
     }
 
     const row = extractFirstRow(data);
-    if (row && row.ok === true) {
+    if (row && (row.ok === true || row.success === true)) {
       return { ok: true };
     }
 
+    const rowErr =
+      typeof row?.error === 'string' && row.error.trim()
+        ? row.error.trim()
+        : typeof row?.message === 'string' && row.message.trim()
+          ? row.message.trim()
+          : '';
     return {
       ok: false,
-      error: 'Could not save. Please try again.',
+      error: rowErr || 'Could not save. Please try again.',
     };
   } catch (err) {
     console.warn('Error saving student remark:', err);

@@ -2744,6 +2744,8 @@ export async function updateHeadFullSettings(
     'Could not save school settings.'
   );
   if (!res.ok) return res as HeadResult<null>;
+  invalidateSchoolCache(session.schoolId);
+  invalidateCachePrefix(`head:full_settings:${session.schoolId}`);
   return { ok: true, data: null };
 }
 

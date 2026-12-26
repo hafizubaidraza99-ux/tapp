@@ -25,6 +25,7 @@ import {
   setLocalAppPin,
   verifyLocalAppPin,
 } from '../../services/appLockService';
+import { getSchoolDetails, isGenericSchoolName } from '../../services/schoolService';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import { AmelinaLogo } from '../common/AmelinaLogo';
 import { ThemeToggleButton } from '../common/ThemeToggleButton';
@@ -39,6 +40,7 @@ interface PinLockScreenProps {
   onSwitchAccount: (account: SavedAccount) => void;
   onAddAccount?: () => void;
   onForgotPin: (account: SavedAccount) => void;
+  onSchoolNameResolved?: (account: SavedAccount, schoolName: string) => void;
 }
 
 type LockMode = 'verify' | 'create' | 'confirm';
@@ -71,8 +73,87 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   onSwitchAccount,
   onAddAccount,
   onForgotPin,
+  onSchoolNameResolved,
 }) => {
   const accountKey = getAccountKey(account.role, account.id);
+  const [resolvedSchoolNames, setResolvedSchoolNames] = useState<Record<string, string>>({});
+  const onSchoolNameResolvedRef = useRef(onSchoolNameResolved);
+  useEffect(() => {
+    onSchoolNameResolvedRef.current = onSchoolNameResolved;
+  }, [onSchoolNameResolved]);
+
+  const getAccountSchoolId = useCallback((acc: SavedAccount): string => {
+    return (
+      acc.parentSession?.school_id ||
+      acc.teacherSession?.schoolId ||
+      acc.headSession?.schoolId ||
+      ''
+    );
+  }, []);
+
+  const getDisplaySchoolName = useCallback(
+    (acc: SavedAccount): string => {
+      const key = getAccountKey(acc.role, acc.id);
+      if (resolvedSchoolNames[key]) return resolvedSchoolNames[key];
+      const schoolId = getAccountSchoolId(acc);
+      if (schoolId && resolvedSchoolNames[schoolId]) return resolvedSchoolNames[schoolId];
+      if (!isGenericSchoolName(acc.schoolName)) return acc.schoolName.trim();
+      const sessionName =
+        acc.parentSession?.school_name ||
+        acc.teacherSession?.schoolName ||
+        acc.headSession?.schoolName ||
+        '';
+      if (!isGenericSchoolName(sessionName)) return sessionName.trim();
+      return acc.schoolName || 'School';
+    },
+    [resolvedSchoolNames, getAccountSchoolId]
+  );
+
+  // Resolve real school name for public lock screen chip & switcher if saved account still says 'School'
+  useEffect(() => {
+    let cancelled = false;
+    const targets = [account, ...accounts];
+    const uniqueTargets = new Map<string, { acc: SavedAccount; schoolId: string }>();
+    targets.forEach((acc) => {
+      const schoolId = getAccountSchoolId(acc);
+      if (!schoolId) return;
+      const key = getAccountKey(acc.role, acc.id);
+      if (isGenericSchoolName(acc.schoolName) || isGenericSchoolName(acc.parentSession?.school_name)) {
+        uniqueTargets.set(key, { acc, schoolId });
+      }
+    });
+    if (uniqueTargets.size === 0) return;
+
+    const schoolIds = Array.from(new Set(Array.from(uniqueTargets.values()).map((t) => t.schoolId)));
+    void Promise.allSettled(
+      schoolIds.map(async (schoolId) => {
+        const res = await getSchoolDetails(schoolId);
+        return { schoolId, name: res?.school?.name || '' };
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const updates: Record<string, string> = {};
+      results.forEach((r) => {
+        if (r.status === 'fulfilled' && r.value.name && !isGenericSchoolName(r.value.name)) {
+          const clean = r.value.name.trim();
+          updates[r.value.schoolId] = clean;
+          uniqueTargets.forEach(({ acc, schoolId }, key) => {
+            if (schoolId === r.value.schoolId) {
+              updates[key] = clean;
+              onSchoolNameResolvedRef.current?.(acc, clean);
+            }
+          });
+        }
+      });
+      if (Object.keys(updates).length > 0) {
+        setResolvedSchoolNames((prev) => ({ ...prev, ...updates }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [account, accounts, getAccountSchoolId]);
   const needsHeadCreate = account.role === 'head' && !hasLocalAppPin(accountKey);
 
   const [mode, setMode] = useState<LockMode>(needsHeadCreate ? 'create' : 'verify');
@@ -429,7 +510,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                 {account.name || roleLabel(account.role)}
               </p>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                {roleLabel(account.role)} · {account.schoolName}
+                {roleLabel(account.role)} · {getDisplaySchoolName(account)}
               </p>
             </div>
           </div>
@@ -631,7 +712,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                         {item.name || roleLabel(item.role)}
                       </p>
                       <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                        {roleLabel(item.role)} · {item.schoolName}
+                        {roleLabel(item.role)} · {getDisplaySchoolName(item)}
                       </p>
                     </div>
                     {isCurrent && (
