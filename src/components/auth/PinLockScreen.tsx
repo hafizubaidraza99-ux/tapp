@@ -18,6 +18,7 @@ import { loginParentWithPinById } from '../../services/parentService';
 import {
   clearRateLimit,
   getRateLimitStatus,
+  hasExplicitAppPin,
   hasLocalAppPin,
   recordFailedPinAttempt,
   setLocalAppPin,
@@ -201,11 +202,34 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
           return;
         }
 
+        if (account.role === 'teacher' && hasExplicitAppPin(accountKey)) {
+          const ok = await verifyLocalAppPin(accountKey, enteredPin);
+          if (ok) {
+            clearRateLimit(accountKey);
+            onUnlocked(account);
+            return;
+          }
+          const rl = recordFailedPinAttempt(accountKey);
+          setDigits('');
+          triggerShake();
+          if (rl.remainingSeconds > 0) {
+            setCountdown(rl.remainingSeconds);
+            setError(`Too many wrong attempts. Try again in ${formatCountdown(rl.remainingSeconds)}.`);
+          } else {
+            setError(
+              `Wrong PIN. ${rl.attemptsLeftBeforeDelay} ${
+                rl.attemptsLeftBeforeDelay === 1 ? 'try' : 'tries'
+              } left before cooldown.`
+            );
+          }
+          return;
+        }
+
         if (account.role === 'teacher') {
           const res = await loginWithPinById(account.id, enteredPin);
           if (res.success && res.session) {
             clearRateLimit(accountKey);
-            await setLocalAppPin(accountKey, enteredPin).catch(() => {});
+            await setLocalAppPin(accountKey, enteredPin, 'login_fallback').catch(() => {});
             onUnlocked(account, { teacherSession: res.session });
             return;
           }
@@ -240,11 +264,34 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
           return;
         }
 
-        // Parent role
+        // Parent role — custom local App PIN takes precedence if explicitly set
+        if (hasExplicitAppPin(accountKey)) {
+          const ok = await verifyLocalAppPin(accountKey, enteredPin);
+          if (ok) {
+            clearRateLimit(accountKey);
+            onUnlocked(account);
+            return;
+          }
+          const rl = recordFailedPinAttempt(accountKey);
+          setDigits('');
+          triggerShake();
+          if (rl.remainingSeconds > 0) {
+            setCountdown(rl.remainingSeconds);
+            setError(`Too many wrong attempts. Try again in ${formatCountdown(rl.remainingSeconds)}.`);
+          } else {
+            setError(
+              `Wrong PIN. ${rl.attemptsLeftBeforeDelay} ${
+                rl.attemptsLeftBeforeDelay === 1 ? 'try' : 'tries'
+              } left before cooldown.`
+            );
+          }
+          return;
+        }
+
         const res = await loginParentWithPinById(account.id, enteredPin);
         if (res.success && res.session) {
           clearRateLimit(accountKey);
-          await setLocalAppPin(accountKey, enteredPin).catch(() => {});
+          await setLocalAppPin(accountKey, enteredPin, 'login_fallback').catch(() => {});
           onUnlocked(account, { parentSession: res.session });
           return;
         }

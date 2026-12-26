@@ -16,6 +16,7 @@ import {
   Check,
   X,
   Building2,
+  KeyRound,
 } from 'lucide-react';
 import {
   HeadAnnouncementAudience,
@@ -36,6 +37,14 @@ import { HeadSettingsPanel } from './HeadSettingsPanel';
 import { HeadSubjectsSection } from './HeadSubjectsSection';
 import { HeadTimetablePanel } from './HeadTimetablePanel';
 import { formatChatTimestamp } from '../../utils/dateUtils';
+import { getAccountKey } from '../../services/accountService';
+import {
+  clearRateLimit,
+  hasLocalAppPin,
+  setLocalAppPin,
+  verifyLocalAppPin,
+} from '../../services/appLockService';
+import { PinActionResult, SetAppPinModal } from '../auth/SetAppPinModal';
 import {
   HeadConfirmDialog,
   HeadEmptyState,
@@ -99,6 +108,89 @@ export const HeadMoreTab: React.FC<HeadMoreTabProps> = ({
 
   // Logout confirm
   const [confirmLogout, setConfirmLogout] = useState<boolean>(false);
+
+  // App PIN lock
+  const headAccountKey = getAccountKey('head', session.headId);
+  const [appPinSet, setAppPinSet] = useState<boolean>(() => hasLocalAppPin(headAccountKey));
+  const [showPinModal, setShowPinModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    setAppPinSet(hasLocalAppPin(headAccountKey));
+  }, [headAccountKey]);
+
+  const handleVerifyHeadPin = useCallback(
+    async (currentPin: string): Promise<PinActionResult> => {
+      const ok = await verifyLocalAppPin(headAccountKey, currentPin);
+      if (!ok) {
+        return { ok: false, error: 'Current PIN is incorrect.' };
+      }
+      return { ok: true };
+    },
+    [headAccountKey]
+  );
+
+  const handleSaveHeadPin = useCallback(
+    async (newPin: string): Promise<PinActionResult> => {
+      try {
+        const wasSet = hasLocalAppPin(headAccountKey);
+        await setLocalAppPin(headAccountKey, newPin, 'custom');
+        clearRateLimit(headAccountKey);
+        setAppPinSet(true);
+        onToast(
+          'success',
+          wasSet ? 'App PIN updated successfully.' : 'App PIN set successfully.'
+        );
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Could not save App PIN. Please try again.' };
+      }
+    },
+    [headAccountKey, onToast]
+  );
+
+  const renderAppPinRow = () => (
+    <button
+      type="button"
+      onClick={() => setShowPinModal(true)}
+      className="w-full min-h-[64px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left active:scale-[0.99]"
+    >
+      <div className="w-10 h-10 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+        <KeyRound className="w-5 h-5" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
+          {appPinSet ? 'Change App PIN' : 'Set App PIN'}
+        </p>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+          PIN lock on reopen
+        </p>
+      </div>
+      <span
+        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold shrink-0 ${
+          appPinSet
+            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+        }`}
+      >
+        {appPinSet ? 'Set' : 'Not set'}
+      </span>
+      <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+    </button>
+  );
+
+  const renderPinModal = () => (
+    <SetAppPinModal
+      open={showPinModal}
+      isPinSet={appPinSet}
+      description="Set a 4-digit PIN to unlock your Principal account on reopen."
+      onVerifyCurrent={handleVerifyHeadPin}
+      onSavePin={handleSaveHeadPin}
+      onClose={() => {
+        setShowPinModal(false);
+        setAppPinSet(hasLocalAppPin(headAccountKey));
+      }}
+    />
+  );
 
   const loadAnnouncements = useCallback(async () => {
     setLoadingAnn(true);
@@ -656,6 +748,13 @@ export const HeadMoreTab: React.FC<HeadMoreTabProps> = ({
           </div>
         </div>
 
+        <div className="space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+            Security
+          </p>
+          {renderAppPinRow()}
+        </div>
+
         <button
           type="button"
           onClick={onOpenAccounts}
@@ -686,6 +785,7 @@ export const HeadMoreTab: React.FC<HeadMoreTabProps> = ({
           }}
           onCancel={() => setConfirmLogout(false)}
         />
+        {renderPinModal()}
       </div>
     );
   }
@@ -780,6 +880,8 @@ export const HeadMoreTab: React.FC<HeadMoreTabProps> = ({
           );
         })}
 
+      {renderAppPinRow()}
+
       <div className="pt-2">
         <button
           type="button"
@@ -803,6 +905,7 @@ export const HeadMoreTab: React.FC<HeadMoreTabProps> = ({
         }}
         onCancel={() => setConfirmLogout(false)}
       />
+      {renderPinModal()}
     </div>
   );
 };

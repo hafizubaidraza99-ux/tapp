@@ -16,6 +16,7 @@ import {
   Users,
   ArrowLeftRight,
   ChevronRight,
+  KeyRound,
 } from 'lucide-react';
 import {
   AnnouncementItem,
@@ -48,6 +49,14 @@ import { AccountAvatarButton } from '../common/AccountAvatarButton';
 import { ApplyLeaveModal } from './ApplyLeaveModal';
 import { ParentTabBar } from './ParentTabBar';
 import { ChatScreen } from '../chat/ChatScreen';
+import { getAccountKey } from '../../services/accountService';
+import {
+  clearRateLimit,
+  hasExplicitAppPin,
+  setLocalAppPin,
+  verifyLocalAppPin,
+} from '../../services/appLockService';
+import { PinActionResult, SetAppPinModal } from '../auth/SetAppPinModal';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import {
   formatAnnouncementDate,
@@ -231,6 +240,49 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   });
   const [activeTab, setActiveTab] = useState<ParentTabKey>('home');
   const [chatUnreadCount, setChatUnreadCount] = useState<number>(0);
+
+  const parentAccountKey = getAccountKey('parent', session.parent_id);
+  const [appPinSet, setAppPinSet] = useState<boolean>(() =>
+    hasExplicitAppPin(parentAccountKey)
+  );
+  const [showPinModal, setShowPinModal] = useState<boolean>(false);
+  const [pinSavedNotice, setPinSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAppPinSet(hasExplicitAppPin(parentAccountKey));
+    setShowPinModal(false);
+    setPinSavedNotice(null);
+  }, [parentAccountKey]);
+
+  const handleVerifyParentAppPin = useCallback(
+    async (currentPin: string): Promise<PinActionResult> => {
+      const ok = await verifyLocalAppPin(parentAccountKey, currentPin);
+      if (!ok) {
+        return { ok: false, error: 'Current PIN is incorrect.' };
+      }
+      return { ok: true };
+    },
+    [parentAccountKey]
+  );
+
+  const handleSaveParentAppPin = useCallback(
+    async (newPin: string): Promise<PinActionResult> => {
+      try {
+        const wasSet = hasExplicitAppPin(parentAccountKey);
+        await setLocalAppPin(parentAccountKey, newPin, 'custom');
+        clearRateLimit(parentAccountKey);
+        setAppPinSet(true);
+        setPinSavedNotice(
+          wasSet ? 'App PIN updated successfully.' : 'App PIN set successfully.'
+        );
+        setTimeout(() => setPinSavedNotice(null), 4000);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Could not save App PIN. Please try again.' };
+      }
+    },
+    [parentAccountKey]
+  );
 
   const attendanceReqIdRef = useRef<number>(0);
   const feesReqIdRef = useRef<number>(0);
@@ -893,6 +945,46 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             )}
           </div>
 
+          {/* Security / App PIN */}
+          <div className="space-y-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+              Security
+            </span>
+            {pinSavedNotice && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">
+                <Check className="w-4 h-4 shrink-0" />
+                <span>{pinSavedNotice}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowPinModal(true)}
+              className="w-full min-h-[60px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 transition-colors ios-active"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
+                  {appPinSet ? 'Change App PIN' : 'Set App PIN'}
+                </p>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                  PIN lock on reopen
+                </p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[11px] font-bold shrink-0 ${
+                  appPinSet
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                {appPinSet ? 'Set' : 'Not set'}
+              </span>
+              <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+            </button>
+          </div>
+
           {/* Profile Actions */}
           <div className="pt-1 space-y-2.5">
             <button
@@ -928,6 +1020,18 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
               <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
             </button>
           </div>
+
+          <SetAppPinModal
+            open={showPinModal}
+            isPinSet={appPinSet}
+            description="Set a 4-digit App PIN to unlock your Parent account on reopen."
+            onVerifyCurrent={handleVerifyParentAppPin}
+            onSavePin={handleSaveParentAppPin}
+            onClose={() => {
+              setShowPinModal(false);
+              setAppPinSet(hasExplicitAppPin(parentAccountKey));
+            }}
+          />
         </div>
       ) : activeTab === 'fees' && schoolFunctions.fees ? (
         <div className="flex-1 p-5 pb-8 overflow-y-auto space-y-5">

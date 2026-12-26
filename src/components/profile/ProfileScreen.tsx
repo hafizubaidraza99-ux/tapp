@@ -1,21 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import {
-  User,
   School as SchoolIcon,
   Globe,
   KeyRound,
   LogOut,
   Check,
-  AlertCircle,
   GraduationCap,
   Calendar,
   Bell,
+  ChevronRight,
 } from 'lucide-react';
 import { TeacherSession } from '../../types';
-import { clearSession, changeTeacherPin } from '../../services/authService';
-import { updateSavedTeacherPin } from '../../services/accountService';
+import { clearSession, changeTeacherPin, loginWithPinById } from '../../services/authService';
+import { getAccountKey, updateSavedTeacherPin } from '../../services/accountService';
+import { clearRateLimit } from '../../services/appLockService';
 import { requestAndRegisterPushToken, disablePushNotifications } from '../../services/pushService';
 import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
+import { PinActionResult, SetAppPinModal } from '../auth/SetAppPinModal';
 
 interface ProfileScreenProps {
   session: TeacherSession;
@@ -25,11 +26,7 @@ interface ProfileScreenProps {
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout, onPinChanged }) => {
   const [showPinModal, setShowPinModal] = useState(false);
-  const [oldPin, setOldPin] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [pinLoading, setPinLoading] = useState(false);
-  const [pinMessage, setPinMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pinSavedNotice, setPinSavedNotice] = useState<string | null>(null);
 
   const [notifState, setNotifState] = useState<'on' | 'off' | 'blocked'>('off');
   const [actionLoading, setActionLoading] = useState<'enabling' | 'disabling' | null>(null);
@@ -95,60 +92,67 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
     onLogout();
   };
 
-  const handleUpdatePin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPinMessage(null);
-
-    if (!/^\d{4}$/.test(oldPin)) {
-      setPinMessage({ type: 'error', text: 'Current PIN must be 4 digits.' });
-      return;
+  const handleVerifyCurrentPin = async (currentPin: string): Promise<PinActionResult> => {
+    try {
+      const res = await loginWithPinById(session.teacherId, currentPin);
+      if (res.success) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error: res.error || 'Current PIN is incorrect.',
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: isConnectionError(err)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not verify current PIN. Please try again.',
+      };
     }
+  };
 
-    if (!/^\d{4}$/.test(newPin)) {
-      setPinMessage({ type: 'error', text: 'New PIN must be exactly 4 digits.' });
-      return;
+  const handleSaveTeacherPin = async (
+    nextPin: string,
+    currentPin?: string
+  ): Promise<PinActionResult> => {
+    if (!currentPin || !/^\d{4}$/.test(currentPin)) {
+      return {
+        ok: false,
+        error: 'Current PIN is required.',
+        resetToCurrent: true,
+      };
     }
-
-    if (newPin !== confirmPin) {
-      setPinMessage({ type: 'error', text: 'New PINs do not match.' });
-      return;
-    }
-
-    setPinLoading(true);
-
     try {
       const result = await changeTeacherPin({
         teacherId: session.teacherId,
-        oldPin,
-        newPin,
+        phone: session.whatsappNumber,
+        oldPin: currentPin,
+        newPin: nextPin,
       });
 
       if (!result.success) {
-        setPinMessage({
-          type: 'error',
-          text: result.error || 'Failed to update PIN. Please verify your current PIN.',
-        });
-      } else {
-        updateSavedTeacherPin(session.teacherId, newPin);
-        if (onPinChanged) {
-          onPinChanged(newPin);
-        }
-        setPinMessage({ type: 'success', text: 'PIN updated securely.' });
-        setTimeout(() => {
-          setShowPinModal(false);
-          setOldPin('');
-          setNewPin('');
-          setConfirmPin('');
-          setPinMessage(null);
-        }, 1500);
+        const isConnErr = result.error === CONNECTION_ERROR_MESSAGE;
+        return {
+          ok: false,
+          error: result.error || 'Failed to update PIN. Please verify your current PIN.',
+          resetToCurrent: !isConnErr,
+        };
       }
+
+      updateSavedTeacherPin(session.teacherId, nextPin);
+      clearRateLimit(getAccountKey('teacher', session.teacherId));
+      if (onPinChanged) {
+        onPinChanged(nextPin);
+      }
+      setPinSavedNotice('App PIN updated successfully.');
+      setTimeout(() => setPinSavedNotice(null), 4000);
+      return { ok: true };
     } catch (err: any) {
-      setPinMessage({
-        type: 'error',
-        text: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : 'Failed to update PIN.',
-      });
-    } finally {
-      setPinLoading(false);
+      return {
+        ok: false,
+        error: isConnectionError(err) ? CONNECTION_ERROR_MESSAGE : 'Failed to update PIN.',
+      };
     }
   };
 
@@ -258,20 +262,42 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         </div>
       </div>
 
-      {/* Account Actions */}
-      <div className="space-y-2.5 pt-2">
+      {/* Security / App PIN */}
+      <div className="space-y-2 pt-1">
+        <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+          Security
+        </span>
+        {pinSavedNotice && (
+          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{pinSavedNotice}</span>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setShowPinModal(true)}
-          className="w-full min-h-[48px] px-4 rounded-xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 text-[#1D0410] dark:text-white font-semibold text-xs flex items-center justify-between hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 transition-colors shadow-sm ios-active"
+          className="w-full min-h-[60px] p-3.5 rounded-2xl bg-white dark:bg-[#2A0719] border border-neutral-200 dark:border-neutral-800 shadow-sm flex items-center gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#2A0719]/80 transition-colors ios-active"
         >
-          <div className="flex items-center gap-2.5">
-            <KeyRound className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
-            <span>Change 4-Digit PIN</span>
+          <div className="w-10 h-10 rounded-xl bg-[#1D0410] text-[#C9A227] flex items-center justify-center shrink-0">
+            <KeyRound className="w-5 h-5" />
           </div>
-          <span className="text-neutral-400">&rarr;</span>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
+              Change App PIN
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+              PIN lock on reopen
+            </p>
+          </div>
+          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold shrink-0">
+            Set
+          </span>
+          <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
         </button>
+      </div>
 
+      {/* Account Actions */}
+      <div className="space-y-2.5 pt-1">
         <button
           type="button"
           onClick={handleLogout}
@@ -282,104 +308,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ session, onLogout,
         </button>
       </div>
 
-      {/* Change PIN Modal Sheet */}
-      {showPinModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white dark:bg-[#2A0719] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-[#FFFFFF]">
-            <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto mb-4 sm:hidden" />
-            <h3 className="text-base font-bold text-[#1D0410] dark:text-white">
-              Change Your 4-Digit PIN
-            </h3>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 mb-4">
-              Enter a new 4-digit numeric passcode to secure your account.
-            </p>
-
-            {pinMessage && (
-              <div className="p-3 rounded-xl mb-3 text-xs flex items-center gap-2 bg-white dark:bg-[#1D0410] border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200">
-                {pinMessage.type === 'success' ? (
-                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                )}
-                <span>{pinMessage.text}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUpdatePin} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-1">
-                  Current 4-Digit PIN
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="••••"
-                  value={oldPin}
-                  onChange={(e) => setOldPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  required
-                  className="w-full h-11 text-center text-lg font-mono tracking-widest bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-1">
-                  New 4-Digit PIN
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="••••"
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  required
-                  className="w-full h-11 text-center text-lg font-mono tracking-widest bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-1">
-                  Confirm New PIN
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="••••"
-                  value={confirmPin}
-                  onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  required
-                  className="w-full h-11 text-center text-lg font-mono tracking-widest bg-neutral-50 dark:bg-[#1D0410] text-[#1D0410] dark:text-white rounded-xl border border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#1D0410] dark:focus:ring-white"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPinModal(false);
-                    setOldPin('');
-                    setNewPin('');
-                    setConfirmPin('');
-                    setPinMessage(null);
-                  }}
-                  className="flex-1 h-11 rounded-xl bg-neutral-100 dark:bg-[#1D0410] text-neutral-700 dark:text-neutral-300 text-xs font-semibold min-h-[44px]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={pinLoading || oldPin.length !== 4 || newPin.length !== 4}
-                  className="flex-1 h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#1D0410] border border-[#FFFFFF] text-xs font-semibold disabled:opacity-50 min-h-[44px]"
-                >
-                  {pinLoading ? 'Saving...' : 'Update PIN'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <SetAppPinModal
+        open={showPinModal}
+        isPinSet
+        description="Updates your 4-digit PIN for sign-in and reopening the app."
+        onVerifyCurrent={handleVerifyCurrentPin}
+        onSavePin={handleSaveTeacherPin}
+        onClose={() => setShowPinModal(false)}
+      />
     </div>
   );
 };

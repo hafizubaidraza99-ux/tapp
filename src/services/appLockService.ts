@@ -13,9 +13,12 @@ export const PIN_BASE_DELAY_SECONDS = 30;
 export const PIN_MAX_DELAY_SECONDS = 900; // 15 minutes cap
 export const BACKGROUND_LOCK_THRESHOLD_MS = 5000; // 5 seconds
 
+export type AppPinSource = 'custom' | 'login_fallback';
+
 interface StoredPinHash {
   salt: string;
   hash: string;
+  source?: AppPinSource;
   updatedAt: string;
 }
 
@@ -84,7 +87,29 @@ export function hasLocalAppPin(accountKey: string): boolean {
   return Boolean(entry && typeof entry.salt === 'string' && typeof entry.hash === 'string' && entry.hash.length > 0);
 }
 
-export async function setLocalAppPin(accountKey: string, pin: string): Promise<void> {
+/**
+ * Returns true only when the user explicitly created/changed a local app PIN
+ * (source === 'custom'). Legacy entries without a source field or auto-captured
+ * login fallback hashes return false so backend PIN verification remains intact.
+ */
+export function hasExplicitAppPin(accountKey: string): boolean {
+  if (!accountKey) return false;
+  const map = readJsonMap<StoredPinHash>(APP_PIN_HASHES_KEY);
+  const entry = map[accountKey];
+  return Boolean(
+    entry &&
+      typeof entry.salt === 'string' &&
+      typeof entry.hash === 'string' &&
+      entry.hash.length > 0 &&
+      entry.source === 'custom'
+  );
+}
+
+export async function setLocalAppPin(
+  accountKey: string,
+  pin: string,
+  source: AppPinSource = 'custom'
+): Promise<void> {
   const cleanPin = pin.trim();
   if (!accountKey || !/^\d{4}$/.test(cleanPin)) return;
   const salt = generateRandomSaltHex(16);
@@ -93,6 +118,7 @@ export async function setLocalAppPin(accountKey: string, pin: string): Promise<v
   map[accountKey] = {
     salt,
     hash,
+    source,
     updatedAt: new Date().toISOString(),
   };
   writeJsonMap(APP_PIN_HASHES_KEY, map);

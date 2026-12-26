@@ -71,6 +71,7 @@ import {
 } from './services/accountService';
 import {
   BACKGROUND_LOCK_THRESHOLD_MS,
+  hasExplicitAppPin,
   removeLocalAppPin,
   setLocalAppPin,
 } from './services/appLockService';
@@ -545,8 +546,12 @@ export default function App() {
     setTeacherChatUnread(0);
 
     // Save salted SHA-256 hash for offline fallback (Teacher/Parent only; Head creates app PIN on first reopen)
-    if ((activeAccount.role === 'teacher' || activeAccount.role === 'parent') && activeAccount.pin) {
-      void setLocalAppPin(key, activeAccount.pin).catch(() => {});
+    if (
+      (activeAccount.role === 'teacher' || activeAccount.role === 'parent') &&
+      activeAccount.pin &&
+      !hasExplicitAppPin(key)
+    ) {
+      void setLocalAppPin(key, activeAccount.pin, 'login_fallback').catch(() => {});
     }
 
     if (activated.headSession) {
@@ -826,7 +831,11 @@ export default function App() {
       saveSession(updatedSession);
       const { accounts } = upsertAccount(fromTeacherSession(updatedSession), false);
       setSavedAccounts(accounts);
-      void setLocalAppPin(getAccountKey('teacher', activeSession.teacherId), newPin).catch(() => {});
+      void setLocalAppPin(
+        getAccountKey('teacher', activeSession.teacherId),
+        newPin,
+        'login_fallback'
+      ).catch(() => {});
     }
   };
 
