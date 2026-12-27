@@ -225,6 +225,29 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   useEffect(() => {
     schoolNameRef.current = schoolName;
   }, [schoolName]);
+  useEffect(() => {
+    const candidate = !isGenericSchoolName(session.school_name)
+      ? session.school_name.trim()
+      : getSavedSchoolName(session.school_id) || '';
+    if (candidate && candidate !== schoolNameRef.current) {
+      setSchoolName(candidate);
+    } else if (!candidate && isGenericSchoolName(schoolNameRef.current) && session.school_id) {
+      let cancelled = false;
+      void getSchoolDetails(session.school_id, { force: true })
+        .then((details) => {
+          if (cancelled) return;
+          const resolved = String(details?.school?.name ?? '').trim();
+          if (resolved && !isGenericSchoolName(resolved)) {
+            saveSchoolName(session.school_id, resolved);
+            setSchoolName(resolved);
+          }
+        })
+        .catch(() => null);
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [session.school_id, session.school_name]);
   const [loadingChildren, setLoadingChildren] = useState<boolean>(true);
   const [childrenError, setChildrenError] = useState<string | null>(null);
 

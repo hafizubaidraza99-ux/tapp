@@ -1,6 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { Delete, ArrowRight, AlertCircle, Users, School as SchoolIcon } from 'lucide-react';
-import { loginParentWithPinById, loginParentWithPin } from '../../services/parentService';
+import {
+  loginParentWithPinById,
+  loginParentWithPin,
+  saveRememberedParent,
+} from '../../services/parentService';
+import {
+  getSavedSchoolName,
+  getSchoolDetails,
+  isGenericSchoolName,
+  saveSchoolName,
+} from '../../services/schoolService';
 import { ParentSession, RememberedParent } from '../../types';
 import { AmelinaLogo } from '../common/AmelinaLogo';
 import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
@@ -23,6 +33,43 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lockedUntil, setLockedUntil] = useState<string | null>(null);
+  const [displaySchoolName, setDisplaySchoolName] = useState<string>(() => {
+    if (!rememberedParent) return 'School';
+    if (!isGenericSchoolName(rememberedParent.school_name)) {
+      return rememberedParent.school_name;
+    }
+    return getSavedSchoolName(rememberedParent.school_id) || 'School';
+  });
+
+  useEffect(() => {
+    if (!rememberedParent) {
+      setDisplaySchoolName('School');
+      return;
+    }
+    const immediate = !isGenericSchoolName(rememberedParent.school_name)
+      ? rememberedParent.school_name.trim()
+      : getSavedSchoolName(rememberedParent.school_id) || '';
+    if (immediate) {
+      setDisplaySchoolName(immediate);
+      return;
+    }
+    setDisplaySchoolName('School');
+    let cancelled = false;
+    void getSchoolDetails(rememberedParent.school_id, { force: true })
+      .then((details) => {
+        if (cancelled) return;
+        const resolved = String(details?.school?.name ?? '').trim();
+        if (resolved && !isGenericSchoolName(resolved)) {
+          saveSchoolName(rememberedParent.school_id, resolved);
+          setDisplaySchoolName(resolved);
+          saveRememberedParent({ ...rememberedParent, school_name: resolved });
+        }
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [rememberedParent]);
 
   const isLocked = lockedUntil ? new Date(lockedUntil).getTime() > Date.now() : false;
 
@@ -139,7 +186,7 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
             </h2>
             <div className="flex items-center justify-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 mt-1">
               <SchoolIcon className="w-3.5 h-3.5" />
-              <span>{rememberedParent.school_name || 'School'}</span>
+              <span>{displaySchoolName}</span>
             </div>
           </div>
         ) : (

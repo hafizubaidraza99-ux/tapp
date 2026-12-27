@@ -43,6 +43,52 @@ function extractFirstRow(data: unknown): Record<string, any> | null {
   return null;
 }
 
+function extractSchoolNameFromRow(row: Record<string, any> | null | undefined): string {
+  if (!row || typeof row !== 'object') return '';
+  const candidates = [
+    row.out_school_name,
+    row.school_name,
+    row.out_school?.name,
+    row.school?.name,
+    row.out_school_title,
+    row.school_title,
+    row.organization_name,
+  ];
+  for (const cand of candidates) {
+    const trimmed = String(cand ?? '').trim();
+    if (trimmed && !isGenericSchoolName(trimmed)) {
+      return trimmed;
+    }
+  }
+  return '';
+}
+
+async function resolveParentSchoolName(
+  schoolId: string,
+  ...candidates: Array<string | null | undefined>
+): Promise<string> {
+  for (const raw of candidates) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed && !isGenericSchoolName(trimmed)) {
+      if (schoolId) saveSchoolName(schoolId, trimmed);
+      return trimmed;
+    }
+  }
+  if (schoolId) {
+    const cached = getSavedSchoolName(schoolId);
+    if (cached && !isGenericSchoolName(cached)) {
+      return cached;
+    }
+    const details = await getSchoolDetails(schoolId, { force: true }).catch(() => null);
+    const serverName = String(details?.school?.name ?? '').trim();
+    if (serverName && !isGenericSchoolName(serverName)) {
+      saveSchoolName(schoolId, serverName);
+      return serverName;
+    }
+  }
+  return 'School';
+}
+
 export function saveParentSession(session: ParentSession): void {
   try {
     sessionStorage.setItem(PARENT_SESSION_STORAGE_KEY, JSON.stringify(session));
@@ -161,23 +207,7 @@ export async function joinParentApp(params: {
       return { success: false, error: PARENT_JOIN_ERROR };
     }
 
-    let schoolName = String(row.out_school_name ?? row.school_name ?? '').trim();
-    if (isGenericSchoolName(schoolName)) {
-      const cachedName = getSavedSchoolName(schoolId);
-      if (cachedName) {
-        schoolName = cachedName;
-      } else {
-        const details = await getSchoolDetails(schoolId).catch(() => null);
-        if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
-          schoolName = details.school.name.trim();
-        } else {
-          schoolName = 'School';
-        }
-      }
-    }
-    if (!isGenericSchoolName(schoolName)) {
-      saveSchoolName(schoolId, schoolName);
-    }
+    const schoolName = await resolveParentSchoolName(schoolId, extractSchoolNameFromRow(row));
 
     const session: ParentSession = {
       parent_id: parentId,
@@ -260,8 +290,7 @@ function handleParentPinResponse(
   }
 
   const rawNameCandidates = [
-    row.out_school_name,
-    row.school_name,
+    extractSchoolNameFromRow(row),
     fallback?.school_name,
     getSavedSchoolName(schoolId),
   ];
@@ -330,9 +359,8 @@ export async function loginParentWithPinById(
       phone: remembered?.phone,
     });
     if (res.success && res.session && isGenericSchoolName(res.session.school_name)) {
-      const details = await getSchoolDetails(res.session.school_id).catch(() => null);
-      if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
-        const realName = details.school.name.trim();
+      const realName = await resolveParentSchoolName(res.session.school_id, res.session.school_name);
+      if (!isGenericSchoolName(realName)) {
         res.session = { ...res.session, school_name: realName };
         saveParentSession(res.session);
         saveRememberedParent({
@@ -384,9 +412,8 @@ export async function loginParentWithPin(
       phone: cleanedPhone,
     });
     if (res.success && res.session && isGenericSchoolName(res.session.school_name)) {
-      const details = await getSchoolDetails(res.session.school_id).catch(() => null);
-      if (details?.school?.name && !isGenericSchoolName(details.school.name)) {
-        const realName = details.school.name.trim();
+      const realName = await resolveParentSchoolName(res.session.school_id, res.session.school_name);
+      if (!isGenericSchoolName(realName)) {
         res.session = { ...res.session, school_name: realName };
         saveParentSession(res.session);
         saveRememberedParent({
@@ -501,8 +528,7 @@ export async function getMyChildren(
         schoolId = rowSchoolId;
       }
 
-      const rowSchoolNameRaw = row.out_school_name ?? row.school_name ?? row.school?.name;
-      const rowSchoolName = rowSchoolNameRaw ? String(rowSchoolNameRaw).trim() : '';
+      const rowSchoolName = extractSchoolNameFromRow(row);
       if (!schoolName && rowSchoolName && !isGenericSchoolName(rowSchoolName)) {
         schoolName = rowSchoolName;
       }
@@ -520,11 +546,11 @@ export async function getMyChildren(
       });
     });
 
-    if (schoolId && schoolName && !isGenericSchoolName(schoolName)) {
-      saveSchoolName(schoolId, schoolName);
-    } else if (schoolId && !schoolName) {
-      const saved = getSavedSchoolName(schoolId);
-      if (saved) schoolName = saved;
+    if (schoolId) {
+      const resolved = await resolveParentSchoolName(schoolId, schoolName);
+      if (!isGenericSchoolName(resolved)) {
+        schoolName = resolved;
+      }
     }
 
     return { children, schoolId, schoolName };
@@ -1015,22 +1041,27 @@ function extractReportRemark(item: Record<string, any>): string | null {
   return null;
 }
 
-function extractParentRpcError(source: unknown): string {
+function extractParentRpcError(source: unknown, rpcName?: string): string {
   if (!source) return '';
+  let clean = '';
   if (typeof source === 'string') {
-    const clean = source.trim();
-    return clean && clean !== CONNECTION_ERROR_MESSAGE ? clean : '';
-  }
-  if (typeof source === 'object' && !Array.isArray(source)) {
+    const trimmed = source.trim();
+    if (trimmed && trimmed !== CONNECTION_ERROR_MESSAGE) clean = trimmed;
+  } else if (typeof source === 'object' && !Array.isArray(source)) {
     const obj = source as Record<string, any>;
     for (const key of ['message', 'error', 'reason', 'detail', 'details', 'hint', 'msg']) {
       const val = obj[key];
       if (typeof val === 'string' && val.trim() && val.trim() !== CONNECTION_ERROR_MESSAGE) {
-        return val.trim();
+        clean = val.trim();
+        break;
       }
     }
   }
-  return '';
+  if (!clean) return '';
+  if (rpcName && clean.toLowerCase().includes('rpc_not_allowed')) {
+    return `Server RPC blocked (rpc_not_allowed): ${rpcName} is not allowed in the Edge Function api gateway.`;
+  }
+  return clean;
 }
 
 /**
@@ -1094,26 +1125,30 @@ export async function getParentMonthlyReport(
 
     if (error) {
       console.warn('Could not load parent monthly report:', error);
-      const msg = extractParentRpcError(error);
+      const msg = extractParentRpcError(error, 'get_parent_monthly_report');
       return {
         month: cleanMonth || '',
         children: [],
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
           : msg
-            ? `${msg} (get_parent_monthly_report)`
+            ? msg.includes('get_parent_monthly_report')
+              ? msg
+              : `${msg} (get_parent_monthly_report)`
             : 'Could not load monthly report (get_parent_monthly_report). Please try again.',
       };
     }
 
     const topRow = extractFirstRow(data);
     if (topRow && (topRow.ok === false || topRow.success === false)) {
-      const msg = extractParentRpcError(topRow);
+      const msg = extractParentRpcError(topRow, 'get_parent_monthly_report');
       return {
         month: cleanMonth || '',
         children: [],
         error: msg
-          ? `${msg} (get_parent_monthly_report)`
+          ? msg.includes('get_parent_monthly_report')
+            ? msg
+            : `${msg} (get_parent_monthly_report)`
           : 'Could not load monthly report (get_parent_monthly_report).',
       };
     }
@@ -1181,14 +1216,16 @@ export async function getParentMonthlyReport(
     };
       } catch (err: any) {
         console.warn('Error loading parent monthly report:', err);
-        const msg = extractParentRpcError(err);
+        const msg = extractParentRpcError(err, 'get_parent_monthly_report');
         return {
           month: cleanMonth || '',
           children: [],
           error: isConnectionError(err)
             ? CONNECTION_ERROR_MESSAGE
             : msg
-              ? `${msg} (get_parent_monthly_report)`
+              ? msg.includes('get_parent_monthly_report')
+                ? msg
+                : `${msg} (get_parent_monthly_report)`
               : 'Could not load monthly report (get_parent_monthly_report).',
         };
       }

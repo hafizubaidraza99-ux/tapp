@@ -40,43 +40,59 @@ export function getAccountKey(role: UserRole, id: string): string {
 
 export function fromTeacherSession(session: TeacherSession): SavedAccount {
   const normalizedWorkingDays = formatWorkingDaysLabel(session.workingDays);
+  const resolvedSchoolName = pickBestSchoolName(
+    session.schoolName,
+    getSavedSchoolName(session.schoolId)
+  );
   return {
     role: 'teacher',
     id: session.teacherId,
     pin: session.pin || '',
     name: session.teacherName || 'Teacher',
-    schoolName: session.schoolName || 'School',
+    schoolName: resolvedSchoolName,
     teacherSession: {
       ...session,
+      schoolName: resolvedSchoolName,
       workingDays: normalizedWorkingDays,
     },
   };
 }
 
 export function fromParentSession(session: ParentSession): SavedAccount {
+  const resolvedSchoolName = pickBestSchoolName(
+    session.school_name,
+    getSavedSchoolName(session.school_id)
+  );
   return {
     role: 'parent',
     id: session.parent_id,
     pin: session.pin || '',
     name: session.phone || 'Parent',
-    schoolName: session.school_name || 'School',
-    parentSession: session,
+    schoolName: resolvedSchoolName,
+    parentSession: {
+      ...session,
+      school_name: resolvedSchoolName,
+    },
   };
 }
 
 export function fromHeadSession(session: HeadSession): SavedAccount {
+  const resolvedSchoolName = pickBestSchoolName(
+    session.schoolName,
+    getSavedSchoolName(session.schoolId)
+  );
   return {
     role: 'head',
     id: session.headId,
     pin: '',
     name: session.name || session.email || 'Principal',
-    schoolName: session.schoolName || 'School',
+    schoolName: resolvedSchoolName,
     headSession: {
       headId: session.headId,
       email: session.email,
       name: session.name,
       schoolId: session.schoolId,
-      schoolName: session.schoolName,
+      schoolName: resolvedSchoolName,
       schoolTimezone: session.schoolTimezone,
       accessToken: session.accessToken,
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),

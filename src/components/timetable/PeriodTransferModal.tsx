@@ -178,6 +178,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
 
   // Transfer picker modal state
   const [transferPeriod, setTransferPeriod] = useState<TransferPeriodItem | null>(null);
+  const [selectedAssignedPeriod, setSelectedAssignedPeriod] = useState<DefaultPeriodItem | null>(null);
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
   const [sendingRequest, setSendingRequest] = useState<boolean>(false);
   const [transferError, setTransferError] = useState<string | null>(null);
@@ -695,9 +696,11 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                       </div>
                     )}
                     {assignedTodayPeriods.map((ap) => (
-                      <div
+                      <button
                         key={`assigned-today-${ap.id}-${ap.periodNumber}`}
-                        className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm flex items-center justify-between gap-3"
+                        type="button"
+                        onClick={() => setSelectedAssignedPeriod(ap)}
+                        className="w-full text-left p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] hover:border-[#C9A227]/70 active:scale-[0.99] transition-all shadow-sm flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <h4 className="text-sm font-bold text-[#1D0410] dark:text-white leading-snug truncate">
@@ -712,14 +715,25 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                             {formatPeriodLine(getTodayDateString(liveTimezone), ap.periodNumber)} · {ap.startTime}–{ap.endTime}
                           </p>
                         </div>
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] font-semibold shrink-0">
-                          Scheduled Today
+                        <span className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] font-semibold shrink-0 flex items-center gap-1">
+                          <ArrowLeftRight className="w-3 h-3 shrink-0" />
+                          <span>Pending Sync</span>
                         </span>
-                      </div>
+                      </button>
                     ))}
-                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 px-1 leading-relaxed">
-                      These remaining periods come from today&apos;s timetable schedule. If transfer isn&apos;t active on the server yet, ask your principal to check today&apos;s daily timetable generation.
-                    </p>
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                        Scheduled on weekly <span className="font-mono">period_timetable</span>, awaiting today&apos;s <span className="font-mono">daily_timetable</span> row. Tap a period for details.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void loadAll(true)}
+                        disabled={refreshing}
+                        className="min-h-[34px] px-3 rounded-xl bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-700 text-[11px] font-semibold text-[#1D0410] dark:text-white shrink-0 disabled:opacity-50"
+                      >
+                        {refreshing ? 'Checking...' : 'Retry'}
+                      </button>
+                    </div>
                   </div>
                 ) : periods.length === 0 ? (() => {
                   const workingSet = parseWorkingDayIndexes(liveWorkingDays);
@@ -1145,6 +1159,65 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
                   : confirmDecision.accept
                     ? 'Accept'
                     : 'Decline'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Diagnostic sheet for weekly-only period awaiting daily_timetable sync */}
+      {selectedAssignedPeriod && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
+            <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-[#1D0410] dark:text-white leading-snug">
+                  {selectedAssignedPeriod.subjectName || 'Period'}
+                  {selectedAssignedPeriod.className ? ` · ${selectedAssignedPeriod.className}` : ''}
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  {formatPeriodLine(getTodayDateString(liveTimezone), selectedAssignedPeriod.periodNumber)} · {selectedAssignedPeriod.startTime}–{selectedAssignedPeriod.endTime}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAssignedPeriod(null)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-[#0A0A0A] border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-300 leading-relaxed flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">Awaiting server daily timetable row</p>
+                <p>
+                  This period is assigned on your weekly <span className="font-mono">period_timetable</span> for today, but <span className="font-mono">get_my_periods_for_transfer</span> returned no <span className="font-mono">daily_timetable_id</span> UUID row. Because <span className="font-mono">request_period_transfer</span> requires that UUID on the server, the principal must generate today&apos;s <span className="font-mono">daily_timetable</span> (including Saturday / ISO day 6).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedAssignedPeriod(null)}
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={() => {
+                  setSelectedAssignedPeriod(null);
+                  void loadAll(true);
+                }}
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-[#1D0410] hover:bg-[#2A0719] dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-[#0A0A0A] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>Re-check server</span>
               </button>
             </div>
           </div>

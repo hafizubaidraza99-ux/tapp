@@ -51,22 +51,27 @@ export interface HalfLeaveActionResult<TCode extends string> {
   error?: string;
 }
 
-function extractHalfLeaveError(source: unknown): string | undefined {
+function extractHalfLeaveError(source: unknown, rpcName?: string): string | undefined {
   if (!source) return undefined;
+  let clean: string | undefined;
   if (typeof source === 'string') {
-    const clean = source.trim();
-    return clean && clean !== CONNECTION_ERROR_MESSAGE ? clean : undefined;
-  }
-  if (typeof source === 'object' && !Array.isArray(source)) {
+    const trimmed = source.trim();
+    if (trimmed && trimmed !== CONNECTION_ERROR_MESSAGE) clean = trimmed;
+  } else if (typeof source === 'object' && !Array.isArray(source)) {
     const obj = source as Record<string, any>;
     for (const key of ['error', 'message', 'reason', 'detail', 'details', 'hint']) {
       const val = obj[key];
       if (typeof val === 'string' && val.trim() && val.trim() !== CONNECTION_ERROR_MESSAGE) {
-        return val.trim();
+        clean = val.trim();
+        break;
       }
     }
   }
-  return undefined;
+  if (!clean) return undefined;
+  if (rpcName && clean.toLowerCase().includes('rpc_not_allowed')) {
+    return `Server RPC blocked (rpc_not_allowed): ${rpcName} is not allowed in the Edge Function api gateway.`;
+  }
+  return clean;
 }
 
 function extractScalarText(data: unknown, fallback: string): string {
@@ -126,7 +131,7 @@ export async function getMyHalfLeave(): Promise<{
         info: null,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : extractHalfLeaveError(error) ||
+          : extractHalfLeaveError(error, 'get_my_half_leave') ||
             'Could not check half leave right now (get_my_half_leave). Please try again.',
       };
     }
@@ -151,7 +156,7 @@ export async function getMyHalfLeave(): Promise<{
       return {
         info: null,
         error:
-          extractHalfLeaveError(row) ||
+          extractHalfLeaveError(row, 'get_my_half_leave') ||
           'Could not check half leave right now (get_my_half_leave). Please try again.',
       };
     }
@@ -176,7 +181,7 @@ export async function getMyHalfLeave(): Promise<{
       info: null,
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
-        : extractHalfLeaveError(err) ||
+        : extractHalfLeaveError(err, 'get_my_half_leave') ||
           'Could not check half leave right now (get_my_half_leave). Please try again.',
     };
   }
@@ -206,7 +211,7 @@ export async function getMyHalfLeavePeriods(): Promise<{
         periods: [],
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : extractHalfLeaveError(error) ||
+          : extractHalfLeaveError(error, 'get_my_half_leave_periods') ||
             'Could not load your remaining periods (get_my_half_leave_periods). Please try again.',
       };
     }
@@ -216,7 +221,7 @@ export async function getMyHalfLeavePeriods(): Promise<{
       return {
         periods: [],
         error:
-          extractHalfLeaveError(firstObj) ||
+          extractHalfLeaveError(firstObj, 'get_my_half_leave_periods') ||
           'Could not load your remaining periods (get_my_half_leave_periods). Please try again.',
       };
     }
@@ -261,7 +266,7 @@ export async function getMyHalfLeavePeriods(): Promise<{
       periods: [],
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
-        : extractHalfLeaveError(err) ||
+        : extractHalfLeaveError(err, 'get_my_half_leave_periods') ||
           'Could not load your remaining periods (get_my_half_leave_periods). Please try again.',
     };
   }
@@ -479,7 +484,7 @@ export async function applyMyHalfLeave(): Promise<HalfLeaveActionResult<ApplyHal
       console.warn('Could not apply half leave:', error);
       return isConnectionError(error)
         ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
-        : { code: 'invalid', error: extractHalfLeaveError(error) };
+        : { code: 'invalid', error: extractHalfLeaveError(error, 'apply_my_half_leave') };
     }
 
     const result = extractScalarText(data, 'invalid');
@@ -495,7 +500,7 @@ export async function applyMyHalfLeave(): Promise<HalfLeaveActionResult<ApplyHal
       'invalid',
     ];
     const row = Array.isArray(data) ? data[0] : data;
-    const rowError = extractHalfLeaveError(row);
+    const rowError = extractHalfLeaveError(row, 'apply_my_half_leave');
     const code = allowed.includes(result as ApplyHalfLeaveResultCode)
       ? (result as ApplyHalfLeaveResultCode)
       : 'invalid';
@@ -504,7 +509,7 @@ export async function applyMyHalfLeave(): Promise<HalfLeaveActionResult<ApplyHal
     console.warn('Error applying half leave:', err);
     return isConnectionError(err)
       ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
-      : { code: 'invalid', error: extractHalfLeaveError(err) };
+      : { code: 'invalid', error: extractHalfLeaveError(err, 'apply_my_half_leave') };
   }
 }
 
@@ -527,13 +532,13 @@ export async function cancelMyHalfLeave(): Promise<HalfLeaveActionResult<CancelH
       console.warn('Could not cancel half leave:', error);
       return isConnectionError(error)
         ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
-        : { code: 'invalid', error: extractHalfLeaveError(error) };
+        : { code: 'invalid', error: extractHalfLeaveError(error, 'cancel_my_half_leave') };
     }
 
     const result = extractScalarText(data, 'invalid');
     const allowed: CancelHalfLeaveResultCode[] = ['cancelled', 'too_late', 'none', 'invalid'];
     const row = Array.isArray(data) ? data[0] : data;
-    const rowError = extractHalfLeaveError(row);
+    const rowError = extractHalfLeaveError(row, 'cancel_my_half_leave');
     const code = allowed.includes(result as CancelHalfLeaveResultCode)
       ? (result as CancelHalfLeaveResultCode)
       : 'invalid';
@@ -542,6 +547,6 @@ export async function cancelMyHalfLeave(): Promise<HalfLeaveActionResult<CancelH
     console.warn('Error cancelling half leave:', err);
     return isConnectionError(err)
       ? { code: 'connection_error', error: CONNECTION_ERROR_MESSAGE }
-      : { code: 'invalid', error: extractHalfLeaveError(err) };
+      : { code: 'invalid', error: extractHalfLeaveError(err, 'cancel_my_half_leave') };
   }
 }

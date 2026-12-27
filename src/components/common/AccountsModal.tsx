@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -9,7 +9,13 @@ import {
   Building2,
 } from 'lucide-react';
 import { SavedAccount } from '../../types';
-import { getAccountKey } from '../../services/accountService';
+import { getAccountKey, upsertAccount } from '../../services/accountService';
+import {
+  getSavedSchoolName,
+  getSchoolDetails,
+  isGenericSchoolName,
+  saveSchoolName,
+} from '../../services/schoolService';
 
 interface AccountsModalProps {
   accounts: SavedAccount[];
@@ -30,6 +36,65 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
 }) => {
   const [confirmRemove, setConfirmRemove] = useState<SavedAccount | null>(null);
   const [removing, setRemoving] = useState<boolean>(false);
+  const [resolvedNames, setResolvedNames] = useState<Record<string, string>>({});
+
+  const getAccountSchoolId = (account: SavedAccount): string => {
+    if (account.role === 'teacher') return account.teacherSession?.schoolId || '';
+    if (account.role === 'head') return account.headSession?.schoolId || '';
+    return account.parentSession?.school_id || '';
+  };
+
+  const getDisplaySchoolName = (account: SavedAccount): string => {
+    if (!isGenericSchoolName(account.schoolName)) return account.schoolName.trim();
+    const schoolId = getAccountSchoolId(account);
+    if (schoolId) {
+      if (resolvedNames[schoolId] && !isGenericSchoolName(resolvedNames[schoolId])) {
+        return resolvedNames[schoolId];
+      }
+      const cached = getSavedSchoolName(schoolId);
+      if (cached && !isGenericSchoolName(cached)) return cached;
+    }
+    return account.schoolName || 'School';
+  };
+
+  useEffect(() => {
+    const missingSchoolIds = new Set<string>();
+    for (const acc of accounts) {
+      if (!isGenericSchoolName(acc.schoolName)) continue;
+      const sid = getAccountSchoolId(acc);
+      if (!sid) continue;
+      const cached = getSavedSchoolName(sid);
+      if (cached && !isGenericSchoolName(cached)) {
+        setResolvedNames((prev) => (prev[sid] === cached ? prev : { ...prev, [sid]: cached }));
+        upsertAccount({ ...acc, schoolName: cached }, false);
+      } else {
+        missingSchoolIds.add(sid);
+      }
+    }
+    if (missingSchoolIds.size === 0) return;
+
+    let cancelled = false;
+    missingSchoolIds.forEach((sid) => {
+      void getSchoolDetails(sid, { force: true })
+        .then((details) => {
+          if (cancelled) return;
+          const serverName = String(details?.school?.name ?? '').trim();
+          if (serverName && !isGenericSchoolName(serverName)) {
+            saveSchoolName(sid, serverName);
+            setResolvedNames((prev) => ({ ...prev, [sid]: serverName }));
+            accounts.forEach((acc) => {
+              if (getAccountSchoolId(acc) === sid && isGenericSchoolName(acc.schoolName)) {
+                upsertAccount({ ...acc, schoolName: serverName }, false);
+              }
+            });
+          }
+        })
+        .catch(() => null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [accounts]);
 
   const handleConfirmRemove = async () => {
     if (!confirmRemove || removing) return;
@@ -118,7 +183,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                      {account.schoolName}
+                      {getDisplaySchoolName(account)}
                     </p>
                   </div>
 
@@ -164,7 +229,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
                 Remove account?
               </h3>
               <p className="text-sm text-neutral-700 dark:text-neutral-200 leading-relaxed">
-                Sign out <strong>{confirmRemove.name}</strong> ({confirmRemove.schoolName}) from this device?
+                Sign out <strong>{confirmRemove.name}</strong> ({getDisplaySchoolName(confirmRemove)}) from this device?
               </p>
             </div>
 

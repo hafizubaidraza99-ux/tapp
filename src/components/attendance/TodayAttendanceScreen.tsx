@@ -589,20 +589,20 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       case 'no_timetable':
         return rpcError
           ? `Half leave could not be applied (${rpcError}).`
-          : usedTimetableFallback
-            ? "Server half-leave check (no_timetable) has not synced today's schedule yet — please ask your principal to regenerate today's daily timetable or check working_days."
+          : usedTimetableFallback || panelPeriods.length > 0
+            ? "Server returned no_timetable (apply_my_half_leave): today's daily_timetable rows haven't been generated yet even though period_timetable lists your period. Ask your principal to generate/sync today's daily timetable on the server."
             : "Half leave opens after today's timetable is ready.";
       case 'day_over':
         return rpcError
           ? `Half leave could not be applied (${rpcError}).`
-          : usedTimetableFallback
-            ? "Server half-leave check (day_over) still treats today as non-working or closed — please verify teacher working_days on the server."
+          : usedTimetableFallback || panelPeriods.length > 0
+            ? "Server returned day_over (apply_my_half_leave): today's daily_timetable appears empty or the server treats today as non-working even though period_timetable lists your remaining period. Check teacher working_days (ISO 6=Sat) and daily_timetable generation."
             : 'The school day is over. There are no periods left to hand over.';
       case 'nothing_left':
         return rpcError
           ? `Half leave could not be applied (${rpcError}).`
-          : usedTimetableFallback
-            ? "Server half-leave check (nothing_left) did not see today's assigned period — please verify server working_days / daily timetable sync."
+          : usedTimetableFallback || panelPeriods.length > 0
+            ? "Server returned nothing_left (apply_my_half_leave): no matching daily_timetable row exists for your remaining period today (only weekly period_timetable has it). Backend must generate daily_timetable rows for today (including Sat=6) or fall back to period_timetable."
             : 'You have no periods left today to hand over.';
       case 'already':
         return 'You have already applied for half leave today.';
