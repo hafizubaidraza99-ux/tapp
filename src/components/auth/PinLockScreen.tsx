@@ -86,6 +86,11 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     onSchoolNameResolvedRef.current = onSchoolNameResolved;
   }, [onSchoolNameResolved]);
 
+  const attemptedSchoolIdsRef = useRef<Set<string>>(new Set());
+  const notifiedSchoolNamesRef = useRef<Map<string, string>>(new Map());
+  const accountTargetsRef = useRef<SavedAccount[]>([]);
+  accountTargetsRef.current = [account, ...accounts];
+
   const getAccountSchoolId = useCallback((acc: SavedAccount): string => {
     return (
       acc.parentSession?.school_id ||
@@ -93,6 +98,14 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
       acc.headSession?.schoolId ||
       ''
     );
+  }, []);
+
+  const needsSchoolNameResolution = useCallback((acc: SavedAccount): boolean => {
+    if (isGenericSchoolName(acc.schoolName)) return true;
+    if (acc.role === 'parent' && acc.parentSession && isGenericSchoolName(acc.parentSession.school_name)) {
+      return true;
+    }
+    return false;
   }, []);
 
   const getDisplaySchoolName = useCallback(
@@ -115,24 +128,74 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     [resolvedSchoolNames, getAccountSchoolId]
   );
 
-  // Resolve real school name for public lock screen chip & switcher if saved account still says 'School'
+  // Build a stable primitive signature of accounts that genuinely need school name resolution
+  const pendingResolutionSignature = [account, ...accounts]
+    .map((acc) => {
+      const schoolId = getAccountSchoolId(acc);
+      if (!schoolId || !needsSchoolNameResolution(acc)) return '';
+      const key = getAccountKey(acc.role, acc.id);
+      return `${key}@${schoolId}`;
+    })
+    .filter(Boolean)
+    .sort()
+    .join('|');
+
+  // Resolve real school name for lock screen chip & switcher without looping
   useEffect(() => {
+    if (!pendingResolutionSignature) return;
+
     let cancelled = false;
-    const targets = [account, ...accounts];
+    const targets = accountTargetsRef.current;
     const uniqueTargets = new Map<string, { acc: SavedAccount; schoolId: string }>();
+
     targets.forEach((acc) => {
       const schoolId = getAccountSchoolId(acc);
-      if (!schoolId) return;
+      if (!schoolId || !needsSchoolNameResolution(acc)) return;
       const key = getAccountKey(acc.role, acc.id);
-      if (isGenericSchoolName(acc.schoolName) || isGenericSchoolName(acc.parentSession?.school_name)) {
-        uniqueTargets.set(key, { acc, schoolId });
-      }
+      uniqueTargets.set(key, { acc, schoolId });
     });
+
     if (uniqueTargets.size === 0) return;
 
-    const schoolIds = Array.from(new Set(Array.from(uniqueTargets.values()).map((t) => t.schoolId)));
+    const cachedUpdates: Record<string, string> = {};
+    const schoolIdsToFetch: string[] = [];
+    const seenFetchIds = new Set<string>();
+
+    uniqueTargets.forEach(({ acc, schoolId }, key) => {
+      const cached = getSavedSchoolName(schoolId);
+      if (cached && !isGenericSchoolName(cached)) {
+        cachedUpdates[schoolId] = cached;
+        cachedUpdates[key] = cached;
+        if (notifiedSchoolNamesRef.current.get(key) !== cached) {
+          notifiedSchoolNamesRef.current.set(key, cached);
+          onSchoolNameResolvedRef.current?.(acc, cached);
+        }
+        return;
+      }
+      if (!attemptedSchoolIdsRef.current.has(schoolId) && !seenFetchIds.has(schoolId)) {
+        seenFetchIds.add(schoolId);
+        attemptedSchoolIdsRef.current.add(schoolId);
+        schoolIdsToFetch.push(schoolId);
+      }
+    });
+
+    if (Object.keys(cachedUpdates).length > 0) {
+      setResolvedSchoolNames((prev) => {
+        let changed = false;
+        for (const [k, v] of Object.entries(cachedUpdates)) {
+          if (prev[k] !== v) {
+            changed = true;
+            break;
+          }
+        }
+        return changed ? { ...prev, ...cachedUpdates } : prev;
+      });
+    }
+
+    if (schoolIdsToFetch.length === 0) return;
+
     void Promise.allSettled(
-      schoolIds.map(async (schoolId) => {
+      schoolIdsToFetch.map(async (schoolId) => {
         const res = await getSchoolDetails(schoolId);
         return { schoolId, name: res?.school?.name || '' };
       })
@@ -143,23 +206,37 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
         if (r.status === 'fulfilled' && r.value.name && !isGenericSchoolName(r.value.name)) {
           const clean = r.value.name.trim();
           updates[r.value.schoolId] = clean;
-          uniqueTargets.forEach(({ acc, schoolId }, key) => {
-            if (schoolId === r.value.schoolId) {
+          accountTargetsRef.current.forEach((acc) => {
+            const schoolId = getAccountSchoolId(acc);
+            const key = getAccountKey(acc.role, acc.id);
+            if (schoolId === r.value.schoolId && needsSchoolNameResolution(acc)) {
               updates[key] = clean;
-              onSchoolNameResolvedRef.current?.(acc, clean);
+              if (notifiedSchoolNamesRef.current.get(key) !== clean) {
+                notifiedSchoolNamesRef.current.set(key, clean);
+                onSchoolNameResolvedRef.current?.(acc, clean);
+              }
             }
           });
         }
       });
       if (Object.keys(updates).length > 0) {
-        setResolvedSchoolNames((prev) => ({ ...prev, ...updates }));
+        setResolvedSchoolNames((prev) => {
+          let changed = false;
+          for (const [k, v] of Object.entries(updates)) {
+            if (prev[k] !== v) {
+              changed = true;
+              break;
+            }
+          }
+          return changed ? { ...prev, ...updates } : prev;
+        });
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [account, accounts, getAccountSchoolId]);
+  }, [pendingResolutionSignature, getAccountSchoolId, needsSchoolNameResolution]);
   const needsHeadCreate = account.role === 'head' && !hasLocalAppPin(accountKey);
 
   const [mode, setMode] = useState<LockMode>(needsHeadCreate ? 'create' : 'verify');

@@ -57,9 +57,26 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     return account.schoolName || 'School';
   };
 
+  const attemptedSchoolIdsRef = React.useRef<Set<string>>(new Set());
+  const accountsRef = React.useRef<SavedAccount[]>(accounts);
+  accountsRef.current = accounts;
+
+  const missingSignature = accounts
+    .map((acc) => {
+      if (!isGenericSchoolName(acc.schoolName)) return '';
+      const sid = getAccountSchoolId(acc);
+      return sid ? `${getAccountKey(acc.role, acc.id)}@${sid}` : '';
+    })
+    .filter(Boolean)
+    .sort()
+    .join('|');
+
   useEffect(() => {
+    if (!missingSignature) return;
+    const currentAccounts = accountsRef.current;
     const missingSchoolIds = new Set<string>();
-    for (const acc of accounts) {
+
+    for (const acc of currentAccounts) {
       if (!isGenericSchoolName(acc.schoolName)) continue;
       const sid = getAccountSchoolId(acc);
       if (!sid) continue;
@@ -67,7 +84,8 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
       if (cached && !isGenericSchoolName(cached)) {
         setResolvedNames((prev) => (prev[sid] === cached ? prev : { ...prev, [sid]: cached }));
         upsertAccount({ ...acc, schoolName: cached }, false);
-      } else {
+      } else if (!attemptedSchoolIdsRef.current.has(sid)) {
+        attemptedSchoolIdsRef.current.add(sid);
         missingSchoolIds.add(sid);
       }
     }
@@ -81,8 +99,10 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
           const serverName = String(details?.school?.name ?? '').trim();
           if (serverName && !isGenericSchoolName(serverName)) {
             saveSchoolName(sid, serverName);
-            setResolvedNames((prev) => ({ ...prev, [sid]: serverName }));
-            accounts.forEach((acc) => {
+            setResolvedNames((prev) =>
+              prev[sid] === serverName ? prev : { ...prev, [sid]: serverName }
+            );
+            accountsRef.current.forEach((acc) => {
               if (getAccountSchoolId(acc) === sid && isGenericSchoolName(acc.schoolName)) {
                 upsertAccount({ ...acc, schoolName: serverName }, false);
               }
@@ -94,7 +114,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [accounts]);
+  }, [missingSignature]);
 
   const handleConfirmRemove = async () => {
     if (!confirmRemove || removing) return;

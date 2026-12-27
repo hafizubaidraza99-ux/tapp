@@ -187,6 +187,15 @@ export default function App() {
   const [lockedAccount, setLockedAccount] = useState<SavedAccount | null>(null);
   const hiddenAtRef = useRef<number | null>(null);
   const currentUnlockedAccountRef = useRef<SavedAccount | null>(null);
+  const savedAccountsRef = useRef<SavedAccount[]>(savedAccounts);
+  savedAccountsRef.current = savedAccounts;
+  const sessionRef = useRef<TeacherSession | null>(session);
+  sessionRef.current = session;
+  const parentSessionRef = useRef<ParentSession | null>(parentSession);
+  parentSessionRef.current = parentSession;
+  const headSessionRef = useRef<HeadSession | null>(headSession);
+  headSessionRef.current = headSession;
+  const removingKeysRef = useRef<Set<string>>(new Set());
 
   const showAppToast = useCallback((type: ToastMessage['type'], text: string) => {
     setAppToast({ id: Date.now(), type, text });
@@ -719,23 +728,24 @@ export default function App() {
 
   const handleRemoveAccount = async (account: SavedAccount) => {
     const targetKey = getAccountKey(account.role, account.id);
-    const remaining = savedAccounts.filter(
-      (a) => getAccountKey(a.role, a.id) !== targetKey
-    );
-    const removedLabel =
-      account.name ||
-      (account.role === 'head'
-        ? 'Principal'
-        : account.role === 'parent'
-          ? 'Parent'
-          : 'Teacher');
+    if (removingKeysRef.current.has(targetKey)) return;
+    removingKeysRef.current.add(targetKey);
+    try {
+      const removedLabel =
+        account.name ||
+        (account.role === 'head'
+          ? 'Principal'
+          : account.role === 'parent'
+            ? 'Parent'
+            : 'Teacher');
 
-    // Update local store and navigate IMMEDIATELY (never stall UI on network logout)
-    const { accounts, removedWasActive, nextActive } = removeAccountFromStore(
-      account.role,
-      account.id
-    );
-    setSavedAccounts(accounts);
+      // Update local store and navigate IMMEDIATELY (never stall UI on network logout)
+      const { accounts, removedWasActive, nextActive } = removeAccountFromStore(
+        account.role,
+        account.id
+      );
+      const remaining = accounts;
+      setSavedAccounts(accounts);
 
     if (accounts.length === 0 || !nextActive) {
       clearAllCache();
@@ -823,11 +833,14 @@ export default function App() {
       void removeTeacherPushTokenBestEffort(account.id, account.pin, !hasOtherTeacher).catch(
         () => {}
       );
-    } else if (account.role === 'parent' && account.id && account.pin) {
-      const hasOtherParent = remaining.some((a) => a.role === 'parent');
-      void removeParentPushTokenOnLogout(account.id, account.pin, !hasOtherParent).catch(
-        () => {}
-      );
+      } else if (account.role === 'parent' && account.id && account.pin) {
+        const hasOtherParent = remaining.some((a) => a.role === 'parent');
+        void removeParentPushTokenOnLogout(account.id, account.pin, !hasOtherParent).catch(
+          () => {}
+        );
+      }
+    } finally {
+      removingKeysRef.current.delete(targetKey);
     }
   };
 
@@ -921,11 +934,14 @@ export default function App() {
 
   const handleSwitchLockedAccount = (account: SavedAccount) => {
     const key = getAccountKey(account.role, account.id);
+    if (key === activeAccountKey && !addingAccount) return;
+    clearAllCache();
     setActiveAccountKey(key);
     setActiveAccountKeyState(key);
     setRole(account.role);
     setLockedAccount(account);
     setAppUnlocked(false);
+    setAddingAccount(null);
   };
 
   const handleForgotPinFromLock = (account: SavedAccount) => {
@@ -1056,29 +1072,50 @@ export default function App() {
   const handleHeadTimezoneUpdated = useCallback((timezone: string) => {
     const trimmed = timezone.trim();
     if (!trimmed) return;
-    setHeadSession((prev) =>
-      prev ? { ...prev, schoolTimezone: trimmed } : prev
-    );
-    setSavedAccounts((prev) =>
-      prev.map((acc) =>
-        acc.role === 'head' && acc.headSession && headSession && acc.id === headSession.headId
-          ? {
-              ...acc,
-              headSession: {
-                ...acc.headSession,
-                schoolTimezone: trimmed,
-              },
-            }
-          : acc
-      )
-    );
-  }, [headSession]);
+    const currentHead = headSessionRef.current;
+    if (!currentHead) return;
+    if (currentHead.schoolTimezone !== trimmed) {
+      setHeadSession({ ...currentHead, schoolTimezone: trimmed });
+    }
+    setSavedAccounts((prev) => {
+      let changed = false;
+      const next = prev.map((acc) => {
+        if (
+          acc.role === 'head' &&
+          acc.headSession &&
+          acc.id === currentHead.headId &&
+          acc.headSession.schoolTimezone !== trimmed
+        ) {
+          changed = true;
+          return {
+            ...acc,
+            headSession: {
+              ...acc.headSession,
+              schoolTimezone: trimmed,
+            },
+          };
+        }
+        return acc;
+      });
+      return changed ? next : prev;
+    });
+  }, []);
 
   const handleLockScreenSchoolNameResolved = useCallback(
     (targetAccount: SavedAccount, schoolName: string) => {
       const trimmed = schoolName.trim();
       if (!trimmed || isGenericSchoolName(trimmed)) return;
       const targetKey = getAccountKey(targetAccount.role, targetAccount.id);
+
+      const alreadyMatchesTop = targetAccount.schoolName === trimmed;
+      const alreadyMatchesSession =
+        targetAccount.role === 'parent'
+          ? !targetAccount.parentSession || targetAccount.parentSession.school_name === trimmed
+          : targetAccount.role === 'teacher'
+            ? !targetAccount.teacherSession || targetAccount.teacherSession.schoolName === trimmed
+            : !targetAccount.headSession || targetAccount.headSession.schoolName === trimmed;
+
+      if (alreadyMatchesTop && alreadyMatchesSession) return;
 
       let updated: SavedAccount = { ...targetAccount, schoolName: trimmed };
       if (targetAccount.role === 'parent' && targetAccount.parentSession) {
@@ -1088,7 +1125,11 @@ export default function App() {
         };
         updated = { ...updated, parentSession: nextParentSession };
         const remembered = getRememberedParent();
-        if (remembered && remembered.parent_id === nextParentSession.parent_id) {
+        if (
+          remembered &&
+          remembered.parent_id === nextParentSession.parent_id &&
+          remembered.school_name !== trimmed
+        ) {
           saveRememberedParent({ ...remembered, school_name: trimmed });
         }
       } else if (targetAccount.role === 'teacher' && targetAccount.teacherSession) {
@@ -1104,12 +1145,21 @@ export default function App() {
       }
 
       upsertAccount(updated, false);
-      setSavedAccounts((prev) =>
-        prev.map((acc) => (getAccountKey(acc.role, acc.id) === targetKey ? updated : acc))
-      );
-      setLockedAccount((prev) =>
-        prev && getAccountKey(prev.role, prev.id) === targetKey ? updated : prev
-      );
+      setSavedAccounts((prev) => {
+        let changed = false;
+        const next = prev.map((acc) => {
+          if (getAccountKey(acc.role, acc.id) !== targetKey) return acc;
+          if (acc.schoolName === trimmed) return acc;
+          changed = true;
+          return updated;
+        });
+        return changed ? next : prev;
+      });
+      setLockedAccount((prev) => {
+        if (!prev || getAccountKey(prev.role, prev.id) !== targetKey) return prev;
+        if (prev.schoolName === trimmed) return prev;
+        return updated;
+      });
     },
     []
   );
@@ -1133,49 +1183,51 @@ export default function App() {
 
       if (!nextName && !nextTz && !nextWorkingDays && !meta.clearWorkingDays) return;
 
-      setSession((prev) => {
-        if (!prev) return prev;
-        const savedTz = getSavedSchoolTimezone(prev.schoolId);
-        let resolvedTz = prev.schoolTimezone;
-        if (nextTz) {
-          if (nextTz.toUpperCase() !== 'UTC' || !savedTz || savedTz.toUpperCase() === 'UTC') {
-            resolvedTz = nextTz;
-            saveSchoolTimezone(prev.schoolId, nextTz);
-          } else if (savedTz) {
-            resolvedTz = savedTz;
-          }
-        } else if (
-          (!resolvedTz || resolvedTz.toUpperCase() === 'UTC') &&
-          savedTz &&
-          savedTz.toUpperCase() !== 'UTC'
-        ) {
+      const prev = sessionRef.current;
+      if (!prev) return;
+
+      const savedTz = getSavedSchoolTimezone(prev.schoolId);
+      let resolvedTz = prev.schoolTimezone;
+      if (nextTz) {
+        if (nextTz.toUpperCase() !== 'UTC' || !savedTz || savedTz.toUpperCase() === 'UTC') {
+          resolvedTz = nextTz;
+          saveSchoolTimezone(prev.schoolId, nextTz);
+        } else if (savedTz) {
           resolvedTz = savedTz;
         }
-        const resolvedName = nextName || prev.schoolName;
-        const resolvedWorkingDays = nextWorkingDays
-          ? nextWorkingDays
-          : meta.clearWorkingDays
-            ? undefined
-            : prev.workingDays;
-        if (
-          resolvedName === prev.schoolName &&
-          resolvedTz === prev.schoolTimezone &&
-          resolvedWorkingDays === prev.workingDays
-        ) {
-          return prev;
-        }
-        const updated: TeacherSession = {
-          ...prev,
-          schoolName: resolvedName,
-          schoolTimezone: resolvedTz,
-          workingDays: resolvedWorkingDays,
-        };
-        saveSession(updated);
-        saveRememberedTeacher(updated);
-        const { accounts } = upsertAccount(fromTeacherSession(updated), false);
-        setSavedAccounts(accounts);
-        return updated;
-      });
+      } else if (
+        (!resolvedTz || resolvedTz.toUpperCase() === 'UTC') &&
+        savedTz &&
+        savedTz.toUpperCase() !== 'UTC'
+      ) {
+        resolvedTz = savedTz;
+      }
+      const resolvedName = nextName || prev.schoolName;
+      const resolvedWorkingDays = nextWorkingDays
+        ? nextWorkingDays
+        : meta.clearWorkingDays
+          ? undefined
+          : prev.workingDays;
+      if (
+        resolvedName === prev.schoolName &&
+        resolvedTz === prev.schoolTimezone &&
+        resolvedWorkingDays === prev.workingDays
+      ) {
+        return;
+      }
+
+      const updated: TeacherSession = {
+        ...prev,
+        schoolName: resolvedName,
+        schoolTimezone: resolvedTz,
+        workingDays: resolvedWorkingDays,
+      };
+      sessionRef.current = updated;
+      saveSession(updated);
+      saveRememberedTeacher(updated);
+      const { accounts } = upsertAccount(fromTeacherSession(updated), false);
+      setSession(updated);
+      setSavedAccounts(accounts);
     },
     []
   );
@@ -1232,7 +1284,6 @@ export default function App() {
     activeSession?.whatsappNumber,
     activeSession?.pin,
     activeSession?.schoolId,
-    activeSession?.schoolTimezone,
     applyTeacherSchoolMeta,
   ]);
 
@@ -1252,13 +1303,13 @@ export default function App() {
         const resolved = res?.school?.name?.trim();
         if (!resolved || isGenericSchoolName(resolved)) return;
         saveSchoolName(headSession.schoolId, resolved);
-        setHeadSession((prev) => {
-          if (!prev || prev.schoolName === resolved) return prev;
-          const updated: HeadSession = { ...prev, schoolName: resolved };
-          const { accounts } = upsertAccount(fromHeadSession(updated), false);
-          setSavedAccounts(accounts);
-          return updated;
-        });
+        const current = headSessionRef.current;
+        if (!current || current.schoolName === resolved) return;
+        const updated: HeadSession = { ...current, schoolName: resolved };
+        headSessionRef.current = updated;
+        const { accounts } = upsertAccount(fromHeadSession(updated), false);
+        setHeadSession(updated);
+        setSavedAccounts(accounts);
       })
       .catch(() => null);
     return () => {
@@ -1266,34 +1317,31 @@ export default function App() {
     };
   }, [role, appUnlocked, headSession?.headId, headSession?.schoolId, headSession?.schoolName]);
 
-  const handleParentSchoolNameResolved = useCallback(
-    (schoolName: string) => {
-      const trimmed = schoolName.trim();
-      if (!trimmed || isGenericSchoolName(trimmed)) return;
-      setParentSession((prev) => {
-        if (!prev || prev.school_name === trimmed) return prev;
-        const next = { ...prev, school_name: trimmed };
-        saveParentSession(next);
-        saveRememberedParent({
-          parent_id: next.parent_id,
-          school_id: next.school_id,
-          school_name: trimmed,
-          ...(next.phone ? { phone: next.phone } : {}),
-        });
-        const existingParentName = savedAccounts.find(
-          (a) => a.role === 'parent' && a.id === next.parent_id
-        )?.name;
-        const baseAccount = fromParentSession(next);
-        const { accounts } = upsertAccount(
-          existingParentName ? { ...baseAccount, name: existingParentName } : baseAccount,
-          false
-        );
-        setSavedAccounts(accounts);
-        return next;
-      });
-    },
-    [savedAccounts]
-  );
+  const handleParentSchoolNameResolved = useCallback((schoolName: string) => {
+    const trimmed = schoolName.trim();
+    if (!trimmed || isGenericSchoolName(trimmed)) return;
+    const prev = parentSessionRef.current;
+    if (!prev || prev.school_name === trimmed) return;
+    const next = { ...prev, school_name: trimmed };
+    parentSessionRef.current = next;
+    saveParentSession(next);
+    saveRememberedParent({
+      parent_id: next.parent_id,
+      school_id: next.school_id,
+      school_name: trimmed,
+      ...(next.phone ? { phone: next.phone } : {}),
+    });
+    const existingParentName = savedAccountsRef.current.find(
+      (a) => a.role === 'parent' && a.id === next.parent_id
+    )?.name;
+    const baseAccount = fromParentSession(next);
+    const { accounts } = upsertAccount(
+      existingParentName ? { ...baseAccount, name: existingParentName } : baseAccount,
+      false
+    );
+    setParentSession(next);
+    setSavedAccounts(accounts);
+  }, []);
 
   if (initializing) {
     return (

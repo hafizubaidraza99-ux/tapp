@@ -41,35 +41,50 @@ export const ParentPinLoginScreen: React.FC<ParentPinLoginScreenProps> = ({
     return getSavedSchoolName(rememberedParent.school_id) || 'School';
   });
 
+  const attemptedSchoolIdsRef = React.useRef<Set<string>>(new Set());
+  const rememberedParentRef = React.useRef(rememberedParent);
+  rememberedParentRef.current = rememberedParent;
+  const rememberedParentId = rememberedParent?.parent_id || '';
+  const rememberedSchoolId = rememberedParent?.school_id || '';
+  const rememberedSchoolName = rememberedParent?.school_name || '';
+
   useEffect(() => {
-    if (!rememberedParent) {
+    const currentParent = rememberedParentRef.current;
+    if (!currentParent || !rememberedParentId) {
       setDisplaySchoolName('School');
       return;
     }
-    const immediate = !isGenericSchoolName(rememberedParent.school_name)
-      ? rememberedParent.school_name.trim()
-      : getSavedSchoolName(rememberedParent.school_id) || '';
+    const immediate = !isGenericSchoolName(rememberedSchoolName)
+      ? rememberedSchoolName.trim()
+      : getSavedSchoolName(rememberedSchoolId) || '';
     if (immediate) {
       setDisplaySchoolName(immediate);
       return;
     }
     setDisplaySchoolName('School');
+    if (!rememberedSchoolId || attemptedSchoolIdsRef.current.has(rememberedSchoolId)) {
+      return;
+    }
+    attemptedSchoolIdsRef.current.add(rememberedSchoolId);
     let cancelled = false;
-    void getSchoolDetails(rememberedParent.school_id, { force: true })
+    void getSchoolDetails(rememberedSchoolId, { force: true })
       .then((details) => {
         if (cancelled) return;
         const resolved = String(details?.school?.name ?? '').trim();
         if (resolved && !isGenericSchoolName(resolved)) {
-          saveSchoolName(rememberedParent.school_id, resolved);
+          saveSchoolName(rememberedSchoolId, resolved);
           setDisplaySchoolName(resolved);
-          saveRememberedParent({ ...rememberedParent, school_name: resolved });
+          const latest = rememberedParentRef.current;
+          if (latest && latest.parent_id === rememberedParentId) {
+            saveRememberedParent({ ...latest, school_name: resolved });
+          }
         }
       })
       .catch(() => null);
     return () => {
       cancelled = true;
     };
-  }, [rememberedParent]);
+  }, [rememberedParentId, rememberedSchoolId, rememberedSchoolName]);
 
   const isLocked = lockedUntil ? new Date(lockedUntil).getTime() > Date.now() : false;
 

@@ -188,7 +188,16 @@ export function getSavedAccounts(): SavedAccount[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidSavedAccount);
+    const seen = new Set<string>();
+    const out: SavedAccount[] = [];
+    for (const item of parsed) {
+      if (!isValidSavedAccount(item)) continue;
+      const key = getAccountKey(item.role, item.id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
   } catch {
     return [];
   }
@@ -293,11 +302,11 @@ export function upsertAccount(
     alreadyExisted = true;
     const prev = accounts[existingIndex];
     const prevRealName =
-      prev.schoolName && prev.schoolName.trim().toLowerCase() !== 'school'
+      prev.schoolName && !isGenericSchoolName(prev.schoolName)
         ? prev.schoolName.trim()
         : '';
     const nextRealName =
-      account.schoolName && account.schoolName.trim().toLowerCase() !== 'school'
+      account.schoolName && !isGenericSchoolName(account.schoolName)
         ? account.schoolName.trim()
         : '';
     savedEntry = {
