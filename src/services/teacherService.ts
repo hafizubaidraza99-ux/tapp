@@ -28,22 +28,32 @@ function extractFirstRow(data: unknown): Record<string, any> | null {
   return null;
 }
 
-function extractTeacherRpcError(source: unknown): string {
+function extractTeacherRpcError(source: unknown, rpcName?: string): string {
   if (!source) return '';
+  let raw = '';
   if (typeof source === 'string') {
-    const clean = source.trim();
-    return clean && clean !== CONNECTION_ERROR_MESSAGE ? clean : '';
-  }
-  if (typeof source === 'object' && !Array.isArray(source)) {
+    raw = source.trim();
+  } else if (typeof source === 'object' && !Array.isArray(source)) {
     const obj = source as Record<string, any>;
-    for (const key of ['message', 'error', 'reason', 'detail', 'details', 'hint', 'msg']) {
+    for (const key of ['message', 'error', 'reason', 'detail', 'details', 'hint', 'msg', 'code']) {
       const val = obj[key];
       if (typeof val === 'string' && val.trim() && val.trim() !== CONNECTION_ERROR_MESSAGE) {
-        return val.trim();
+        raw = val.trim();
+        break;
       }
     }
   }
-  return '';
+  if (!raw || raw === CONNECTION_ERROR_MESSAGE) return '';
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('rpc_not_allowed') ||
+    lower.includes('unknown_rpc') ||
+    lower.includes('permission denied')
+  ) {
+    const target = rpcName ? `${rpcName}: ` : '';
+    return `Server RPC blocked (${target}${raw}). Update the Edge gateway allowlist / RPC permissions.`;
+  }
+  return raw;
 }
 
 function isRowInactiveOrDeleted(item: Record<string, any>): boolean {
@@ -160,7 +170,7 @@ export async function getMyClassRemarks(
 
     if (error) {
       console.warn('Could not load class remarks:', error);
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'get_my_class_remarks');
       return {
         ok: false,
         is_head: false,
@@ -177,7 +187,7 @@ export async function getMyClassRemarks(
 
     const row = extractFirstRow(data);
     if (!row || (row.ok !== true && row.success !== true)) {
-      const msg = extractTeacherRpcError(row);
+      const msg = extractTeacherRpcError(row, 'get_my_class_remarks');
       return {
         ok: false,
         is_head: false,
@@ -250,7 +260,7 @@ export async function getMyClassRemarks(
     };
   } catch (err) {
     console.warn('Error loading class remarks:', err);
-    const msg = extractTeacherRpcError(err);
+    const msg = extractTeacherRpcError(err, 'get_my_class_remarks');
     return {
       ok: false,
       is_head: false,
@@ -298,17 +308,12 @@ export async function saveStudentRemark(
 
     if (error) {
       console.warn('Could not save student remark:', error);
-      const serverMsg =
-        typeof error === 'string'
-          ? error.trim()
-          : typeof error?.message === 'string'
-            ? error.message.trim()
-            : '';
+      const serverMsg = extractTeacherRpcError(error, 'save_student_remark');
       return {
         ok: false,
         error: isConnectionError(error)
           ? CONNECTION_ERROR_MESSAGE
-          : serverMsg || 'Could not save. Please try again.',
+          : serverMsg || 'Could not save remark (save_student_remark). Please try again.',
       };
     }
 
@@ -317,23 +322,19 @@ export async function saveStudentRemark(
       return { ok: true };
     }
 
-    const rowErr =
-      typeof row?.error === 'string' && row.error.trim()
-        ? row.error.trim()
-        : typeof row?.message === 'string' && row.message.trim()
-          ? row.message.trim()
-          : '';
+    const rowErr = extractTeacherRpcError(row, 'save_student_remark');
     return {
       ok: false,
-      error: rowErr || 'Could not save. Please try again.',
+      error: rowErr || 'Could not save remark (save_student_remark). Please try again.',
     };
   } catch (err) {
     console.warn('Error saving student remark:', err);
+    const msg = extractTeacherRpcError(err, 'save_student_remark');
     return {
       ok: false,
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
-        : 'Could not save. Please try again.',
+        : msg || 'Could not save remark (save_student_remark). Please try again.',
     };
   }
 }
@@ -518,7 +519,7 @@ export async function getMyPeriodsForTransfer(
     });
 
     if (error) {
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'get_my_periods_for_transfer');
       return {
         ok: false,
         periods: [],
@@ -532,7 +533,7 @@ export async function getMyPeriodsForTransfer(
 
     const row = extractFirstRow(data);
     if (!row || (row.ok !== true && row.success !== true)) {
-      const msg = extractTeacherRpcError(row);
+      const msg = extractTeacherRpcError(row, 'get_my_periods_for_transfer');
       return {
         ok: false,
         periods: [],
@@ -610,7 +611,7 @@ export async function getTeachersForTransfer(
     });
 
     if (error) {
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'get_teachers_for_transfer');
       return {
         ok: false,
         teachers: [],
@@ -624,7 +625,7 @@ export async function getTeachersForTransfer(
 
     const row = extractFirstRow(data);
     if (!row || (row.ok !== true && row.success !== true)) {
-      const msg = extractTeacherRpcError(row);
+      const msg = extractTeacherRpcError(row, 'get_teachers_for_transfer');
       return {
         ok: false,
         teachers: [],
@@ -689,7 +690,7 @@ export async function requestPeriodTransfer(
     });
 
     if (error) {
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'request_period_transfer');
       return {
         ok: false,
         error: isConnectionError(error)
@@ -729,14 +730,14 @@ export async function requestPeriodTransfer(
       };
     }
 
-    const serverMsg = extractTeacherRpcError(row);
+    const serverMsg = extractTeacherRpcError(row, 'request_period_transfer');
     return {
       ok: false,
       errorCode,
       error: serverMsg || 'Could not send your transfer request. Please try again.',
     };
   } catch (err) {
-    const msg = extractTeacherRpcError(err);
+    const msg = extractTeacherRpcError(err, 'request_period_transfer');
     return {
       ok: false,
       error: isConnectionError(err)
@@ -770,7 +771,7 @@ export async function getMyTransferRequests(
     });
 
     if (error) {
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'get_my_transfer_requests');
       return {
         ok: false,
         incoming: [],
@@ -785,7 +786,7 @@ export async function getMyTransferRequests(
 
     const row = extractFirstRow(data);
     if (!row || (row.ok !== true && row.success !== true)) {
-      const msg = extractTeacherRpcError(row);
+      const msg = extractTeacherRpcError(row, 'get_my_transfer_requests');
       return {
         ok: false,
         incoming: [],
@@ -887,7 +888,7 @@ export async function decidePeriodTransfer(
     });
 
     if (error) {
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'decide_period_transfer');
       return {
         ok: false,
         error: isConnectionError(error)
@@ -901,13 +902,13 @@ export async function decidePeriodTransfer(
       return { ok: true };
     }
 
-    const serverMsg = extractTeacherRpcError(row);
+    const serverMsg = extractTeacherRpcError(row, 'decide_period_transfer');
     return {
       ok: false,
       error: serverMsg || 'Could not save your decision (decide_period_transfer). Please try again.',
     };
   } catch (err) {
-    const msg = extractTeacherRpcError(err);
+    const msg = extractTeacherRpcError(err, 'decide_period_transfer');
     return {
       ok: false,
       error: isConnectionError(err)
@@ -941,7 +942,7 @@ export async function cancelPeriodTransfer(
     });
 
     if (error) {
-      const msg = extractTeacherRpcError(error);
+      const msg = extractTeacherRpcError(error, 'cancel_period_transfer');
       return {
         ok: false,
         error: isConnectionError(error)
@@ -955,13 +956,13 @@ export async function cancelPeriodTransfer(
       return { ok: true };
     }
 
-    const serverMsg = extractTeacherRpcError(row);
+    const serverMsg = extractTeacherRpcError(row, 'cancel_period_transfer');
     return {
       ok: false,
       error: serverMsg || 'Could not cancel request (cancel_period_transfer). Please try again.',
     };
   } catch (err) {
-    const msg = extractTeacherRpcError(err);
+    const msg = extractTeacherRpcError(err, 'cancel_period_transfer');
     return {
       ok: false,
       error: isConnectionError(err)

@@ -734,6 +734,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 }
                 return filteredContacts.map((contact) => {
                   const isStarting = startingContactId === contact.id;
+                  const subLower = (contact.subtitle || '').toLowerCase();
+                  const badgeLabel =
+                    contact.role === 'head'
+                      ? 'Principal'
+                      : contact.role === 'teacher' && subLower.includes('head teacher')
+                        ? 'Head Teacher'
+                        : contact.role === 'teacher'
+                          ? 'Teacher'
+                          : contact.role === 'parent'
+                            ? 'Parent'
+                            : '';
+                  const badgeClasses =
+                    badgeLabel === 'Principal'
+                      ? 'bg-[#1D0410] text-white dark:bg-[#C9A227] dark:text-[#0A0A0A]'
+                      : badgeLabel === 'Head Teacher'
+                        ? 'bg-[#C9A227]/20 text-[#7A5D07] dark:bg-[#C9A227]/20 dark:text-[#E5C158] border border-[#C9A227]/40'
+                        : 'bg-neutral-200/80 text-neutral-700 dark:bg-[#1A1A1A] dark:text-neutral-300 border border-neutral-300/60 dark:border-neutral-700';
+
                   return (
                     <button
                       key={contact.id}
@@ -747,11 +765,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                           <UserRound className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-[#1D0410] dark:text-white truncate">
-                            {contact.name}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-semibold text-[#1D0410] dark:text-white truncate">
+                              {contact.name}
+                            </p>
+                            {badgeLabel && (
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${badgeClasses}`}
+                              >
+                                {badgeLabel}
+                              </span>
+                            )}
+                          </div>
                           {contact.subtitle && (
-                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
                               {contact.subtitle}
                             </p>
                           )}

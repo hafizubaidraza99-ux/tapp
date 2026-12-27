@@ -47,6 +47,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
   const [className, setClassName] = useState<string>('');
   const [dayName, setDayName] = useState<string>('');
   const [todayDate, setTodayDate] = useState<string>('');
+  const [isNonWorkingDay, setIsNonWorkingDay] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [arrangementDate, setArrangementDate] = useState<string>(() =>
@@ -189,6 +190,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
           schoolId: session.schoolId,
           teacherId: session.teacherId,
           timezone: session.schoolTimezone,
+          workingDays: session.workingDays,
         }),
         getTeacherArrangementsByDate({
           schoolId: session.schoolId,
@@ -211,6 +213,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
         setDefaultPeriods(defaultData.periods);
         setDayName(defaultData.dayName);
         setTodayDate(defaultData.todayDate);
+        setIsNonWorkingDay(Boolean(defaultData.isNonWorkingDay));
       }
 
       if (reqId === arrangementsReqIdRef.current) {
@@ -244,7 +247,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [session.schoolId, session.teacherId, session.schoolTimezone]);
+  }, [session.schoolId, session.teacherId, session.schoolTimezone, session.workingDays]);
 
   useEffect(() => {
     loadTimetable();
@@ -357,11 +360,18 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             </h3>
 
             {defaultPeriods.length === 0 && !loading && (
-              <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-[#FFFFFF]">
+              <div className="text-center py-8 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-[#FFFFFF] space-y-1">
                 <CalendarDays className="w-8 h-8 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
                 <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  No Default Timetable Scheduled
+                  {isNonWorkingDay
+                    ? `Off Day — ${dayName || 'Today'} is not one of your working days`
+                    : 'No Default Timetable Scheduled'}
                 </p>
+                {isNonWorkingDay && session.workingDays && (
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Working days: {session.workingDays}
+                  </p>
+                )}
               </div>
             )}
 

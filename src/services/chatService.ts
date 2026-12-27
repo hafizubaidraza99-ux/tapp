@@ -1184,24 +1184,138 @@ export interface GetChatContactsOptions {
   allowedClassNames?: string[];
 }
 
-function isInactiveOrDeletedContactRow(item: Record<string, any>): boolean {
+function isTruthyContactFlag(v: unknown): boolean {
+  return v === true || v === 'true' || v === 1 || v === '1';
+}
+
+function isFalsyContactFlag(v: unknown): boolean {
+  return v === false || v === 'false' || v === 0 || v === '0';
+}
+
+function hasInactiveObjectFlags(obj: Record<string, any> | null | undefined): boolean {
+  if (!obj || typeof obj !== 'object') return false;
   if (
-    item.is_active === false ||
-    item.is_active === 'false' ||
-    item.is_active === 0 ||
-    item.active === false ||
-    item.active === 'false' ||
-    item.active === 0 ||
-    item.is_deleted === true ||
-    item.deleted === true ||
-    (item.deleted_at !== null &&
-      item.deleted_at !== undefined &&
-      String(item.deleted_at).trim() !== '')
+    isFalsyContactFlag(obj.is_active) ||
+    isFalsyContactFlag(obj.out_is_active) ||
+    isFalsyContactFlag(obj.active) ||
+    isFalsyContactFlag(obj.out_active) ||
+    isTruthyContactFlag(obj.is_deleted) ||
+    isTruthyContactFlag(obj.out_is_deleted) ||
+    isTruthyContactFlag(obj.deleted) ||
+    (obj.deleted_at !== null &&
+      obj.deleted_at !== undefined &&
+      String(obj.deleted_at).trim() !== '') ||
+    (obj.out_deleted_at !== null &&
+      obj.out_deleted_at !== undefined &&
+      String(obj.out_deleted_at).trim() !== '')
   ) {
     return true;
   }
-  const st = String(item.status ?? '').trim().toLowerCase();
-  return st === 'inactive' || st === 'deleted' || st === 'deactivated' || st === 'archived';
+  const st = String(obj.status ?? obj.out_status ?? '').trim().toLowerCase();
+  return (
+    st === 'inactive' ||
+    st === 'deleted' ||
+    st === 'deactivated' ||
+    st === 'archived' ||
+    st === 'disabled' ||
+    st === 'removed' ||
+    st === 'suspended'
+  );
+}
+
+function isInactiveOrDeletedContactRow(item: Record<string, any>): boolean {
+  if (hasInactiveObjectFlags(item)) return true;
+  for (const nestedKey of ['teacher', 'user', 'parent', 'staff', 'class']) {
+    const nested = item[nestedKey];
+    if (nested && typeof nested === 'object' && !Array.isArray(nested) && hasInactiveObjectFlags(nested)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractContactClassRefs(item: Record<string, any>): {
+  classIds: string[];
+  classNames: string[];
+  subjectNames: string[];
+} {
+  const classIds: string[] = [];
+  const classNames: string[] = [];
+  const subjectNames: string[] = [];
+  const pushUnique = (list: string[], val: unknown) => {
+    const s = String(val ?? '').trim();
+    if (s && !list.includes(s)) list.push(s);
+  };
+
+  const singleClassIdCandidates = [
+    item.class_id,
+    item.out_class_id,
+    item.assigned_class_id,
+    item.out_assigned_class_id,
+    item.head_class_id,
+    item.class && typeof item.class === 'object' ? item.class.id ?? item.class.class_id : undefined,
+  ];
+  singleClassIdCandidates.forEach((v) => pushUnique(classIds, v));
+
+  const singleClassNameCandidates = [
+    item.class_name,
+    item.out_class_name,
+    item.assigned_class_name,
+    item.out_assigned_class_name,
+    item.class && typeof item.class === 'object'
+      ? item.class.class_name ?? item.class.name
+      : undefined,
+  ];
+  singleClassNameCandidates.forEach((v) => pushUnique(classNames, v));
+
+  const singleSubjectCandidates = [
+    item.subject_name,
+    item.out_subject_name,
+    item.subject && typeof item.subject === 'object'
+      ? item.subject.subject_name ?? item.subject.name
+      : undefined,
+  ];
+  singleSubjectCandidates.forEach((v) => pushUnique(subjectNames, v));
+
+  for (const arrayKey of [
+    'classes',
+    'class_ids',
+    'teaching_classes',
+    'assigned_classes',
+    'class_teachers',
+    'subjects',
+  ]) {
+    const arr = item[arrayKey];
+    if (!Array.isArray(arr)) continue;
+    arr.forEach((el: any) => {
+      if (el === null || el === undefined) return;
+      if (typeof el === 'string' || typeof el === 'number') {
+        const s = String(el).trim();
+        if (!s) return;
+        if (arrayKey === 'class_ids' || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(s)) {
+          pushUnique(classIds, s);
+        } else if (arrayKey === 'subjects') {
+          pushUnique(subjectNames, s);
+        } else {
+          pushUnique(classNames, s);
+        }
+        return;
+      }
+      if (typeof el === 'object') {
+        if (hasInactiveObjectFlags(el)) return;
+        if (arrayKey !== 'subjects') {
+          pushUnique(classIds, el.class_id ?? el.out_class_id ?? el.id);
+          pushUnique(classNames, el.class_name ?? el.out_class_name ?? el.name);
+        }
+        pushUnique(
+          subjectNames,
+          el.subject_name ?? el.out_subject_name ?? (arrayKey === 'subjects' ? el.name : undefined)
+        );
+      }
+    });
+  }
+
+  return { classIds, classNames, subjectNames };
 }
 
 /**
@@ -1223,6 +1337,13 @@ export async function getChatContacts(
   }
 
   try {
+    const rpcName =
+      role === 'head'
+        ? 'head_get_chat_contacts'
+        : role === 'teacher'
+          ? 'get_teacher_chat_contacts'
+          : 'get_parent_chat_contacts';
+
     const { data, error } =
       role === 'head'
         ? await gatewayAction('head_get_chat_contacts', {
@@ -1231,14 +1352,14 @@ export async function getChatContacts(
             school_id: headAuth!.schoolId,
           })
         : await gatewayRpc(
-            role === 'teacher' ? 'get_teacher_chat_contacts' : 'get_parent_chat_contacts',
+            rpcName,
             getAuthArgs(role, userId, pin)
           );
     if (error) {
       if (role === 'head' && isUnknownActionError(error)) {
         return { success: false, contacts: [], error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
       }
-      const msg = extractChatErrorMessage(error);
+      const msg = extractChatErrorMessage(error, rpcName);
       return {
         success: false,
         contacts: [],
@@ -1250,7 +1371,7 @@ export async function getChatContacts(
 
     const row = extractFirstRow(data);
     if (row && (row.success === false || row.ok === false)) {
-      const msg = extractChatErrorMessage(row);
+      const msg = extractChatErrorMessage(row, rpcName);
       return {
         success: false,
         contacts: [],
@@ -1260,6 +1381,7 @@ export async function getChatContacts(
 
     const collectedRaw: any[] = [];
     const seenRawRefs = new Set<any>();
+    const knownHeadTeacherIds = new Set<string>();
     const pushItem = (
       item: any,
       inferredRole?: string,
@@ -1291,6 +1413,9 @@ export async function getChatContacts(
     };
 
     const collectFromContainer = (container: Record<string, any>): boolean => {
+      if (container.head_teacher_id) {
+        knownHeadTeacherIds.add(String(container.head_teacher_id).trim());
+      }
       const arrayFields: Array<[string, string | undefined]> = [
         ['contacts', undefined],
         ['teachers', 'teacher'],
@@ -1312,12 +1437,23 @@ export async function getChatContacts(
         const val = container[key];
         if (Array.isArray(val)) {
           foundAnyList = true;
-          val.forEach((it) => pushItem(it, inferredRole));
+          val.forEach((it) => {
+            if (key === 'head_teachers' && it && typeof it === 'object') {
+              const htId = String(it.teacher_id ?? it.out_teacher_id ?? it.id ?? '').trim();
+              if (htId) knownHeadTeacherIds.add(htId);
+              pushItem({ ...it, is_head_teacher: true }, inferredRole);
+            } else {
+              pushItem(it, inferredRole);
+            }
+          });
         }
       }
       if (Array.isArray(container.children)) {
         container.children.forEach((child: any) => {
           if (!child || typeof child !== 'object') return;
+          if (child.head_teacher_id) {
+            knownHeadTeacherIds.add(String(child.head_teacher_id).trim());
+          }
           const inherited = {
             class_id: child.class_id ? String(child.class_id) : undefined,
             class_name: child.class_name ? String(child.class_name) : undefined,
@@ -1336,6 +1472,13 @@ export async function getChatContacts(
           }
           if (child.head_teacher && typeof child.head_teacher === 'object') {
             foundAnyList = true;
+            const htId = String(
+              child.head_teacher.teacher_id ??
+                child.head_teacher.out_teacher_id ??
+                child.head_teacher.id ??
+                ''
+            ).trim();
+            if (htId) knownHeadTeacherIds.add(htId);
             pushItem({ ...child.head_teacher, is_head_teacher: true }, 'teacher', inherited);
           }
         });
@@ -1426,20 +1569,41 @@ export async function getChatContacts(
       )
         .trim()
         .toLowerCase();
-      if (itemRole === 'principal' || itemRole === 'school_head') {
+      let roleHintHeadTeacher = false;
+      if (itemRole === 'head_teacher' || itemRole === 'class_head') {
+        itemRole = 'teacher';
+        roleHintHeadTeacher = true;
+      } else if (itemRole === 'principal' || itemRole === 'school_head') {
         itemRole = 'head';
       }
 
+      // Never show other parents inside a parent's New Chat list
+      if (role === 'parent' && itemRole === 'parent') return;
+
+      const designationLower = String(
+        item.designation ?? item.title ?? item.role_label ?? item.position ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      const subtitleLower = String(item.subtitle ?? '').trim().toLowerCase();
+
+      const hasTeacherId = Boolean(item.teacher_id || item.out_teacher_id);
       const explicitTeacherHead =
-        item.is_head_teacher === true ||
-        item.is_class_head === true ||
-        (item.is_head === true && Boolean(item.teacher_id));
+        roleHintHeadTeacher ||
+        isTruthyContactFlag(item.is_head_teacher) ||
+        isTruthyContactFlag(item.out_is_head_teacher) ||
+        isTruthyContactFlag(item.is_class_head) ||
+        isTruthyContactFlag(item.head_teacher) ||
+        designationLower.includes('head teacher') ||
+        designationLower.includes('class head') ||
+        subtitleLower.includes('head teacher') ||
+        (isTruthyContactFlag(item.is_head) && (hasTeacherId || itemRole === 'teacher'));
 
       if (role === 'head' && itemRole !== 'teacher' && itemRole !== 'parent') {
-        if (item.is_teacher === true || Boolean(item.teacher_id) || Boolean(item.subject_name)) {
+        if (isTruthyContactFlag(item.is_teacher) || hasTeacherId || Boolean(item.subject_name)) {
           itemRole = 'teacher';
         } else if (
-          item.is_parent === true ||
+          isTruthyContactFlag(item.is_parent) ||
           Boolean(item.parent_id) ||
           Boolean(item.student_name) ||
           Boolean(item.child_name)
@@ -1448,9 +1612,9 @@ export async function getChatContacts(
         }
       } else if (role === 'parent' && itemRole !== 'teacher' && itemRole !== 'head') {
         if (
-          item.is_principal === true ||
-          Boolean(item.head_id) ||
-          (item.is_head === true && !item.teacher_id && !explicitTeacherHead)
+          isTruthyContactFlag(item.is_principal) ||
+          Boolean(item.head_id || item.out_head_id) ||
+          (isTruthyContactFlag(item.is_head) && !hasTeacherId && !explicitTeacherHead)
         ) {
           itemRole = 'head';
         } else {
@@ -1460,35 +1624,42 @@ export async function getChatContacts(
 
       const id = String(
         role === 'teacher'
-          ? item.parent_id ?? item.id ?? ''
+          ? item.parent_id ?? item.out_parent_id ?? item.id ?? ''
           : role === 'parent'
             ? itemRole === 'head'
-              ? item.head_id ?? item.id ?? '__principal__'
-              : item.teacher_id ?? item.id ?? ''
-            : item.id ?? item.teacher_id ?? item.parent_id ?? ''
+              ? item.head_id ?? item.out_head_id ?? item.id ?? '__principal__'
+              : item.teacher_id ?? item.out_teacher_id ?? item.id ?? ''
+            : item.id ?? item.teacher_id ?? item.out_teacher_id ?? item.parent_id ?? ''
       ).trim();
       const name = String(
         item.name ??
+          item.out_name ??
           item.parent_name ??
           item.teacher_name ??
+          item.out_teacher_name ??
           item.head_name ??
           (itemRole === 'head' ? 'Principal' : '')
       ).trim();
       if (!id || !name) return;
 
-      const rawClassId = String(item.class_id ?? item.out_class_id ?? '').trim().toLowerCase();
-      const rawClassName = String(item.class_name ?? item.out_class_name ?? '').trim();
-      const rawClassNameLower = rawClassName.toLowerCase();
-      const rawSubjectName = String(item.subject_name ?? item.out_subject_name ?? '').trim();
+      const isHeadOfKnownClass =
+        itemRole === 'teacher' &&
+        (knownHeadTeacherIds.has(id) ||
+          (item.head_teacher_id && String(item.head_teacher_id).trim() === id) ||
+          (hasAllowedClassFilter &&
+            item.head_class_id &&
+            allowedClassIdSet.has(String(item.head_class_id).trim().toLowerCase())));
+      const resolvedIsHeadTeacher = explicitTeacherHead || isHeadOfKnownClass;
 
-      const rowHasClass = Boolean(rawClassId || rawClassName);
+      const classRefs = extractContactClassRefs(item);
+      const rowHasClass = classRefs.classIds.length > 0 || classRefs.classNames.length > 0;
       const rowMatchesClass =
         !hasAllowedClassFilter ||
         itemRole === 'head' ||
-        (rawClassId ? allowedClassIdSet.has(rawClassId) : false) ||
-        (rawClassNameLower ? allowedClassNameSet.has(rawClassNameLower) : false);
+        classRefs.classIds.some((cid) => allowedClassIdSet.has(cid.toLowerCase())) ||
+        classRefs.classNames.some((cname) => allowedClassNameSet.has(cname.toLowerCase()));
 
-      // Strict parent class filter: if row carries explicit class info that belongs to another class, ignore it
+      // Strict parent class filter: if row carries explicit class info belonging to another class, exclude it
       if (hasAllowedClassFilter && itemRole === 'teacher' && rowHasClass && !rowMatchesClass) {
         return;
       }
@@ -1500,8 +1671,8 @@ export async function getChatContacts(
           id,
           name,
           itemRole,
-          isPrincipal: itemRole === 'head' || item.is_principal === true,
-          isHeadTeacher: explicitTeacherHead,
+          isPrincipal: itemRole === 'head' || isTruthyContactFlag(item.is_principal),
+          isHeadTeacher: resolvedIsHeadTeacher,
           matchesAllowedClass: itemRole === 'head' || (rowHasClass ? rowMatchesClass : false),
           hasAnyClassInfo: rowHasClass,
           classNames: new Set<string>(),
@@ -1512,33 +1683,46 @@ export async function getChatContacts(
         };
         mergedMap.set(key, entry);
       } else {
-        if (explicitTeacherHead) entry.isHeadTeacher = true;
+        if (resolvedIsHeadTeacher) entry.isHeadTeacher = true;
         if (rowHasClass) entry.hasAnyClassInfo = true;
         if (rowMatchesClass && rowHasClass) entry.matchesAllowedClass = true;
       }
 
-      if (rawClassName) {
-        entry.classNames.add(rawClassName);
-        if (rowMatchesClass) entry.matchedClassNames.add(rawClassName);
-      }
-      if (rawSubjectName) {
-        entry.subjectNames.add(rawSubjectName);
-        if (rowMatchesClass) entry.matchedSubjectNames.add(rawSubjectName);
-      }
+      classRefs.classNames.forEach((cn) => {
+        entry!.classNames.add(cn);
+        if (rowMatchesClass) entry!.matchedClassNames.add(cn);
+      });
+      classRefs.subjectNames.forEach((sn) => {
+        entry!.subjectNames.add(sn);
+        if (rowMatchesClass) entry!.matchedSubjectNames.add(sn);
+      });
       for (const field of [item.subtitle, item.student_name, item.child_name]) {
         if (typeof field === 'string' && field.trim()) {
-          entry.extraLabels.add(field.trim());
+          const cleanField = field.trim();
+          const lowerField = cleanField.toLowerCase();
+          if (
+            lowerField !== 'teacher' &&
+            lowerField !== 'head teacher' &&
+            lowerField !== 'principal' &&
+            lowerField !== 'parent'
+          ) {
+            entry.extraLabels.add(cleanField);
+          }
         }
       }
     });
+
+    const anyTeacherHasClassInfo =
+      role === 'parent' &&
+      Array.from(mergedMap.values()).some((e) => e.itemRole === 'teacher' && e.hasAnyClassInfo);
 
     const contacts: ChatContactItem[] = [];
     mergedMap.forEach((entry) => {
       if (
         hasAllowedClassFilter &&
         entry.itemRole === 'teacher' &&
-        entry.hasAnyClassInfo &&
-        !entry.matchesAllowedClass
+        ((entry.hasAnyClassInfo && !entry.matchesAllowedClass) ||
+          (anyTeacherHasClassInfo && !entry.matchesAllowedClass))
       ) {
         return;
       }
@@ -1565,9 +1749,9 @@ export async function getChatContacts(
 
       const subtitleParts = [
         roleLabel,
-        ...Array.from(entry.extraLabels),
         ...classesToShow,
         ...subjectsToShow,
+        ...Array.from(entry.extraLabels),
       ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
 
       contacts.push({
@@ -1899,25 +2083,40 @@ export async function startParentHeadChat(
   }
 }
 
-function extractChatErrorMessage(source: any): string {
+function extractChatErrorMessage(source: any, rpcName?: string): string {
   if (!source) return '';
-  if (typeof source === 'string') return source.trim();
-  if (typeof source !== 'object') return '';
-  const candidates = [
-    source.message,
-    source.error,
-    source.details,
-    source.detail,
-    source.hint,
-    source.reason,
-    source.msg,
-  ];
-  for (const c of candidates) {
-    if (typeof c === 'string' && c.trim() && c.trim() !== CONNECTION_ERROR_MESSAGE) {
-      return c.trim();
+  let raw = '';
+  if (typeof source === 'string') {
+    raw = source.trim();
+  } else if (typeof source === 'object') {
+    const candidates = [
+      source.message,
+      source.error,
+      source.details,
+      source.detail,
+      source.hint,
+      source.reason,
+      source.msg,
+      source.code,
+    ];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim() && c.trim() !== CONNECTION_ERROR_MESSAGE) {
+        raw = c.trim();
+        break;
+      }
     }
   }
-  return '';
+  if (!raw || raw === CONNECTION_ERROR_MESSAGE) return '';
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('rpc_not_allowed') ||
+    lower.includes('unknown_rpc') ||
+    lower.includes('permission denied')
+  ) {
+    const target = rpcName ? `${rpcName}: ` : '';
+    return `Server RPC blocked (${target}${raw}). Update the Edge gateway allowlist / RPC permissions.`;
+  }
+  return raw;
 }
 
 /**
@@ -1942,7 +2141,7 @@ export async function getTeacherTeachingClasses(
     });
 
     if (error) {
-      const msg = extractChatErrorMessage(error);
+      const msg = extractChatErrorMessage(error, 'get_teacher_teaching_classes');
       return {
         success: false,
         classes: [],
@@ -1954,7 +2153,7 @@ export async function getTeacherTeachingClasses(
 
     const row = extractFirstRow(data);
     if (row && (row.success === false || row.ok === false)) {
-      const msg = extractChatErrorMessage(row);
+      const msg = extractChatErrorMessage(row, 'get_teacher_teaching_classes');
       return {
         success: false,
         classes: [],
@@ -2046,7 +2245,7 @@ export async function createClassGroup(
     });
 
     if (error) {
-      const msg = extractChatErrorMessage(error);
+      const msg = extractChatErrorMessage(error, 'create_class_group');
       return {
         success: false,
         error: isConnectionError(error)
@@ -2057,7 +2256,7 @@ export async function createClassGroup(
 
     const row = extractFirstRow(data);
     if (!isRpcSuccess(row)) {
-      const msg = extractChatErrorMessage(row);
+      const msg = extractChatErrorMessage(row, 'create_class_group');
       return {
         success: false,
         error: msg || 'Could not create the group. Please try again.',

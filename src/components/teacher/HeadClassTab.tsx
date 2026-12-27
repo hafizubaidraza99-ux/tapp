@@ -127,7 +127,11 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
           return;
         }
 
-        // If backend RPC returned is_head: false or empty students, populate roster from get_my_class_students
+        if (!res.ok) {
+          setRemarksError(res.error || 'Could not load monthly remarks (get_my_class_remarks).');
+        }
+
+        // If backend RPC failed or returned is_head: false / empty students, populate roster from get_my_class_students
         const groups = fallbackGroups ?? studentGroups;
         const primaryGroup =
           (session.classId && groups.find((g) => g.classId === session.classId)) || groups[0];
@@ -141,7 +145,9 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
           }));
           setRemarksClassName(primaryGroup.className || detectedClassName || '');
           setRemarksStudents(mapped);
-          setRemarksFallbackUsed(true);
+          if (res.ok && !res.is_head) {
+            setRemarksFallbackUsed(true);
+          }
           const nextDrafts: Record<string, string> = {};
           mapped.forEach((s) => {
             nextDrafts[s.student_id] = '';
@@ -151,7 +157,6 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
         }
 
         if (!res.ok) {
-          setRemarksError(res.error || 'Could not load monthly remarks.');
           setRemarksStudents([]);
         } else {
           setRemarksClassName(res.class_name || detectedClassName || '');
@@ -367,9 +372,18 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
           )}
 
           {!loadingRemarks && remarksError && (
-            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{remarksError}</span>
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{remarksError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadRemarks(selectedMonth, studentGroups)}
+                className="shrink-0 min-h-[32px] px-2.5 rounded-lg bg-neutral-100 dark:bg-[#262626] hover:bg-neutral-200 dark:hover:bg-neutral-700 text-[11px] font-semibold text-[#1D0410] dark:text-white transition-colors"
+              >
+                Retry
+              </button>
             </div>
           )}
 

@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, RefreshCw, AlertCircle, Calendar } from 'luc
 import { TeacherSession, AttendanceRecord, AttendanceStatus } from '../../types';
 import { getTeacherAttendanceHistory } from '../../services/attendanceService';
 import { getTodayDateString } from '../../utils/dateUtils';
+import { isWorkingDayOnDate } from '../../utils/workingDays';
 
 interface HistoryScreenProps {
   session: TeacherSession;
@@ -128,9 +129,20 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({ session }) => {
 
   const monthRecords = useMemo(() => {
     return records
-      .filter((r) => r.date && r.date.startsWith(selectedMonth))
+      .filter((r) => {
+        if (!r.date || !r.date.startsWith(selectedMonth)) return false;
+        if (
+          session.workingDays &&
+          !isWorkingDayOnDate(session.workingDays, r.date) &&
+          !r.reply_at &&
+          (r.status === 'no_reply' || r.status === 'absent' || r.status === 'pending')
+        ) {
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [records, selectedMonth]);
+  }, [records, selectedMonth, session.workingDays]);
 
   const presentCount = monthRecords.filter((r) => r.status === 'present').length;
   const lateCount = monthRecords.filter((r) => r.status === 'late').length;

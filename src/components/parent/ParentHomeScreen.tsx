@@ -66,7 +66,7 @@ import {
   verifyLocalAppPin,
 } from '../../services/appLockService';
 import { PinActionResult, SetAppPinModal } from '../auth/SetAppPinModal';
-import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
+import { CONNECTION_ERROR_MESSAGE, isConnectionError } from '../../lib/supabase';
 import {
   formatAnnouncementDate,
   isAnnouncementFromToday,
@@ -417,7 +417,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const applyResolvedSchoolName = useCallback(
     (candidate?: string | null) => {
       const trimmed = String(candidate || '').trim();
-      if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      if (!trimmed || isGenericSchoolName(trimmed)) return;
       if (session.school_id) {
         saveSchoolName(session.school_id, trimmed);
       }
@@ -647,8 +647,16 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         force,
       });
       setMonthlyReport(report);
-    } catch {
-      // Silent fallback: hide Monthly Report card if call fails
+    } catch (err) {
+      const currentMonth =
+        normalizeMonthKey(getDeviceTodayDateString()) || getDeviceTodayDateString().slice(0, 7);
+      setMonthlyReport({
+        month: currentMonth,
+        children: [],
+        error: isConnectionError(err)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not load monthly report (get_parent_monthly_report).',
+      });
     }
   }, [session.parent_id, session.pin, schoolFunctions.monthly_report]);
 
@@ -758,8 +766,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
   // Also opportunistically resolve school name from any fee challan if header is still generic
   const challanSchoolName =
-    feeChallans.find((c) => c.school_name && c.school_name.trim().toLowerCase() !== 'school')?.school_name ||
-    allChildFeeChallans.find((c) => c.school_name && c.school_name.trim().toLowerCase() !== 'school')?.school_name ||
+    feeChallans.find((c) => c.school_name && !isGenericSchoolName(c.school_name))?.school_name ||
+    allChildFeeChallans.find((c) => c.school_name && !isGenericSchoolName(c.school_name))?.school_name ||
     '';
   useEffect(() => {
     if (challanSchoolName && isGenericSchoolName(schoolName)) {

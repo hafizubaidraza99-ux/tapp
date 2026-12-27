@@ -43,8 +43,22 @@ export function getSavedSchoolTimezone(schoolId: string): string | null {
 }
 
 export function isGenericSchoolName(name?: string | null): boolean {
-  const clean = String(name ?? '').trim().toLowerCase();
-  return !clean || clean === 'school';
+  const clean = String(name ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ');
+  return (
+    !clean ||
+    clean === 'school' ||
+    clean === 'my school' ||
+    clean === 'school name' ||
+    clean === 'your school' ||
+    clean === 'unknown' ||
+    clean === 'unknown school' ||
+    clean === 'none' ||
+    clean === 'null' ||
+    clean === 'undefined'
+  );
 }
 
 export function saveSchoolName(schoolId: string, name: string): void {

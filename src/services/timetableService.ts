@@ -1,6 +1,7 @@
 import { gatewayRpc, isConnectionError, CONNECTION_ERROR_MESSAGE } from '../lib/supabase';
 import { getTodayDateString, getDayOfWeekInTimezone } from '../utils/dateUtils';
 import { buildScheduleDedupeKey, isActiveScheduleRow } from '../utils/timetableCleaner';
+import { isWorkingDayOnDate } from '../utils/workingDays';
 import { getStoredSession } from './authService';
 
 export interface DisplayPeriodItem {
@@ -73,16 +74,22 @@ export async function getTeacherDefaultTimetable(params: {
   schoolId: string;
   teacherId: string;
   timezone: string;
+  workingDays?: string;
 }): Promise<{
   periods: DefaultPeriodItem[];
   todayDate: string;
   dayName: string;
+  isNonWorkingDay?: boolean;
   error?: string;
 }> {
   const todayDate = getTodayDateString(params.timezone);
   const dayOfWeek = getDayOfWeekInTimezone(params.timezone);
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const dayName = dayNames[dayOfWeek] || 'Today';
+
+  if (params.workingDays && !isWorkingDayOnDate(params.workingDays, todayDate)) {
+    return { periods: [], todayDate, dayName, isNonWorkingDay: true };
+  }
 
   const session = getStoredSession();
   const phone = session?.whatsappNumber || '';
@@ -116,6 +123,16 @@ export async function getTeacherDefaultTimetable(params: {
 
     rows.forEach((row: any) => {
       if (!isActiveScheduleRow(row)) return;
+      const rowDay =
+        row.out_weekday ?? row.weekday ?? row.day_of_week ?? row.iso_weekday ?? row.day;
+      if (
+        rowDay !== null &&
+        rowDay !== undefined &&
+        String(rowDay).trim() !== '' &&
+        !isWorkingDayOnDate(rowDay as string | number, todayDate)
+      ) {
+        return;
+      }
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
       const periodNumber = Number(row.out_period_number || 1);
@@ -143,7 +160,7 @@ export async function getTeacherDefaultTimetable(params: {
 
     resultPeriods.sort((a, b) => a.periodNumber - b.periodNumber || a.startTime.localeCompare(b.startTime));
 
-    return { periods: resultPeriods, todayDate, dayName };
+    return { periods: resultPeriods, todayDate, dayName, isNonWorkingDay: false };
   } catch (err: any) {
     console.warn('Error in getTeacherDefaultTimetable:', err);
     return {

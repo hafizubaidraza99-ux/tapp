@@ -68,7 +68,11 @@ import {
   getDayOfWeekInTimezone,
   getTodayDateString,
 } from '../../utils/dateUtils';
-import { formatWorkingDaysLabel, parseWorkingDayIndexes } from '../../utils/workingDays';
+import {
+  formatWorkingDaysLabel,
+  isWorkingDayOnDate,
+  parseWorkingDayIndexes,
+} from '../../utils/workingDays';
 
 const TODAY_RPC_TIMEOUT_MS = 10000;
 
@@ -101,6 +105,7 @@ interface TodayAttendanceScreenProps {
     incoming: IncomingTransferRequest[],
     outgoing: OutgoingTransferRequest[]
   ) => void;
+  onTransferMutated?: () => void;
   onSchoolMetaResolved?: (meta: {
     schoolName?: string;
     timezone?: string;
@@ -117,6 +122,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   onAnnouncementsLoaded,
   onLeaveApplicationsLoaded,
   onTransferRequestsLoaded,
+  onTransferMutated,
   onSchoolMetaResolved,
 }) => {
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
@@ -415,7 +421,15 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
     (updatedMonth: string, updatedStudents: ClassRemarkStudent[]) => {
       if (updatedMonth === currentMonthStr) {
         setRemarksSummary((prev) =>
-          prev ? { ...prev, students: updatedStudents } : prev
+          prev
+            ? { ...prev, students: updatedStudents }
+            : {
+                ok: true,
+                is_head: true,
+                class_name: '',
+                month: updatedMonth,
+                students: updatedStudents,
+              }
         );
       }
     },
@@ -758,17 +772,22 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
   const isEventDay = isInVacationRange && settings.vacation_attendance_required === true;
 
   // Determine effective status:
-  // If cutoff has passed and no attendance record exists, respect keep_no_reply (default true -> 'no_reply', false -> 'absent')
+  // On a teacher's non-working day (when no explicit attendance record exists), never mark false No Reply or Absent.
+  const isNonWorkingToday = Boolean(
+    liveWorkingDays && !isWorkingDayOnDate(liveWorkingDays, todayDateStr)
+  );
   const isLocked = cutoffInfo.passed;
   const keepNoReply = settings.no_reply_stays_no_reply !== false;
   const currentStatus: AttendanceStatus = attendance
     ? attendance.status
-    : isLocked
-    ? keepNoReply
-      ? 'no_reply'
-      : 'absent'
-    : 'pending';
-  const isUnrepliedAfterCutoff = !attendance && isLocked;
+    : isNonWorkingToday
+      ? 'pending'
+      : isLocked
+        ? keepNoReply
+          ? 'no_reply'
+          : 'absent'
+        : 'pending';
+  const isUnrepliedAfterCutoff = !attendance && isLocked && !isNonWorkingToday;
 
   if (initialLoading) {
     return (
@@ -863,24 +882,28 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             {/* Cutoff Status Card */}
             <div
               className={`p-3.5 rounded-2xl border border-[#FFFFFF] transition-colors ${
-                isLocked
+                isLocked || isNonWorkingToday
                   ? 'bg-neutral-50 dark:bg-[#1A1A1A] text-neutral-800 dark:text-neutral-200'
                   : 'bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white'
               }`}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  {isLocked ? (
+                  {isNonWorkingToday && !attendance ? (
+                    <CalendarDays className="w-4 h-4 text-[#C9A227] shrink-0" />
+                  ) : isLocked ? (
                     <Lock className="w-4 h-4 text-neutral-500 shrink-0" />
                   ) : (
                     <Clock3 className="w-4 h-4 text-[#1D0410] dark:text-white shrink-0" />
                   )}
                   <span className="text-xs font-semibold">
-                    {!settingsLoaded && settingsError
-                      ? 'Could not load latest cutoff time'
-                      : isLocked
-                        ? `Cutoff Passed (${cutoffInfo.cutoffFormatted}) · Responses Locked`
-                        : `Cutoff at ${cutoffInfo.cutoffFormatted} · ${cutoffInfo.minutesRemaining}m remaining`}
+                    {isNonWorkingToday && !attendance
+                      ? `Off Day (${liveWorkingDays}) · Not a Working Day`
+                      : !settingsLoaded && settingsError
+                        ? 'Could not load latest cutoff time'
+                        : isLocked
+                          ? `Cutoff Passed (${cutoffInfo.cutoffFormatted}) · Responses Locked`
+                          : `Cutoff at ${cutoffInfo.cutoffFormatted} · ${cutoffInfo.minutesRemaining}m remaining`}
                   </span>
                 </div>
                 <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
@@ -888,17 +911,19 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1 leading-relaxed">
-                {!settingsLoaded && settingsError
-                  ? 'Tap Refresh above to fetch the latest cutoff time from school settings.'
-                  : isLocked
-                    ? isUnrepliedAfterCutoff
-                      ? keepNoReply
-                        ? 'Attendance for today is finalized. No reply was received — marked No Reply.'
-                        : 'Attendance for today is finalized. No reply was received — marked Absent.'
-                      : 'Attendance for today is now finalized.'
-                    : attendance
-                      ? `Saved as ${attendance.status.toUpperCase()}. Tap any button below to change before ${cutoffInfo.cutoffFormatted}.`
-                      : 'You can change your response freely until the school cutoff time.'}
+                {isNonWorkingToday && !attendance
+                  ? 'Today is outside your working days. You will not be marked No Reply or Absent.'
+                  : !settingsLoaded && settingsError
+                    ? 'Tap Refresh above to fetch the latest cutoff time from school settings.'
+                    : isLocked
+                      ? isUnrepliedAfterCutoff
+                        ? keepNoReply
+                          ? 'Attendance for today is finalized. No reply was received — marked No Reply.'
+                          : 'Attendance for today is finalized. No reply was received — marked Absent.'
+                        : 'Attendance for today is now finalized.'
+                      : attendance
+                        ? `Saved as ${attendance.status.toUpperCase()}. Tap any button below to change before ${cutoffInfo.cutoffFormatted}.`
+                        : 'You can change your response freely until the school cutoff time.'}
               </p>
             </div>
 
@@ -1653,6 +1678,7 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
             );
             onTransferRequestsLoaded?.(updatedIncoming, updatedOutgoing);
           }}
+          onTransferMutated={onTransferMutated}
           onClose={() => {
             setShowPeriodTransfer(false);
             void loadTransferSummary();

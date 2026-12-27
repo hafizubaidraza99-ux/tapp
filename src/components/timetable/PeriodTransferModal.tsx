@@ -84,6 +84,7 @@ interface PeriodTransferModalProps {
     workingDays?: string;
     clearWorkingDays?: boolean;
   }) => void;
+  onTransferMutated?: () => void;
   onClose: () => void;
 }
 
@@ -154,6 +155,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
   vacationAttendanceRequired,
   onRequestsUpdated,
   onSchoolMetaResolved,
+  onTransferMutated,
   onClose,
 }) => {
   const [liveTimezone, setLiveTimezone] = useState<string>(schoolTimezone);
@@ -197,12 +199,16 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
   // Keep latest callback in a ref so inline callbacks from parent never trigger an infinite load loop
   const onRequestsUpdatedRef = useRef(onRequestsUpdated);
   const onSchoolMetaResolvedRef = useRef(onSchoolMetaResolved);
+  const onTransferMutatedRef = useRef(onTransferMutated);
   useEffect(() => {
     onRequestsUpdatedRef.current = onRequestsUpdated;
   }, [onRequestsUpdated]);
   useEffect(() => {
     onSchoolMetaResolvedRef.current = onSchoolMetaResolved;
   }, [onSchoolMetaResolved]);
+  useEffect(() => {
+    onTransferMutatedRef.current = onTransferMutated;
+  }, [onTransferMutated]);
 
   const mountedRef = useRef<boolean>(true);
   useEffect(() => {
@@ -501,6 +507,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
         setTransferPeriod(null);
         setSelectedTeacherId('');
         setNotice({ type: 'success', text: 'Transfer request sent.' });
+        onTransferMutatedRef.current?.();
         void reloadRequestsAndPeriods();
       } else {
         setTransferError(
@@ -544,6 +551,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
           type: 'success',
           text: accept ? 'Transfer request accepted.' : 'Transfer request declined.',
         });
+        onTransferMutatedRef.current?.();
         void reloadRequestsAndPeriods();
       } else {
         setDecisionError(
@@ -578,6 +586,7 @@ export const PeriodTransferModal: React.FC<PeriodTransferModalProps> = ({
         setOutgoing(nextOutgoing);
         onRequestsUpdatedRef.current?.(incoming, nextOutgoing);
         setNotice({ type: 'success', text: 'Transfer request cancelled.' });
+        onTransferMutatedRef.current?.();
         void reloadRequestsAndPeriods();
       } else {
         setNotice({

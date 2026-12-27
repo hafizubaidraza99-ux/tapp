@@ -29,6 +29,7 @@ import {
   getHeadAttendanceWeek,
   getHeadFullSettings,
   getHeadHalfLeaves,
+  getHeadTeachers,
   peekHeadAttendanceCache,
   peekHeadHalfLeavesCache,
   peekHeadSettingsCache,
@@ -43,6 +44,7 @@ import {
   ToastMessage,
 } from './HeadUI';
 import { getTodayDateString, isCutoffPassed } from '../../utils/dateUtils';
+import { isWorkingDayOnDate } from '../../utils/workingDays';
 
 interface HeadAttendanceTabProps {
   session: HeadSession;
@@ -122,6 +124,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
   const [teachers, setTeachers] = useState<HeadTeacherAttendanceRow[]>(
     initialAtt?.teachers || []
   );
+  const [teacherWorkingDaysMap, setTeacherWorkingDaysMap] = useState<Record<string, number[]>>({});
   const [classes, setClasses] = useState<HeadClassAttendanceSummary[]>(
     initialAtt?.classes || []
   );
@@ -189,6 +192,20 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
             setHalfLeaves([]);
             setHalfLeavesNotDeployed(Boolean(hRes.notDeployed));
             setHalfLeavesError(hRes.error || null);
+          }
+        })
+        .catch(() => {});
+
+      void getHeadTeachers(session, { force })
+        .then((tRes) => {
+          if (tRes.ok && Array.isArray(tRes.data)) {
+            const wdMap: Record<string, number[]> = {};
+            tRes.data.forEach((t) => {
+              if (t.id && Array.isArray(t.working_days) && t.working_days.length > 0) {
+                wdMap[t.id] = t.working_days;
+              }
+            });
+            setTeacherWorkingDaysMap(wdMap);
           }
         })
         .catch(() => {});
@@ -277,13 +294,27 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
       date < todayInSchoolTz || (date === todayInSchoolTz && cutoffPassedToday);
     const keepNoReply = settings?.keep_no_reply !== false;
 
-    if (!isPastOrAfterCutoff) return teachers;
-    return teachers.map((t) =>
-      t.status === 'pending'
-        ? { ...t, status: (keepNoReply ? 'no_reply' : 'absent') as AttendanceStatus }
-        : t
-    );
-  }, [teachers, date, session.schoolTimezone, settings?.cutoff_time, settings?.keep_no_reply]);
+    return teachers.reduce<HeadTeacherAttendanceRow[]>((acc, t) => {
+      const wd = teacherWorkingDaysMap[t.id];
+      const isOffDay = Array.isArray(wd) && wd.length > 0 && !isWorkingDayOnDate(wd, date);
+      if (isOffDay && !t.reply_at && (t.status === 'pending' || t.status === 'no_reply')) {
+        return acc;
+      }
+      if (isPastOrAfterCutoff && !isOffDay && t.status === 'pending') {
+        acc.push({ ...t, status: (keepNoReply ? 'no_reply' : 'absent') as AttendanceStatus });
+      } else {
+        acc.push(t);
+      }
+      return acc;
+    }, []);
+  }, [
+    teachers,
+    teacherWorkingDaysMap,
+    date,
+    session.schoolTimezone,
+    settings?.cutoff_time,
+    settings?.keep_no_reply,
+  ]);
 
   const counts = useMemo(() => {
     const c = { all: effectiveTeachers.length, present: 0, absent: 0, late: 0, no_reply: 0, pending: 0 };
@@ -577,7 +608,7 @@ export const HeadAttendanceTab: React.FC<HeadAttendanceTabProps> = ({
                       )}
                     </div>
                     <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 text-right">
-                      Showing {filteredTeachers.length} of {teachers.length}
+                      Showing {filteredTeachers.length} of {effectiveTeachers.length}
                     </p>
                   </div>
 

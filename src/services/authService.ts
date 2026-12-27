@@ -506,11 +506,12 @@ export async function fetchFreshTeacherProfile(
         extractFormattedWorkingDays(row) ||
         extractFormattedWorkingDays(schoolData?.settings);
 
+      const isTruthy = (v: unknown) => v === true || v === 'true' || v === 1 || v === '1';
       let isHeadTeacher: boolean | undefined =
         row &&
-        (row.out_is_head_teacher === true ||
-          row.is_head_teacher === true ||
-          row.is_class_head === true)
+        (isTruthy(row.out_is_head_teacher) ||
+          isTruthy(row.is_head_teacher) ||
+          isTruthy(row.is_class_head))
           ? true
           : undefined;
 
@@ -535,38 +536,77 @@ export async function fetchFreshTeacherProfile(
           ''
       ).trim();
 
-      // If teacher RPC omitted working_days and an authorized Head session for this same school exists on device,
-      // opportunistically enrich from head_get_teachers.
-      if (!workingDays && resolvedSchoolId && teacherId) {
+      // If teacher RPC omitted working_days or head status and an authorized Head session for this same school exists on device,
+      // opportunistically enrich from head_get_teachers & head_get_classes.
+      if ((!workingDays || isHeadTeacher === undefined || !classId) && resolvedSchoolId && teacherId) {
         const headAuth = getStoredMatchingHeadSession(resolvedSchoolId);
         if (headAuth) {
           try {
-            const headRes = await gatewayAction<any>('head_get_teachers', {
-              school_id: headAuth.schoolId,
-              head_id: headAuth.headId,
-              access_token: headAuth.accessToken,
-            });
-            const rawList: any[] = Array.isArray(headRes.data)
-              ? headRes.data
-              : Array.isArray(headRes.data?.teachers)
-                ? headRes.data.teachers
-                : Array.isArray(headRes.data?.items)
-                  ? headRes.data.items
-                  : [];
-            const match = rawList.find(
-              (t) => t && String(t.id ?? t.teacher_id ?? '').trim() === teacherId
-            );
-            if (match) {
-              workingDays = extractFormattedWorkingDays(match);
-              if (
-                match.is_head_teacher === true ||
-                match.is_head_teacher === 'true' ||
-                match.is_class_head === true
-              ) {
-                isHeadTeacher = true;
+            const [teachersResSettled, classesResSettled] = await Promise.allSettled([
+              gatewayAction<any>('head_get_teachers', {
+                school_id: headAuth.schoolId,
+                head_id: headAuth.headId,
+                access_token: headAuth.accessToken,
+              }),
+              isHeadTeacher === undefined
+                ? gatewayAction<any>('head_get_classes', {
+                    school_id: headAuth.schoolId,
+                    head_id: headAuth.headId,
+                    access_token: headAuth.accessToken,
+                  })
+                : Promise.resolve(null),
+            ]);
+
+            if (teachersResSettled.status === 'fulfilled' && teachersResSettled.value?.data) {
+              const td = teachersResSettled.value.data;
+              const rawList: any[] = Array.isArray(td)
+                ? td
+                : Array.isArray(td?.teachers)
+                  ? td.teachers
+                  : Array.isArray(td?.items)
+                    ? td.items
+                    : [];
+              const match = rawList.find(
+                (t) => t && String(t.id ?? t.teacher_id ?? '').trim() === teacherId
+              );
+              if (match) {
+                if (!workingDays) {
+                  workingDays = extractFormattedWorkingDays(match);
+                }
+                if (
+                  isTruthy(match.is_head_teacher) ||
+                  isTruthy(match.is_class_head) ||
+                  isTruthy(match.is_head)
+                ) {
+                  isHeadTeacher = true;
+                }
+                if (!classId && match.class_id) {
+                  classId = String(match.class_id);
+                }
               }
-              if (!classId && match.class_id) {
-                classId = String(match.class_id);
+            }
+
+            if (
+              isHeadTeacher === undefined &&
+              classesResSettled.status === 'fulfilled' &&
+              classesResSettled.value?.data
+            ) {
+              const cd = classesResSettled.value.data;
+              const classList: any[] = Array.isArray(cd)
+                ? cd
+                : Array.isArray(cd?.classes)
+                  ? cd.classes
+                  : Array.isArray(cd?.items)
+                    ? cd.items
+                    : [];
+              const headCls = classList.find(
+                (c) => c && String(c.head_teacher_id ?? '').trim() === teacherId
+              );
+              if (headCls) {
+                isHeadTeacher = true;
+                if (!classId && (headCls.id || headCls.class_id)) {
+                  classId = String(headCls.id ?? headCls.class_id);
+                }
               }
             }
           } catch {

@@ -180,6 +180,7 @@ export default function App() {
   const [schoolFunctions, setSchoolFunctions] = useState<SchoolFunctions>(DEFAULT_SCHOOL_FUNCTIONS);
   const [isTeacherHeadDetected, setIsTeacherHeadDetected] = useState<boolean>(false);
   const [detectedHeadClassName, setDetectedHeadClassName] = useState<string>('');
+  const [timetableRefreshKey, setTimetableRefreshKey] = useState<number>(0);
   const [appToast, setAppToast] = useState<ToastMessage | null>(null);
   // In-memory only app lock state (NEVER persisted so every cold start locks again)
   const [appUnlocked, setAppUnlocked] = useState<boolean>(PREVIEW_MODE);
@@ -1076,7 +1077,7 @@ export default function App() {
   const handleLockScreenSchoolNameResolved = useCallback(
     (targetAccount: SavedAccount, schoolName: string) => {
       const trimmed = schoolName.trim();
-      if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      if (!trimmed || isGenericSchoolName(trimmed)) return;
       const targetKey = getAccountKey(targetAccount.role, targetAccount.id);
 
       let updated: SavedAccount = { ...targetAccount, schoolName: trimmed };
@@ -1268,7 +1269,7 @@ export default function App() {
   const handleParentSchoolNameResolved = useCallback(
     (schoolName: string) => {
       const trimmed = schoolName.trim();
-      if (!trimmed || trimmed.toLowerCase() === 'school') return;
+      if (!trimmed || isGenericSchoolName(trimmed)) return;
       setParentSession((prev) => {
         if (!prev || prev.school_name === trimmed) return prev;
         const next = { ...prev, school_name: trimmed };
@@ -1712,12 +1713,13 @@ export default function App() {
             onAnnouncementsLoaded={handleTeacherAnnouncementsLoaded}
             onLeaveApplicationsLoaded={handleTeacherLeaveApplicationsLoaded}
             onTransferRequestsLoaded={handleTeacherTransferRequestsLoaded}
+            onTransferMutated={() => setTimetableRefreshKey((k) => k + 1)}
             onSchoolMetaResolved={applyTeacherSchoolMeta}
           />
         )}
         {currentTab === 'timetable' && (
           <TimetableScreen
-            key={activeSession.teacherId}
+            key={`${activeSession.teacherId}:${timetableRefreshKey}`}
             session={activeSession}
             schoolFunctions={schoolFunctions}
           />

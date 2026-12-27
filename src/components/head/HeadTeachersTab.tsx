@@ -30,6 +30,7 @@ import {
   peekHeadTeachersCache,
   revokeHeadTeacherActivationCode,
   setTeacherCodeStatus,
+  upsertHeadClass,
   upsertHeadTeacher,
 } from '../../services/headService';
 import {
@@ -300,6 +301,24 @@ export const HeadTeachersTab: React.FC<HeadTeachersTabProps> = ({
     setSaving(false);
 
     if (res.ok) {
+      const savedTeacherId = res.data?.id || editing?.id || '';
+      const targetClass = classes.find((c) => c.id === classId);
+      if (isHeadTeacher && savedTeacherId && targetClass && targetClass.head_teacher_id !== savedTeacherId) {
+        await upsertHeadClass(session, {
+          id: targetClass.id,
+          name: targetClass.name,
+          head_teacher_id: savedTeacherId,
+        });
+      } else if (!isHeadTeacher && editing?.id) {
+        const prevHeadClass = classes.find((c) => c.head_teacher_id === editing.id);
+        if (prevHeadClass) {
+          await upsertHeadClass(session, {
+            id: prevHeadClass.id,
+            name: prevHeadClass.name,
+            head_teacher_id: null,
+          });
+        }
+      }
       await loadData(true);
       setShowForm(false);
       onToast('success', editing ? 'Teacher updated.' : 'Teacher added.');
