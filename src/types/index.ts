@@ -223,6 +223,8 @@ export interface ParentChild {
   student_name: string;
   class_id?: string;
   class_name: string;
+  head_teacher_id?: string;
+  remark?: string | null;
   roll_no?: string | null;
   school_id?: string;
   school_name?: string;
@@ -489,6 +491,7 @@ export interface ChatContactItem {
   name: string;
   subtitle?: string;
   role?: string;
+  isHeadTeacher?: boolean;
 }
 
 export interface ChatContactsResult {

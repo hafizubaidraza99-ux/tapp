@@ -261,7 +261,9 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
       const freshWorkingDays = profileRes?.workingDays
         ? formatWorkingDaysLabel(profileRes.workingDays)
         : undefined;
-      const shouldClearWorkingDays = Boolean(profileRes?.ok && !freshWorkingDays);
+      const shouldClearWorkingDays = Boolean(
+        profileRes?.ok && profileRes?.hasWorkingDaysField && !freshWorkingDays
+      );
       if (freshWorkingDays) {
         setLiveWorkingDays(freshWorkingDays);
       } else if (shouldClearWorkingDays) {
@@ -548,7 +550,9 @@ export const TodayAttendanceScreen: React.FC<TodayAttendanceScreenProps> = ({
         setSettings(freshSchool.settings);
         setLiveTimezone(resolvedTz);
       }
-      const panelClearWorkingDays = Boolean(freshProfile?.ok && !freshProfile.workingDays);
+      const panelClearWorkingDays = Boolean(
+        freshProfile?.ok && freshProfile?.hasWorkingDaysField && !freshProfile.workingDays
+      );
       if (freshProfile?.workingDays) {
         setLiveWorkingDays(freshProfile.workingDays);
       } else if (panelClearWorkingDays) {

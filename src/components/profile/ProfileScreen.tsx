@@ -18,6 +18,7 @@ import {
   getStoredSession,
   loginWithPinById,
 } from '../../services/authService';
+import { getMyHalfLeave } from '../../services/halfLeaveService';
 import { getAccountKey, updateSavedTeacherPin } from '../../services/accountService';
 import { clearRateLimit } from '../../services/appLockService';
 import { requestAndRegisterPushToken, disablePushNotifications } from '../../services/pushService';
@@ -83,16 +84,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         schoolId: session.schoolId,
       },
       { force: true }
-    ).then((res) => {
-      if (cancelled || !res.ok) return;
-      if (res.workingDays) {
-        setLiveWorkingDays(res.workingDays);
+    ).then(async (res) => {
+      if (cancelled) return;
+      let resolvedWorkingDays = res.workingDays;
+      if (!resolvedWorkingDays) {
+        const hl = await getMyHalfLeave().catch(() => null);
+        if (cancelled) return;
+        if (hl?.info?.workingDays) {
+          resolvedWorkingDays = hl.info.workingDays;
+        }
       }
-      if (res.workingDays || res.schoolName || res.schoolTimezone) {
+      if (resolvedWorkingDays) {
+        setLiveWorkingDays(resolvedWorkingDays);
+      }
+      if (resolvedWorkingDays || res.schoolName || res.schoolTimezone) {
         onSchoolMetaResolved?.({
           ...(res.schoolName ? { schoolName: res.schoolName } : {}),
           ...(res.schoolTimezone ? { timezone: res.schoolTimezone } : {}),
-          ...(res.workingDays ? { workingDays: res.workingDays } : {}),
+          ...(resolvedWorkingDays ? { workingDays: resolvedWorkingDays } : {}),
         });
       }
     });

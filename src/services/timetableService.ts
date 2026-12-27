@@ -67,6 +67,14 @@ export interface PaperDutyItem {
   periodNumber: number;
 }
 
+function getIsoDateJsDay(isoDate: string): number {
+  const parts = isoDate.slice(0, 10).split('-').map(Number);
+  if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
+    return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0)).getUTCDay();
+  }
+  return 0;
+}
+
 /**
  * Fetch default timetable for the current teacher using secure RPC get_my_default_timetable (phone + PIN)
  */
@@ -75,6 +83,7 @@ export async function getTeacherDefaultTimetable(params: {
   teacherId: string;
   timezone: string;
   workingDays?: string;
+  date?: string;
 }): Promise<{
   periods: DefaultPeriodItem[];
   todayDate: string;
@@ -82,8 +91,12 @@ export async function getTeacherDefaultTimetable(params: {
   isNonWorkingDay?: boolean;
   error?: string;
 }> {
-  const todayDate = getTodayDateString(params.timezone);
-  const dayOfWeek = getDayOfWeekInTimezone(params.timezone);
+  const todayDate = params.date
+    ? params.date.slice(0, 10)
+    : getTodayDateString(params.timezone);
+  const dayOfWeek = params.date
+    ? getIsoDateJsDay(todayDate)
+    : getDayOfWeekInTimezone(params.timezone);
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const dayName = dayNames[dayOfWeek] || 'Today';
 
@@ -351,15 +364,17 @@ export async function getTeacherArrangementsByDate(params: {
 }
 
 /**
- * Fetch head teacher's class timetable for today using secure RPC get_my_class_timetable (phone + PIN)
+ * Fetch head teacher's class timetable for today or a target date using secure RPC get_my_class_timetable (phone + PIN)
  */
 export async function getTeacherClassTimetable(params: {
   schoolId: string;
   teacherId: string;
   timezone: string;
+  date?: string;
 }): Promise<{
   className: string;
   periods: ClassTimetableDetailItem[];
+  hasAnyRows?: boolean;
   error?: string;
 }> {
   const session = getStoredSession();
@@ -367,7 +382,7 @@ export async function getTeacherClassTimetable(params: {
   const pin = session?.pin || '';
 
   if (!phone || !pin) {
-    return { className: '', periods: [], error: 'Please sign in again to view class timetable.' };
+    return { className: '', periods: [], hasAnyRows: false, error: 'Please sign in again to view class timetable.' };
   }
 
   try {
@@ -381,22 +396,39 @@ export async function getTeacherClassTimetable(params: {
       return {
         className: '',
         periods: [],
+        hasAnyRows: false,
         error: isConnectionError(rpcError)
           ? CONNECTION_ERROR_MESSAGE
           : 'Could not load class timetable. Please try again.',
       };
     }
 
-    const todayDate = getTodayDateString(params.timezone);
+    const targetDate = params.date
+      ? params.date.slice(0, 10)
+      : getTodayDateString(params.timezone);
     const rows = Array.isArray(rpcData) ? rpcData : [];
     let className = 'Class Timetable';
+    let hasAnyRows = false;
     const seenKeys = new Set<string>();
     const resultPeriods: ClassTimetableDetailItem[] = [];
 
     rows.forEach((row: any) => {
-      if (!isActiveScheduleRow(row, todayDate)) return;
+      if (!row || typeof row !== 'object') return;
+      if (!isActiveScheduleRow(row)) return;
+      hasAnyRows = true;
       if (row.out_class_name) {
-        className = row.out_class_name;
+        className = String(row.out_class_name).trim() || className;
+      }
+      if (!isActiveScheduleRow(row, targetDate)) return;
+      const rowDay =
+        row.out_weekday ?? row.weekday ?? row.day_of_week ?? row.iso_weekday ?? row.day;
+      if (
+        rowDay !== null &&
+        rowDay !== undefined &&
+        String(rowDay).trim() !== '' &&
+        !isWorkingDayOnDate(rowDay as string | number, targetDate)
+      ) {
+        return;
       }
       const startTime = row.out_period_start ? String(row.out_period_start).slice(0, 5) : '--:--';
       const endTime = row.out_period_end ? String(row.out_period_end).slice(0, 5) : '--:--';
@@ -406,7 +438,7 @@ export async function getTeacherClassTimetable(params: {
       const rowClassName = String(row.out_class_name || className).trim();
 
       const key = buildScheduleDedupeKey({
-        dateOrWeekday: todayDate,
+        dateOrWeekday: targetDate,
         periodNumber,
         className: rowClassName,
         subjectName,
@@ -429,12 +461,13 @@ export async function getTeacherClassTimetable(params: {
 
     resultPeriods.sort((a, b) => a.periodNumber - b.periodNumber || a.startTime.localeCompare(b.startTime));
 
-    return { className, periods: resultPeriods };
+    return { className, periods: resultPeriods, hasAnyRows };
   } catch (err: any) {
     console.warn('Error in getTeacherClassTimetable:', err);
     return {
       className: '',
       periods: [],
+      hasAnyRows: false,
       error: isConnectionError(err)
         ? CONNECTION_ERROR_MESSAGE
         : 'Could not load class timetable. Please try again.',
@@ -629,14 +662,19 @@ export async function getTeacherTodayTimetable(params: {
   schoolId: string;
   teacherId: string;
   timezone: string;
+  date?: string;
 }): Promise<{
   periods: DisplayPeriodItem[];
   todayDate: string;
   dayName: string;
   error?: string;
 }> {
-  const todayDate = getTodayDateString(params.timezone);
-  const dayOfWeek = getDayOfWeekInTimezone(params.timezone);
+  const todayDate = params.date
+    ? params.date.slice(0, 10)
+    : getTodayDateString(params.timezone);
+  const dayOfWeek = params.date
+    ? getIsoDateJsDay(todayDate)
+    : getDayOfWeekInTimezone(params.timezone);
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const dayName = dayNames[dayOfWeek] || 'Today';
 

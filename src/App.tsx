@@ -1270,7 +1270,7 @@ export default function App() {
             (res?.timezoneFromServer ? res.school?.timezone : undefined) ||
             prof?.schoolTimezone,
           workingDays: prof?.workingDays,
-          clearWorkingDays: Boolean(prof?.ok && !prof?.workingDays),
+          clearWorkingDays: Boolean(prof?.ok && prof?.hasWorkingDaysField && !prof?.workingDays),
         });
       })
       .catch(() => null);

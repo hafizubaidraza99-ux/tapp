@@ -50,7 +50,7 @@ interface ChatScreenProps {
   schoolId?: string;
   schoolTimezone?: string;
   assignedClassId?: string;
-  parentChildrenClasses?: Array<{ classId?: string; className?: string }>;
+  parentChildrenClasses?: Array<{ classId?: string; className?: string; headTeacherId?: string }>;
   headAccessToken?: string;
   mode?: 'tab' | 'modal';
   onUnreadChange?: (count: number) => void;
@@ -162,14 +162,22 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           ? { schoolId, accessToken: headAccessToken }
           : undefined;
       const contactOptions =
-        role === 'parent' && parentChildrenClasses && parentChildrenClasses.length > 0
+        role === 'parent'
           ? {
-              allowedClassIds: parentChildrenClasses
-                .map((c) => c.classId || '')
-                .filter(Boolean),
-              allowedClassNames: parentChildrenClasses
-                .map((c) => c.className || '')
-                .filter(Boolean),
+              ...(schoolId ? { schoolId } : {}),
+              ...(parentChildrenClasses && parentChildrenClasses.length > 0
+                ? {
+                    allowedClassIds: parentChildrenClasses
+                      .map((c) => c.classId || '')
+                      .filter(Boolean),
+                    allowedClassNames: parentChildrenClasses
+                      .map((c) => c.className || '')
+                      .filter(Boolean),
+                    allowedHeadTeacherIds: parentChildrenClasses
+                      .map((c) => c.headTeacherId || '')
+                      .filter(Boolean),
+                  }
+                : {}),
             }
           : undefined;
       const res = await getChatContacts(role, userId, pin, headAuth, contactOptions);
@@ -738,13 +746,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   const badgeLabel =
                     contact.role === 'head'
                       ? 'Principal'
-                      : contact.role === 'teacher' && subLower.includes('head teacher')
+                      : contact.role === 'teacher' &&
+                          (contact.isHeadTeacher || subLower.includes('head teacher'))
                         ? 'Head Teacher'
                         : contact.role === 'teacher'
                           ? 'Teacher'
                           : contact.role === 'parent'
                             ? 'Parent'
                             : '';
+                  const cleanSubtitle =
+                    contact.subtitle &&
+                    !['teacher', 'head teacher', 'principal', 'parent'].includes(
+                      contact.subtitle.trim().toLowerCase()
+                    )
+                      ? contact.subtitle
+                      : '';
                   const badgeClasses =
                     badgeLabel === 'Principal'
                       ? 'bg-[#1D0410] text-white dark:bg-[#C9A227] dark:text-[#0A0A0A]'
@@ -777,9 +793,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                               </span>
                             )}
                           </div>
-                          {contact.subtitle && (
+                          {cleanSubtitle && (
                             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                              {contact.subtitle}
+                              {cleanSubtitle}
                             </p>
                           )}
                         </div>

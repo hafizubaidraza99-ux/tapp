@@ -789,8 +789,20 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
 
   // Default Monthly Report to current month (e.g. December 2026) even if backend RPC returns previous month
   const effectiveMonthlyReport: ParentMonthlyReport = (() => {
+    const childRemarkLookup = new Map<string, string>();
+    children.forEach((c) => {
+      if (c.remark && c.remark.trim()) childRemarkLookup.set(c.student_id, c.remark.trim());
+    });
+
     if (normalizedReportMonth === currentMonthStr && monthlyReport.children.length > 0) {
-      return { ...monthlyReport, month: normalizedReportMonth };
+      return {
+        ...monthlyReport,
+        month: normalizedReportMonth,
+        children: monthlyReport.children.map((mc) => ({
+          ...mc,
+          remark: mc.remark || childRemarkLookup.get(mc.student_id) || null,
+        })),
+      };
     }
     if (children.length === 0) {
       return monthlyReport;
@@ -805,6 +817,17 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         (!normalizedReportMonth || normalizedReportMonth === currentMonthStr
           ? monthlyReport.children.find((c) => c.student_id === child.student_id)
           : undefined);
+      const anyMatchingRemark =
+        matchedCurrent?.remark ||
+        monthlyReport.children.find(
+          (c) =>
+            c.student_id === child.student_id &&
+            Boolean(c.remark) &&
+            (!c.month ||
+              (normalizeMonthKey(c.month) || String(c.month || '').slice(0, 7)) === currentMonthStr)
+        )?.remark ||
+        child.remark ||
+        null;
       const isSelected = selectedChild?.student_id === child.student_id;
       const monthAtt = isSelected
         ? attendanceRecords.filter((r) => String(r.date || '').slice(0, 7) === currentMonthStr)
@@ -855,7 +878,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             : lateDays,
         fee_status: feeStatus,
         fee_amount: childChallan?.amount ?? matchedCurrent?.fee_amount ?? null,
-        remark: matchedCurrent?.remark ?? null,
+        remark: anyMatchingRemark,
       };
     });
     return {
@@ -1099,6 +1122,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
             parentChildrenClasses={children.map((c) => ({
               classId: c.class_id,
               className: c.class_name,
+              headTeacherId: c.head_teacher_id,
             }))}
             mode="tab"
             onUnreadChange={setChatUnreadCount}

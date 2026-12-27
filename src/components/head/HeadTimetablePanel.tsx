@@ -81,6 +81,8 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
   const [subjects, setSubjects] = useState<HeadSubjectItem[]>(initialSubjects || []);
 
   // Today / Week view
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
+  const [usingWeeklyFallback, setUsingWeeklyFallback] = useState<boolean>(false);
   const [entries, setEntries] = useState<HeadTimetableEntry[]>(initialTodayTT?.entries || []);
   const [covers, setCovers] = useState<HeadCoverEntry[]>(initialTodayTT?.covers || []);
   const [loadingView, setLoadingView] = useState<boolean>(!initialTodayTT);
@@ -158,29 +160,73 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
 
   const loadTodayOrWeek = useCallback(async () => {
     if (mode !== 'today' && mode !== 'week') return;
-    const today = getTodayIso();
-    const cached = peekHeadTimetableCache(session, mode, today);
-    if (cached) {
+    const targetDate = mode === 'today' ? selectedDate || getTodayIso() : getTodayIso();
+    const cached = peekHeadTimetableCache(session, mode, targetDate);
+    if (cached && cached.entries.length > 0) {
       setEntries(cached.entries);
       setCovers(cached.covers);
+      setUsingWeeklyFallback(false);
       setLoadingView(false);
     } else {
       setLoadingView(true);
     }
     setViewError(null);
     setViewNotDeployed(false);
-    const res = await getHeadTimetable(session, mode, today);
+    const res = await getHeadTimetable(session, mode, targetDate);
     if (res.ok && res.data) {
-      setEntries(res.data.entries);
-      setCovers(res.data.covers);
+      if (mode === 'today' && res.data.entries.length === 0) {
+        const weekRes = await getHeadTimetable(session, 'week', targetDate);
+        const teacherByName = new Map<string, HeadTeacherItem>();
+        teachers.forEach((t) => {
+          teacherByName.set(t.name.trim().toLowerCase(), t);
+        });
+        if (weekRes.ok && weekRes.data && weekRes.data.entries.length > 0) {
+          const dayEntries = weekRes.data.entries
+            .filter((entry) => {
+              const weekdayOk =
+                entry.weekday !== null && entry.weekday !== undefined
+                  ? isWorkingDayOnDate(entry.weekday, targetDate)
+                  : entry.date
+                    ? entry.date.slice(0, 10) === targetDate || isWorkingDayOnDate(entry.date, targetDate)
+                    : false;
+              if (!weekdayOk) return false;
+              if (entry.teacher_name) {
+                const matchedTeacher = teacherByName.get(entry.teacher_name.trim().toLowerCase());
+                if (
+                  matchedTeacher?.working_days &&
+                  !isWorkingDayOnDate(matchedTeacher.working_days, targetDate)
+                ) {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .map((entry) => ({
+              ...entry,
+              date: targetDate,
+            }));
+          setEntries(dayEntries);
+          setCovers(res.data.covers);
+          setUsingWeeklyFallback(dayEntries.length > 0);
+        } else {
+          setEntries([]);
+          setCovers(res.data.covers);
+          setUsingWeeklyFallback(false);
+        }
+      } else {
+        setEntries(res.data.entries);
+        setCovers(res.data.covers);
+        setUsingWeeklyFallback(false);
+      }
     } else if (!cached) {
       setEntries([]);
       setCovers([]);
+      setUsingWeeklyFallback(false);
       setViewNotDeployed(Boolean(res.notDeployed));
       setViewError(res.error || 'Could not load timetable.');
     }
     setLoadingView(false);
-  }, [session, mode]);
+  }, [session, mode, selectedDate, teachers]);
 
   const loadPeriods = useCallback(async () => {
     setLoadingPeriods(true);
@@ -316,7 +362,7 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
     setCoverErrorEntryId(null);
     try {
       const res = await setHeadCover(session, {
-        date: entry.date || getTodayIso(),
+        date: entry.date || selectedDate || getTodayIso(),
         class_id: classId,
         period_number: entry.period_no,
         cover_teacher_id: nextCoverTeacherId,
@@ -530,6 +576,34 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
       {/* TODAY / WEEK VIEW */}
       {(mode === 'today' || mode === 'week') && (
         <>
+          {mode === 'today' && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                Schedule &amp; Arrangements Date
+              </span>
+              <div className="flex items-center gap-1.5">
+                {selectedDate !== getTodayIso() && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(getTodayIso())}
+                    className="px-2 py-1 rounded-lg bg-neutral-100 dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-[11px] font-semibold text-[#1D0410] dark:text-[#C9A227]"
+                  >
+                    Today
+                  </button>
+                )}
+                <input
+                  type="date"
+                  aria-label="Schedule date"
+                  value={selectedDate}
+                  onChange={(e) => {
+                    if (e.target.value) setSelectedDate(e.target.value);
+                  }}
+                  className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#1A1A1A] text-[#1D0410] dark:text-white"
+                />
+              </div>
+            </div>
+          )}
+
           {loadingView ? (
             <HeadLoadingState label="Loading timetable..." />
           ) : viewError ? (
@@ -543,13 +617,19 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
               icon={CalendarDays}
               title={
                 mode === 'today'
-                  ? 'No timetable entries for today'
+                  ? `No timetable entries for ${selectedDate}`
                   : 'No timetable entries for this week'
               }
               subtitle="Use Editor to configure periods and schedules."
             />
           ) : (
             <div className="space-y-3">
+              {mode === 'today' && usingWeeklyFallback && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                  Daily rows not yet generated for {selectedDate} — showing weekly <span className="font-mono">period_timetable</span> schedule.
+                </div>
+              )}
+
               {mode === 'today' && (
                 <div className="grid grid-cols-4 gap-1.5 text-center">
                   <div className="p-2 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800">
@@ -730,22 +810,22 @@ export const HeadTimetablePanel: React.FC<HeadTimetablePanelProps> = ({
                             <option value="__revert__">Original / Revert</option>
                             <option value="__none__">Uncovered / None</option>
                             {(() => {
-                              const todayIso = getTodayIso();
+                              const activeDateIso = selectedDate || getTodayIso();
                               const activeTeachers = teachers
                                 .filter((t) => t.is_active !== false)
                                 .slice()
                                 .sort((a, b) => {
-                                  const aWorks = isWorkingDayOnDate(a.working_days, todayIso) ? 0 : 1;
-                                  const bWorks = isWorkingDayOnDate(b.working_days, todayIso) ? 0 : 1;
+                                  const aWorks = isWorkingDayOnDate(a.working_days, activeDateIso) ? 0 : 1;
+                                  const bWorks = isWorkingDayOnDate(b.working_days, activeDateIso) ? 0 : 1;
                                   return aWorks !== bWorks
                                     ? aWorks - bWorks
                                     : a.name.localeCompare(b.name);
                                 });
                               return activeTeachers.map((t) => {
-                                const worksToday = isWorkingDayOnDate(t.working_days, todayIso);
+                                const worksOnDate = isWorkingDayOnDate(t.working_days, activeDateIso);
                                 return (
                                   <option key={t.id} value={t.id}>
-                                    {worksToday ? t.name : `${t.name} (Off today)`}
+                                    {worksOnDate ? t.name : `${t.name} (Off on ${activeDateIso})`}
                                   </option>
                                 );
                               });

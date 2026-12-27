@@ -108,6 +108,12 @@ export async function joinTeacherApp(params: {
     const schoolName = row.school_name || 'School';
     const schoolTimezone = resolveSchoolTimezone(row.school_id, row.school_timezone);
 
+    const remembered = getRememberedTeacher();
+    const rememberedWorkingDays =
+      remembered?.teacherId === row.teacher_id
+        ? extractFormattedWorkingDays({ working_days: remembered.workingDays })
+        : undefined;
+
     const session: TeacherSession = {
       teacherId: row.teacher_id,
       teacherName: row.teacher_name || 'Teacher',
@@ -119,7 +125,7 @@ export async function joinTeacherApp(params: {
       classId: undefined,
       loginTime: new Date().toISOString(),
       pin,
-      workingDays: extractFormattedWorkingDays(row),
+      workingDays: extractFormattedWorkingDays(row) || rememberedWorkingDays,
     };
 
     saveSession(session);
@@ -185,6 +191,12 @@ export async function loginWithPin(phone: string, pin: string): Promise<{
     const schoolName = row.school_name || 'School';
     const schoolTimezone = resolveSchoolTimezone(row.school_id, row.school_timezone);
 
+    const remembered = getRememberedTeacher();
+    const rememberedWorkingDays =
+      remembered?.teacherId === row.teacher_id
+        ? extractFormattedWorkingDays({ working_days: remembered.workingDays })
+        : undefined;
+
     const session: TeacherSession = {
       teacherId: row.teacher_id,
       teacherName: row.teacher_name || 'Teacher',
@@ -196,7 +208,7 @@ export async function loginWithPin(phone: string, pin: string): Promise<{
       classId: undefined,
       loginTime: new Date().toISOString(),
       pin: cleanedPin,
-      workingDays: extractFormattedWorkingDays(row),
+      workingDays: extractFormattedWorkingDays(row) || rememberedWorkingDays,
     };
 
     saveSession(session);
@@ -336,6 +348,10 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
     const phone = remembered?.whatsappNumber || '';
 
     const serverWorkingDays = extractFormattedWorkingDays(row);
+    const rememberedWorkingDays =
+      remembered?.teacherId === row.out_teacher_id
+        ? extractFormattedWorkingDays({ working_days: remembered.workingDays })
+        : undefined;
     const serverHead =
       (row as any).out_is_head_teacher === true ||
       (row as any).is_head_teacher === true ||
@@ -356,7 +372,7 @@ export async function loginWithPinById(teacherId: string, pin: string): Promise<
       classId: serverClassId ?? remembered?.classId,
       loginTime: new Date().toISOString(),
       pin: cleanedPin,
-      workingDays: serverWorkingDays,
+      workingDays: serverWorkingDays || rememberedWorkingDays,
     };
 
     saveSession(session);
@@ -377,8 +393,28 @@ export interface FreshTeacherProfile {
   schoolName?: string;
   schoolTimezone?: string;
   workingDays?: string;
+  hasWorkingDaysField?: boolean;
   isHeadTeacher?: boolean;
   classId?: string;
+}
+
+function hasExplicitWorkingDaysKey(source: unknown): boolean {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return false;
+  const obj = source as Record<string, unknown>;
+  const keys = [
+    'out_working_days',
+    'working_days',
+    'out_work_days',
+    'work_days',
+    'out_workingDays',
+    'workingDays',
+    'out_teacher_working_days',
+    'teacher_working_days',
+    'working_day_list',
+    'days',
+    'out_days',
+  ];
+  return keys.some((k) => k in obj);
 }
 
 function getStoredMatchingHeadSession(schoolId?: string): {
@@ -505,6 +541,32 @@ export async function fetchFreshTeacherProfile(
       let workingDays =
         extractFormattedWorkingDays(row) ||
         extractFormattedWorkingDays(schoolData?.settings);
+      let hasWorkingDaysField =
+        hasExplicitWorkingDaysKey(row) || hasExplicitWorkingDaysKey(schoolData?.settings);
+
+      // get_my_half_leave includes out_working_days/working_days even when verify_teacher_pin omits it
+      if (!workingDays && phone && pin) {
+        try {
+          const hlRes = await gatewayRpc('get_my_half_leave', {
+            p_phone: phone,
+            p_pin: pin,
+          });
+          if (!hlRes.error && hlRes.data) {
+            const hlRow = Array.isArray(hlRes.data) ? hlRes.data[0] : hlRes.data;
+            if (hlRow && typeof hlRow === 'object') {
+              if (hasExplicitWorkingDaysKey(hlRow)) {
+                hasWorkingDaysField = true;
+              }
+              const hlDays = extractFormattedWorkingDays(hlRow);
+              if (hlDays) {
+                workingDays = hlDays;
+              }
+            }
+          }
+        } catch {
+          // Best-effort only
+        }
+      }
 
       const isTruthy = (v: unknown) => v === true || v === 'true' || v === 1 || v === '1';
       let isHeadTeacher: boolean | undefined =
@@ -570,6 +632,9 @@ export async function fetchFreshTeacherProfile(
                 (t) => t && String(t.id ?? t.teacher_id ?? '').trim() === teacherId
               );
               if (match) {
+                if (hasExplicitWorkingDaysKey(match)) {
+                  hasWorkingDaysField = true;
+                }
                 if (!workingDays) {
                   workingDays = extractFormattedWorkingDays(match);
                 }
@@ -629,6 +694,7 @@ export async function fetchFreshTeacherProfile(
         ...(schoolName ? { schoolName } : {}),
         ...(schoolTimezone ? { schoolTimezone } : {}),
         ...(workingDays ? { workingDays } : {}),
+        ...(hasWorkingDaysField ? { hasWorkingDaysField: true } : {}),
         ...(isHeadTeacher !== undefined ? { isHeadTeacher } : {}),
         ...(classId ? { classId } : {}),
       };

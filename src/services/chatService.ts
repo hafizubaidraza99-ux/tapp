@@ -1182,6 +1182,44 @@ export async function sendChatMessage(
 export interface GetChatContactsOptions {
   allowedClassIds?: string[];
   allowedClassNames?: string[];
+  allowedHeadTeacherIds?: string[];
+  schoolId?: string;
+}
+
+function getStoredHeadSessionForSchool(schoolId?: string): HeadChatAuth & { headId: string } | null {
+  if (!schoolId) return null;
+  try {
+    const rawHead = localStorage.getItem('head_app_session');
+    if (rawHead) {
+      const parsed = JSON.parse(rawHead);
+      if (parsed?.accessToken && parsed?.headId && parsed?.schoolId === schoolId) {
+        return {
+          headId: String(parsed.headId),
+          schoolId: String(parsed.schoolId),
+          accessToken: String(parsed.accessToken),
+        };
+      }
+    }
+    const rawAccounts = localStorage.getItem('amelina_saved_accounts');
+    if (rawAccounts) {
+      const list = JSON.parse(rawAccounts);
+      if (Array.isArray(list)) {
+        for (const acc of list) {
+          const hs = acc?.headSession;
+          if (acc?.role === 'head' && hs?.accessToken && hs?.headId && hs?.schoolId === schoolId) {
+            return {
+              headId: String(hs.headId),
+              schoolId: String(hs.schoolId),
+              accessToken: String(hs.accessToken),
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore local storage errors
+  }
+  return null;
 }
 
 function isTruthyContactFlag(v: unknown): boolean {
@@ -1381,7 +1419,11 @@ export async function getChatContacts(
 
     const collectedRaw: any[] = [];
     const seenRawRefs = new Set<any>();
-    const knownHeadTeacherIds = new Set<string>();
+    const knownHeadTeacherIds = new Set<string>(
+      (options?.allowedHeadTeacherIds || [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    );
     const pushItem = (
       item: any,
       inferredRole?: string,
@@ -1592,10 +1634,36 @@ export async function getChatContacts(
         roleHintHeadTeacher ||
         isTruthyContactFlag(item.is_head_teacher) ||
         isTruthyContactFlag(item.out_is_head_teacher) ||
+        isTruthyContactFlag(item.is_class_head_teacher) ||
+        isTruthyContactFlag(item.out_is_class_head_teacher) ||
         isTruthyContactFlag(item.is_class_head) ||
         isTruthyContactFlag(item.head_teacher) ||
+        (item.teacher &&
+          typeof item.teacher === 'object' &&
+          (isTruthyContactFlag(item.teacher.is_head_teacher) ||
+            isTruthyContactFlag(item.teacher.is_class_head) ||
+            isTruthyContactFlag(item.teacher.is_head))) ||
+        (Array.isArray(item.classes) &&
+          item.classes.some(
+            (c: any) =>
+              c &&
+              typeof c === 'object' &&
+              (isTruthyContactFlag(c.is_head_teacher) ||
+                isTruthyContactFlag(c.is_class_head) ||
+                isTruthyContactFlag(c.is_head))
+          )) ||
+        (Array.isArray(item.class_teachers) &&
+          item.class_teachers.some(
+            (c: any) =>
+              c &&
+              typeof c === 'object' &&
+              (isTruthyContactFlag(c.is_head_teacher) ||
+                isTruthyContactFlag(c.is_class_head) ||
+                isTruthyContactFlag(c.is_head))
+          )) ||
         designationLower.includes('head teacher') ||
         designationLower.includes('class head') ||
+        designationLower.includes('head of class') ||
         subtitleLower.includes('head teacher') ||
         (isTruthyContactFlag(item.is_head) && (hasTeacherId || itemRole === 'teacher'));
 
@@ -1642,10 +1710,35 @@ export async function getChatContacts(
       ).trim();
       if (!id || !name) return;
 
+      const nestedHeadId =
+        item.head_teacher_id ??
+        item.out_head_teacher_id ??
+        item.class_head_id ??
+        (item.class && typeof item.class === 'object' ? item.class.head_teacher_id : undefined);
+
+      const arrayHeadMatch =
+        (Array.isArray(item.classes) &&
+          item.classes.some(
+            (c: any) =>
+              c &&
+              typeof c === 'object' &&
+              c.head_teacher_id &&
+              String(c.head_teacher_id).trim() === id
+          )) ||
+        (Array.isArray(item.class_teachers) &&
+          item.class_teachers.some(
+            (c: any) =>
+              c &&
+              typeof c === 'object' &&
+              c.head_teacher_id &&
+              String(c.head_teacher_id).trim() === id
+          ));
+
       const isHeadOfKnownClass =
         itemRole === 'teacher' &&
         (knownHeadTeacherIds.has(id) ||
-          (item.head_teacher_id && String(item.head_teacher_id).trim() === id) ||
+          (nestedHeadId && String(nestedHeadId).trim() === id) ||
+          Boolean(arrayHeadMatch) ||
           (hasAllowedClassFilter &&
             item.head_class_id &&
             allowedClassIdSet.has(String(item.head_class_id).trim().toLowerCase())));
@@ -1712,6 +1805,50 @@ export async function getChatContacts(
       }
     });
 
+    // If parent contact rows omitted is_head_teacher / head_teacher_id and a same-school Head session exists on device,
+    // enrich head_teacher_id from head_get_classes so the class Head Teacher still gets labeled properly.
+    if (
+      role === 'parent' &&
+      options?.schoolId &&
+      !Array.from(mergedMap.values()).some((e) => e.itemRole === 'teacher' && e.isHeadTeacher)
+    ) {
+      const localHead = getStoredHeadSessionForSchool(options.schoolId);
+      if (localHead) {
+        try {
+          const classesRes = await gatewayAction<any>('head_get_classes', {
+            school_id: localHead.schoolId,
+            head_id: localHead.headId,
+            access_token: localHead.accessToken,
+          });
+          const rawData = classesRes?.data;
+          const classList: any[] = Array.isArray(rawData)
+            ? rawData
+            : Array.isArray(rawData?.classes)
+              ? rawData.classes
+              : Array.isArray(rawData?.items)
+                ? rawData.items
+                : [];
+          classList.forEach((cls: any) => {
+            if (!cls || typeof cls !== 'object' || !cls.head_teacher_id) return;
+            const clsId = String(cls.id ?? cls.class_id ?? '').trim().toLowerCase();
+            const clsName = String(cls.name ?? cls.class_name ?? '').trim().toLowerCase();
+            const matches =
+              !hasAllowedClassFilter ||
+              (clsId && allowedClassIdSet.has(clsId)) ||
+              (clsName && allowedClassNameSet.has(clsName));
+            if (!matches) return;
+            const headTid = String(cls.head_teacher_id).trim();
+            const matchedEntry = mergedMap.get(`teacher:${headTid}`);
+            if (matchedEntry) {
+              matchedEntry.isHeadTeacher = true;
+            }
+          });
+        } catch {
+          // Best-effort only
+        }
+      }
+    }
+
     const anyTeacherHasClassInfo =
       role === 'parent' &&
       Array.from(mergedMap.values()).some((e) => e.itemRole === 'teacher' && e.hasAnyClassInfo);
@@ -1727,17 +1864,6 @@ export async function getChatContacts(
         return;
       }
 
-      const roleLabel =
-        entry.itemRole === 'head'
-          ? 'Principal'
-          : entry.itemRole === 'teacher'
-            ? entry.isHeadTeacher
-              ? 'Head Teacher'
-              : 'Teacher'
-            : entry.itemRole === 'parent'
-              ? 'Parent'
-              : '';
-
       const classesToShow =
         hasAllowedClassFilter && entry.matchedClassNames.size > 0
           ? Array.from(entry.matchedClassNames)
@@ -1748,16 +1874,25 @@ export async function getChatContacts(
           : Array.from(entry.subjectNames);
 
       const subtitleParts = [
-        roleLabel,
         ...classesToShow,
         ...subjectsToShow,
         ...Array.from(entry.extraLabels),
-      ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+      ].filter((v, idx, arr) => {
+        if (!v || arr.indexOf(v) !== idx) return false;
+        const lower = v.trim().toLowerCase();
+        return (
+          lower !== 'teacher' &&
+          lower !== 'head teacher' &&
+          lower !== 'principal' &&
+          lower !== 'parent'
+        );
+      });
 
       contacts.push({
         id: entry.id,
         name: entry.name,
         ...(entry.itemRole ? { role: entry.itemRole } : {}),
+        ...(entry.isHeadTeacher ? { isHeadTeacher: true } : {}),
         ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
       });
     });
@@ -1766,7 +1901,11 @@ export async function getChatContacts(
     if (role === 'parent') {
       contacts.sort((a, b) => {
         const rank = (c: ChatContactItem) =>
-          c.role === 'head' ? 0 : (c.subtitle || '').includes('Head Teacher') ? 1 : 2;
+          c.role === 'head'
+            ? 0
+            : c.isHeadTeacher || (c.subtitle || '').toLowerCase().includes('head teacher')
+              ? 1
+              : 2;
         const diff = rank(a) - rank(b);
         return diff !== 0 ? diff : a.name.localeCompare(b.name);
       });

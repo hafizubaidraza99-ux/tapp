@@ -533,11 +533,23 @@ export async function getMyChildren(
         schoolName = rowSchoolName;
       }
 
+      const rawHeadId =
+        row.out_head_teacher_id ??
+        row.head_teacher_id ??
+        row.out_class_head_id ??
+        row.class_head_id ??
+        row.class_head_teacher_id ??
+        row.class?.head_teacher_id;
+      const headTeacherId = rawHeadId ? String(rawHeadId).trim() : undefined;
+      const inlineRemark = extractReportRemark(row);
+
       children.push({
         student_id: studentId,
         student_name: String(row.out_student_name ?? row.student_name ?? row.name ?? 'Student'),
         class_id: row.out_class_id ?? row.class_id ? String(row.out_class_id ?? row.class_id) : undefined,
         class_name: String(row.out_class_name ?? row.class_name ?? ''),
+        ...(headTeacherId ? { head_teacher_id: headTeacherId } : {}),
+        ...(inlineRemark ? { remark: inlineRemark } : {}),
         roll_no: row.out_roll_no ?? row.roll_no ?? null,
         ...(rowSchoolId ? { school_id: rowSchoolId } : {}),
         ...(rowSchoolName && !isGenericSchoolName(rowSchoolName)
@@ -1008,7 +1020,72 @@ function normalizeMonthlyFeeStatus(raw: unknown): ParentMonthlyReportFeeStatus {
   return null;
 }
 
-function extractReportRemark(item: Record<string, any>): string | null {
+function extractRemarkString(val: unknown, targetMonth?: string, depth = 0): string | null {
+  if (val === null || val === undefined || depth > 3) return null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return extractRemarkString(parsed, targetMonth, depth + 1);
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  if (Array.isArray(val)) {
+    const matching = targetMonth
+      ? val.find(
+          (entry) =>
+            entry &&
+            typeof entry === 'object' &&
+            normalizeMonthKey(
+              (entry as Record<string, any>).month ?? (entry as Record<string, any>).out_month
+            ) === targetMonth
+        )
+      : undefined;
+    const ordered = matching ? [matching, ...val] : val;
+    for (const entry of ordered) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry) && targetMonth) {
+        const em = normalizeMonthKey(
+          (entry as Record<string, any>).month ?? (entry as Record<string, any>).out_month
+        );
+        if (em && em !== targetMonth) continue;
+      }
+      const found = extractRemarkString(entry, targetMonth, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    for (const k of [
+      'remark',
+      'teacher_remark',
+      'monthly_remark',
+      'head_remark',
+      'student_remark',
+      'out_remark',
+      'text',
+      'comment',
+      'note',
+      'note_text',
+      'teacher_note',
+      'body',
+      'message',
+      'description',
+      'feedback',
+    ]) {
+      const found = extractRemarkString(obj[k], targetMonth, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function extractReportRemark(item: Record<string, any>, targetMonth?: string): string | null {
   const candidates = [
     item.remark,
     item.teacher_remark,
@@ -1022,23 +1099,148 @@ function extractReportRemark(item: Record<string, any>): string | null {
     item.out_student_remark,
     item.teacher_remarks,
     item.monthly_remarks,
+    item.student_remarks,
     item.remarks,
     item.note,
+    item.note_text,
+    item.teacher_note,
+    item.out_note,
     item.comment,
+    item.out_comment,
     item.feedback,
+    item.text,
+    item.body,
+    item.message,
+    item.description,
   ];
   for (const val of candidates) {
-    if (typeof val === 'string' && val.trim().length > 0) {
-      return val.trim();
-    }
-    if (val && typeof val === 'object' && !Array.isArray(val)) {
-      const nested = (val as Record<string, any>).remark ?? (val as Record<string, any>).text;
-      if (typeof nested === 'string' && nested.trim().length > 0) {
-        return nested.trim();
+    const extracted = extractRemarkString(val, targetMonth);
+    if (extracted) return extracted;
+  }
+  return null;
+}
+
+function buildTopLevelRemarksMap(
+  containers: Array<Record<string, any> | null | undefined>,
+  targetMonth?: string
+): Map<string, string> {
+  const map = new Map<string, string>();
+  const recordRemark = (studentId: string, text: string | null) => {
+    const sid = String(studentId || '').trim();
+    if (!sid || !text || map.has(sid)) return;
+    map.set(sid, text);
+  };
+
+  for (const container of containers) {
+    if (!container || typeof container !== 'object') continue;
+    for (const key of ['student_remarks', 'remarks', 'monthly_remarks', 'teacher_remarks']) {
+      const block = container[key];
+      if (!block) continue;
+      if (Array.isArray(block)) {
+        for (const r of block) {
+          if (!r || typeof r !== 'object') continue;
+          const rowMonth = normalizeMonthKey(r.month ?? r.out_month);
+          if (targetMonth && rowMonth && rowMonth !== targetMonth) continue;
+          const sid = String(r.student_id ?? r.out_student_id ?? r.id ?? '').trim();
+          const text = extractReportRemark(r, targetMonth);
+          if (sid && text) recordRemark(sid, text);
+        }
+      } else if (typeof block === 'object') {
+        Object.entries(block as Record<string, any>).forEach(([sid, val]) => {
+          const text = extractRemarkString(val, targetMonth);
+          if (text) recordRemark(sid, text);
+        });
       }
     }
   }
-  return null;
+  return map;
+}
+
+function parseMonthlyReportPayload(
+  data: unknown,
+  fallbackMonth: string
+): { month: string; children: ParentMonthlyReportChild[]; parseError?: string } {
+  const topRow = extractFirstRow(data);
+  if (topRow && (topRow.ok === false || topRow.success === false)) {
+    const msg = extractParentRpcError(topRow, 'get_parent_monthly_report');
+    return {
+      month: fallbackMonth,
+      children: [],
+      parseError: msg
+        ? msg.includes('get_parent_monthly_report')
+          ? msg
+          : `${msg} (get_parent_monthly_report)`
+        : 'Could not load monthly report (get_parent_monthly_report).',
+    };
+  }
+
+  const payloadRow =
+    topRow?.report && typeof topRow.report === 'object' && !Array.isArray(topRow.report)
+      ? (topRow.report as Record<string, any>)
+      : topRow?.monthly_report &&
+          typeof topRow.monthly_report === 'object' &&
+          !Array.isArray(topRow.monthly_report)
+        ? (topRow.monthly_report as Record<string, any>)
+        : topRow?.data && typeof topRow.data === 'object' && !Array.isArray(topRow.data)
+          ? (topRow.data as Record<string, any>)
+          : topRow;
+
+  const rawChildren = Array.isArray(payloadRow?.children)
+    ? payloadRow!.children
+    : Array.isArray(payloadRow?.students)
+      ? payloadRow!.students
+      : Array.isArray(payloadRow?.reports)
+        ? payloadRow!.reports
+        : Array.isArray(payloadRow?.items)
+          ? payloadRow!.items
+          : Array.isArray(data) && (topRow?.student_id || topRow?.out_student_id)
+            ? data
+            : null;
+
+  if (!rawChildren) {
+    return { month: fallbackMonth, children: [] };
+  }
+
+  const rawMonth =
+    normalizeMonthKey(payloadRow?.month ?? payloadRow?.out_month ?? topRow?.month) || '';
+  const targetMonthForRemarks = fallbackMonth || rawMonth;
+  const topRemarksMap = buildTopLevelRemarksMap([payloadRow, topRow], targetMonthForRemarks);
+  const children: ParentMonthlyReportChild[] = [];
+
+  rawChildren.forEach((item: any) => {
+    if (!item || typeof item !== 'object') return;
+    const studentId = String(item.student_id ?? item.out_student_id ?? '').trim();
+    if (!studentId) return;
+
+    const presentDays = Number(item.present_days ?? item.out_present_days ?? 0);
+    const absentDays = Number(item.absent_days ?? item.out_absent_days ?? 0);
+    const lateDays = Number(item.late_days ?? item.out_late_days ?? 0);
+    const itemMonth =
+      normalizeMonthKey(item.month ?? item.out_month ?? rawMonth) || rawMonth;
+
+    const extractedRemark =
+      extractReportRemark(item, itemMonth || targetMonthForRemarks) ||
+      topRemarksMap.get(studentId) ||
+      null;
+
+    children.push({
+      student_id: studentId,
+      student_name: String(item.student_name ?? item.out_student_name ?? 'Student').trim() || 'Student',
+      class_name: String(item.class_name ?? item.out_class_name ?? '').trim(),
+      month: itemMonth,
+      present_days: Number.isNaN(presentDays) ? 0 : presentDays,
+      absent_days: Number.isNaN(absentDays) ? 0 : absentDays,
+      late_days: Number.isNaN(lateDays) ? 0 : lateDays,
+      fee_status: normalizeMonthlyFeeStatus(item.fee_status ?? item.out_fee_status),
+      fee_amount: item.fee_amount === '' || item.fee_amount === undefined ? null : item.fee_amount,
+      remark: extractedRemark,
+    });
+  });
+
+  return {
+    month: rawMonth || children[0]?.month || fallbackMonth,
+    children,
+  };
 }
 
 function extractParentRpcError(source: unknown, rpcName?: string): string {
@@ -1084,136 +1286,115 @@ export async function getParentMonthlyReport(
     `${parentScope(parentId)}:monthly_report:${cleanMonth || 'default'}`,
     async () => {
       try {
-    let { data, error } = cleanMonth
-      ? await gatewayRpc('get_parent_monthly_report', {
-          p_parent_id: parentId,
-          p_pin: pin,
-          p_month: cleanMonth,
-        })
-      : await gatewayRpc('get_parent_monthly_report', {
-          p_parent_id: parentId,
-          p_pin: pin,
-        });
+        let { data, error } = cleanMonth
+          ? await gatewayRpc('get_parent_monthly_report', {
+              p_parent_id: parentId,
+              p_pin: pin,
+              p_month: cleanMonth,
+            })
+          : await gatewayRpc('get_parent_monthly_report', {
+              p_parent_id: parentId,
+              p_pin: pin,
+            });
 
-    if (cleanMonth && error) {
-      const errText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
-      if (errText.includes('date') || errText.includes('invalid input syntax')) {
-        const retryDate = await gatewayRpc('get_parent_monthly_report', {
-          p_parent_id: parentId,
-          p_pin: pin,
-          p_month: `${cleanMonth}-01`,
-        });
-        data = retryDate.data;
-        error = retryDate.error;
-      }
-      if (error) {
-        const retryErrText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
-        if (
-          retryErrText.includes('pgrst202') ||
-          retryErrText.includes('could not find the function') ||
-          retryErrText.includes('parameter')
-        ) {
-          const retry = await gatewayRpc('get_parent_monthly_report', {
-            p_parent_id: parentId,
-            p_pin: pin,
-          });
-          data = retry.data;
-          error = retry.error;
+        if (cleanMonth && error) {
+          const errText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
+          if (errText.includes('date') || errText.includes('invalid input syntax')) {
+            const retryDate = await gatewayRpc('get_parent_monthly_report', {
+              p_parent_id: parentId,
+              p_pin: pin,
+              p_month: `${cleanMonth}-01`,
+            });
+            data = retryDate.data;
+            error = retryDate.error;
+          }
+          if (error) {
+            const retryErrText = `${error.code || ''} ${error.message || ''}`.toLowerCase();
+            if (
+              retryErrText.includes('pgrst202') ||
+              retryErrText.includes('could not find the function') ||
+              retryErrText.includes('parameter')
+            ) {
+              const retry = await gatewayRpc('get_parent_monthly_report', {
+                p_parent_id: parentId,
+                p_pin: pin,
+              });
+              data = retry.data;
+              error = retry.error;
+            }
+          }
         }
-      }
-    }
 
-    if (error) {
-      console.warn('Could not load parent monthly report:', error);
-      const msg = extractParentRpcError(error, 'get_parent_monthly_report');
-      return {
-        month: cleanMonth || '',
-        children: [],
-        error: isConnectionError(error)
-          ? CONNECTION_ERROR_MESSAGE
-          : msg
-            ? msg.includes('get_parent_monthly_report')
-              ? msg
-              : `${msg} (get_parent_monthly_report)`
-            : 'Could not load monthly report (get_parent_monthly_report). Please try again.',
-      };
-    }
+        if (error) {
+          console.warn('Could not load parent monthly report:', error);
+          const msg = extractParentRpcError(error, 'get_parent_monthly_report');
+          return {
+            month: cleanMonth || '',
+            children: [],
+            error: isConnectionError(error)
+              ? CONNECTION_ERROR_MESSAGE
+              : msg
+                ? msg.includes('get_parent_monthly_report')
+                  ? msg
+                  : `${msg} (get_parent_monthly_report)`
+                : 'Could not load monthly report (get_parent_monthly_report). Please try again.',
+          };
+        }
 
-    const topRow = extractFirstRow(data);
-    if (topRow && (topRow.ok === false || topRow.success === false)) {
-      const msg = extractParentRpcError(topRow, 'get_parent_monthly_report');
-      return {
-        month: cleanMonth || '',
-        children: [],
-        error: msg
-          ? msg.includes('get_parent_monthly_report')
-            ? msg
-            : `${msg} (get_parent_monthly_report)`
-          : 'Could not load monthly report (get_parent_monthly_report).',
-      };
-    }
+        const primary = parseMonthlyReportPayload(data, cleanMonth || '');
+        if (primary.parseError) {
+          return {
+            month: primary.month,
+            children: [],
+            error: primary.parseError,
+          };
+        }
 
-    const payloadRow =
-      topRow?.report && typeof topRow.report === 'object' && !Array.isArray(topRow.report)
-        ? (topRow.report as Record<string, any>)
-        : topRow?.monthly_report &&
-            typeof topRow.monthly_report === 'object' &&
-            !Array.isArray(topRow.monthly_report)
-          ? (topRow.monthly_report as Record<string, any>)
-          : topRow?.data && typeof topRow.data === 'object' && !Array.isArray(topRow.data)
-            ? (topRow.data as Record<string, any>)
-            : topRow;
+        let mergedChildren = primary.children;
+        let resolvedMonth = primary.month;
 
-    const rawChildren = Array.isArray(payloadRow?.children)
-      ? payloadRow!.children
-      : Array.isArray(payloadRow?.students)
-        ? payloadRow!.students
-        : Array.isArray(payloadRow?.reports)
-          ? payloadRow!.reports
-          : Array.isArray(payloadRow?.items)
-            ? payloadRow!.items
-            : Array.isArray(data) &&
-                (topRow?.student_id || topRow?.out_student_id)
-              ? data
-              : null;
+        // If any child remark is missing when p_month was supplied as YYYY-MM, try alternate p_month shapes
+        const missingRemark =
+          mergedChildren.length === 0 || mergedChildren.some((c) => !c.remark);
+        if (cleanMonth && missingRemark) {
+          const variantArgsList = [
+            { p_parent_id: parentId, p_pin: pin, p_month: `${cleanMonth}-01` },
+            { p_parent_id: parentId, p_pin: pin },
+          ];
+          const settledVariants = await Promise.allSettled(
+            variantArgsList.map((args) => gatewayRpc('get_parent_monthly_report', args))
+          );
 
-    if (!rawChildren) {
-      return { month: cleanMonth || '', children: [] };
-    }
+          for (const settled of settledVariants) {
+            if (settled.status !== 'fulfilled') continue;
+            const res = settled.value;
+            if (res.error || !res.data) continue;
+            const alt = parseMonthlyReportPayload(res.data, cleanMonth);
+            if (alt.parseError || alt.children.length === 0) continue;
 
-    const rawMonth =
-      normalizeMonthKey(payloadRow?.month ?? payloadRow?.out_month ?? topRow?.month) || '';
-    const children: ParentMonthlyReportChild[] = [];
+            if (mergedChildren.length === 0 && (!alt.month || alt.month === cleanMonth)) {
+              mergedChildren = alt.children;
+              if (!resolvedMonth) resolvedMonth = alt.month;
+              continue;
+            }
 
-    rawChildren.forEach((item: any) => {
-      if (!item || typeof item !== 'object') return;
-      const studentId = String(item.student_id ?? item.out_student_id ?? '').trim();
-      if (!studentId) return;
+            mergedChildren = mergedChildren.map((child) => {
+              if (child.remark) return child;
+              const match = alt.children.find(
+                (ac) =>
+                  ac.student_id === child.student_id &&
+                  Boolean(ac.remark) &&
+                  (!ac.month || ac.month === cleanMonth)
+              );
+              return match ? { ...child, remark: match.remark } : child;
+            });
+          }
+        }
 
-      const presentDays = Number(item.present_days ?? item.out_present_days ?? 0);
-      const absentDays = Number(item.absent_days ?? item.out_absent_days ?? 0);
-      const lateDays = Number(item.late_days ?? item.out_late_days ?? 0);
-      const itemMonth =
-        normalizeMonthKey(item.month ?? item.out_month ?? rawMonth) || rawMonth;
-
-      children.push({
-        student_id: studentId,
-        student_name: String(item.student_name ?? item.out_student_name ?? 'Student').trim() || 'Student',
-        class_name: String(item.class_name ?? item.out_class_name ?? '').trim(),
-        month: itemMonth,
-        present_days: Number.isNaN(presentDays) ? 0 : presentDays,
-        absent_days: Number.isNaN(absentDays) ? 0 : absentDays,
-        late_days: Number.isNaN(lateDays) ? 0 : lateDays,
-        fee_status: normalizeMonthlyFeeStatus(item.fee_status ?? item.out_fee_status),
-        fee_amount: item.fee_amount === '' || item.fee_amount === undefined ? null : item.fee_amount,
-        remark: extractReportRemark(item),
-      });
-    });
-
-    return {
-      month: rawMonth || children[0]?.month || '',
-      children,
-    };
+        return {
+          month: resolvedMonth || mergedChildren[0]?.month || '',
+          children: mergedChildren,
+        };
       } catch (err: any) {
         console.warn('Error loading parent monthly report:', err);
         const msg = extractParentRpcError(err, 'get_parent_monthly_report');

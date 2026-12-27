@@ -42,7 +42,11 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
   const [defaultPeriods, setDefaultPeriods] = useState<DefaultPeriodItem[]>([]);
   const [arrangements, setArrangements] = useState<ArrangementPeriodItem[]>([]);
   const [classPeriods, setClassPeriods] = useState<ClassTimetableDetailItem[]>([]);
+  const [hasClassAnyRows, setHasClassAnyRows] = useState<boolean>(false);
   const [classArrangements, setClassArrangements] = useState<ClassArrangementItem[]>([]);
+  const [classScheduledFallback, setClassScheduledFallback] = useState<ClassTimetableDetailItem[]>([]);
+  const [myScheduledFallback, setMyScheduledFallback] = useState<DefaultPeriodItem[]>([]);
+  const [myFallbackNonWorking, setMyFallbackNonWorking] = useState<boolean>(false);
   const [paperDuties, setPaperDuties] = useState<PaperDutyItem[]>([]);
   const [className, setClassName] = useState<string>('');
   const [dayName, setDayName] = useState<string>('');
@@ -79,6 +83,8 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
       const reqId = ++arrangementsReqIdRef.current;
       setArrangementsLoading(true);
       setArrangementsError(null);
+      setMyScheduledFallback([]);
+      setMyFallbackNonWorking(false);
       try {
         const arrangeData = await getTeacherArrangementsByDate({
           schoolId: session.schoolId,
@@ -92,6 +98,20 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
           setArrangements([]);
         } else {
           setArrangements(arrangeData.arrangements);
+          if (arrangeData.arrangements.length === 0) {
+            const defFallback = await getTeacherDefaultTimetable({
+              schoolId: session.schoolId,
+              teacherId: session.teacherId,
+              timezone: session.schoolTimezone,
+              workingDays: session.workingDays,
+              date: targetDate,
+            }).catch(() => null);
+            if (reqId !== arrangementsReqIdRef.current) return;
+            if (defFallback && !defFallback.error) {
+              setMyScheduledFallback(defFallback.periods);
+              setMyFallbackNonWorking(Boolean(defFallback.isNonWorkingDay));
+            }
+          }
         }
       } catch {
         if (reqId !== arrangementsReqIdRef.current) return;
@@ -103,7 +123,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
         }
       }
     },
-    [session.schoolId, session.teacherId, session.schoolTimezone]
+    [session.schoolId, session.teacherId, session.schoolTimezone, session.workingDays]
   );
 
   const handleArrangementDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -113,29 +133,67 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
     loadArrangementsForDate(nextDate);
   };
 
-  const loadClassArrangementsForDate = useCallback(async (targetDate: string) => {
-    const reqId = ++classArrangementsReqIdRef.current;
-    setClassArrangementsLoading(true);
-    setClassArrangementsError(null);
-    try {
-      const classArrangeData = await getClassArrangementsByDate(targetDate);
-      if (reqId !== classArrangementsReqIdRef.current) return;
-      if (classArrangeData.error) {
-        setClassArrangementsError(classArrangeData.error);
+  const loadClassArrangementsForDate = useCallback(
+    async (targetDate: string) => {
+      const reqId = ++classArrangementsReqIdRef.current;
+      setClassArrangementsLoading(true);
+      setClassArrangementsError(null);
+      setClassScheduledFallback([]);
+      try {
+        const classArrangeData = await getClassArrangementsByDate(targetDate);
+        if (reqId !== classArrangementsReqIdRef.current) return;
+        if (classArrangeData.error) {
+          setClassArrangementsError(classArrangeData.error);
+          setClassArrangements([]);
+        } else {
+          setClassArrangements(classArrangeData.arrangements);
+          if (classArrangeData.arrangements.length === 0) {
+            const [clsFallback, defFallback] = await Promise.all([
+              getTeacherClassTimetable({
+                schoolId: session.schoolId,
+                teacherId: session.teacherId,
+                timezone: session.schoolTimezone,
+                date: targetDate,
+              }).catch(() => null),
+              getTeacherDefaultTimetable({
+                schoolId: session.schoolId,
+                teacherId: session.teacherId,
+                timezone: session.schoolTimezone,
+                workingDays: session.workingDays,
+                date: targetDate,
+              }).catch(() => null),
+            ]);
+            if (reqId !== classArrangementsReqIdRef.current) return;
+            if (clsFallback?.periods && clsFallback.periods.length > 0) {
+              setClassScheduledFallback(clsFallback.periods);
+              if (clsFallback.className) setClassName(clsFallback.className);
+            } else if (defFallback && !defFallback.error && defFallback.periods.length > 0) {
+              setClassScheduledFallback(
+                defFallback.periods.map((dp) => ({
+                  id: `def-${dp.id}`,
+                  periodNumber: dp.periodNumber,
+                  startTime: dp.startTime,
+                  endTime: dp.endTime,
+                  subjectName: dp.subjectName,
+                  teacherName: session.teacherName || 'Assigned Teacher',
+                  className: dp.className,
+                }))
+              );
+            }
+          }
+        }
+      } catch {
+        if (reqId !== classArrangementsReqIdRef.current) return;
+        setClassArrangementsError('Could not load class arrangements. Please try again.');
         setClassArrangements([]);
-      } else {
-        setClassArrangements(classArrangeData.arrangements);
+      } finally {
+        if (reqId === classArrangementsReqIdRef.current) {
+          setClassArrangementsLoading(false);
+        }
       }
-    } catch {
-      if (reqId !== classArrangementsReqIdRef.current) return;
-      setClassArrangementsError('Could not load class arrangements. Please try again.');
-      setClassArrangements([]);
-    } finally {
-      if (reqId === classArrangementsReqIdRef.current) {
-        setClassArrangementsLoading(false);
-      }
-    }
-  }, []);
+    },
+    [session.schoolId, session.teacherId, session.schoolTimezone, session.workingDays, session.teacherName]
+  );
 
   const handleClassArrangementDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextDate = e.target.value || getTodayDateString(session.schoolTimezone);
@@ -180,12 +238,23 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
     setError(null);
     setArrangementsError(null);
     setClassArrangementsError(null);
+    setMyScheduledFallback([]);
+    setClassScheduledFallback([]);
     const reqId = ++arrangementsReqIdRef.current;
     const classReqId = ++classArrangementsReqIdRef.current;
     const targetDate = arrangementDateRef.current || getTodayDateString(session.schoolTimezone);
     const targetClassDate = classArrangementDateRef.current || getTodayDateString(session.schoolTimezone);
     try {
-      const [defaultData, arrangeData, classData, classArrangeData, paperDutyData] = await Promise.all([
+      const [
+        defaultData,
+        arrangeData,
+        arrangeDefFallback,
+        classData,
+        classArrangeData,
+        classFallbackData,
+        classArrangeDefFallback,
+        paperDutyData,
+      ] = await Promise.all([
         getTeacherDefaultTimetable({
           schoolId: session.schoolId,
           teacherId: session.teacherId,
@@ -198,12 +267,32 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
           timezone: session.schoolTimezone,
           date: targetDate,
         }),
+        getTeacherDefaultTimetable({
+          schoolId: session.schoolId,
+          teacherId: session.teacherId,
+          timezone: session.schoolTimezone,
+          workingDays: session.workingDays,
+          date: targetDate,
+        }),
         getTeacherClassTimetable({
           schoolId: session.schoolId,
           teacherId: session.teacherId,
           timezone: session.schoolTimezone,
         }),
         getClassArrangementsByDate(targetClassDate),
+        getTeacherClassTimetable({
+          schoolId: session.schoolId,
+          teacherId: session.teacherId,
+          timezone: session.schoolTimezone,
+          date: targetClassDate,
+        }),
+        getTeacherDefaultTimetable({
+          schoolId: session.schoolId,
+          teacherId: session.teacherId,
+          timezone: session.schoolTimezone,
+          workingDays: session.workingDays,
+          date: targetClassDate,
+        }),
         getTeacherPaperDuty(),
       ]);
 
@@ -222,14 +311,22 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
           setArrangements([]);
         } else {
           setArrangements(arrangeData.arrangements);
+          if (arrangeData.arrangements.length === 0 && !arrangeDefFallback.error) {
+            setMyScheduledFallback(arrangeDefFallback.periods);
+            setMyFallbackNonWorking(Boolean(arrangeDefFallback.isNonWorkingDay));
+          }
         }
       }
 
+      setHasClassAnyRows(Boolean(classData.hasAnyRows || classFallbackData.hasAnyRows));
       if (classData.periods && classData.periods.length > 0) {
         setClassPeriods(classData.periods);
         setClassName(classData.className);
       } else {
         setClassPeriods([]);
+        if (classData.className && classData.className !== 'Class Timetable') {
+          setClassName(classData.className);
+        }
       }
 
       if (classReqId === classArrangementsReqIdRef.current) {
@@ -238,6 +335,24 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
           setClassArrangements([]);
         } else {
           setClassArrangements(classArrangeData.arrangements);
+          if (classArrangeData.arrangements.length === 0) {
+            if (classFallbackData.periods && classFallbackData.periods.length > 0) {
+              setClassScheduledFallback(classFallbackData.periods);
+              if (classFallbackData.className) setClassName(classFallbackData.className);
+            } else if (!classArrangeDefFallback.error && classArrangeDefFallback.periods.length > 0) {
+              setClassScheduledFallback(
+                classArrangeDefFallback.periods.map((dp) => ({
+                  id: `def-${dp.id}`,
+                  periodNumber: dp.periodNumber,
+                  startTime: dp.startTime,
+                  endTime: dp.endTime,
+                  subjectName: dp.subjectName,
+                  teacherName: session.teacherName || 'Assigned Teacher',
+                  className: dp.className,
+                }))
+              );
+            }
+          }
         }
       }
 
@@ -247,13 +362,16 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [session.schoolId, session.teacherId, session.schoolTimezone, session.workingDays]);
+  }, [session.schoolId, session.teacherId, session.schoolTimezone, session.workingDays, session.teacherName]);
 
   useEffect(() => {
     loadTimetable();
   }, [loadTimetable]);
 
   const hasClassTimetable = classPeriods.length > 0;
+  const hasClassView = Boolean(
+    session.isHeadTeacher || hasClassTimetable || hasClassAnyRows || studentGroups.length > 0
+  );
   const schoolTodayDate = todayDate || getTodayDateString(session.schoolTimezone);
   const isClassDateToday = classArrangementDate === schoolTodayDate;
 
@@ -292,8 +410,8 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
         </button>
       </div>
 
-      {/* Segmented Switcher for My Timetable and My Class (shown ONLY when get_my_class_timetable returns rows) */}
-      {hasClassTimetable && (
+      {/* Segmented Switcher for My Timetable and My Class */}
+      {hasClassView && (
         <div className="flex items-center p-1 bg-neutral-100 dark:bg-[#1A1A1A] rounded-xl border border-neutral-200 dark:border-neutral-800">
           <button
             type="button"
@@ -440,9 +558,51 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             )}
 
             {!arrangementsLoading && !arrangementsError && arrangements.length === 0 && !loading && (
-              <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
-                No arrangement periods on this day.
-              </div>
+              myScheduledFallback.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                    No cover arrangements yet for {arrangementDate} — showing your weekly <span className="font-mono">period_timetable</span> schedule.
+                  </div>
+                  <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
+                          <th className="p-3">Period</th>
+                          <th className="p-3">Time</th>
+                          <th className="p-3">Subject</th>
+                          <th className="p-3">Class</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                        {myScheduledFallback.map((item) => (
+                          <tr key={`fallback-my-${item.id}`} className="bg-white dark:bg-[#1A1A1A]">
+                            <td className="p-3 font-bold whitespace-nowrap">
+                              <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] shadow-sm">
+                                P{item.periodNumber}
+                              </span>
+                            </td>
+                            <td className="p-3 font-mono tabular-nums whitespace-nowrap text-neutral-700 dark:text-neutral-300">
+                              {item.startTime} - {item.endTime}
+                            </td>
+                            <td className="p-3 font-semibold text-[#1D0410] dark:text-white">
+                              {item.subjectName}
+                            </td>
+                            <td className="p-3 whitespace-nowrap text-neutral-700 dark:text-neutral-300">
+                              {item.className}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+                  {myFallbackNonWorking
+                    ? `Off day — ${arrangementDate} is not one of your working days (${session.workingDays || 'non-working'}).`
+                    : 'No arrangement periods on this day.'}
+                </div>
+              )
             )}
 
             {!arrangementsLoading && arrangements.length > 0 && (
@@ -506,7 +666,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
       )}
 
       {/* VIEW: MY CLASS (HEAD TEACHER CLASS TIMETABLE & ARRANGEMENTS) */}
-      {activeView === 'class' && hasClassTimetable && (
+      {activeView === 'class' && hasClassView && (
         <div className="space-y-6">
           {/* Top Section: Class Timetable */}
           <div className="space-y-3">
@@ -588,9 +748,55 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
             )}
 
             {!classArrangementsLoading && !classArrangementsError && classArrangements.length === 0 && !loading && (
-              <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
-                {isClassDateToday ? 'No arrangements today.' : 'No arrangements on this day.'}
-              </div>
+              classScheduledFallback.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                    Daily arrangement rows not yet generated for {classArrangementDate} — showing weekly <span className="font-mono">period_timetable</span> schedule.
+                  </div>
+                  <div className="overflow-x-auto rounded-2xl border border-[#FFFFFF] bg-white dark:bg-[#1A1A1A] shadow-sm">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0A0A0A] text-neutral-500 dark:text-neutral-400 font-semibold uppercase tracking-wider">
+                          <th className="p-3">Period</th>
+                          <th className="p-3">Time</th>
+                          <th className="p-3">Subject</th>
+                          <th className="p-3">Teacher</th>
+                          <th className="p-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                        {classScheduledFallback.map((item) => (
+                          <tr key={`fallback-cls-${item.id}`} className="bg-white dark:bg-[#1A1A1A]">
+                            <td className="p-3 font-bold whitespace-nowrap">
+                              <span className="inline-block px-2.5 py-1 rounded-lg font-bold bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] shadow-sm">
+                                P{item.periodNumber}
+                              </span>
+                            </td>
+                            <td className="p-3 font-mono tabular-nums whitespace-nowrap text-neutral-700 dark:text-neutral-300">
+                              {item.startTime} - {item.endTime}
+                            </td>
+                            <td className="p-3 font-semibold text-[#1D0410] dark:text-white">
+                              {item.subjectName}
+                            </td>
+                            <td className="p-3 font-medium text-neutral-700 dark:text-neutral-300 whitespace-nowrap">
+                              {item.teacherName}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-600 dark:text-neutral-300 text-[11px] font-semibold">
+                                Scheduled
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+                  {isClassDateToday ? 'No arrangements today.' : 'No arrangements on this day.'}
+                </div>
+              )
             )}
 
             {!classArrangementsLoading && classArrangements.length > 0 && (
