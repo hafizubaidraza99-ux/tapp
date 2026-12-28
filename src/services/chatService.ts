@@ -286,6 +286,34 @@ function isHeadLikeRole(value: unknown): boolean {
   );
 }
 
+export function normalizePhoneDigits(value: unknown): string {
+  const digits = String(value ?? '').replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00') && digits.length > 9) return digits.slice(2);
+  return digits;
+}
+
+export function isPhoneLikeLabel(value?: string | null): boolean {
+  const raw = String(value ?? '').trim();
+  if (!raw) return false;
+  if (/[a-zA-Z]/.test(raw)) return false;
+  if (!/^[\d+\s().-]+$/.test(raw)) return false;
+  const digits = normalizePhoneDigits(raw);
+  return digits.length >= 7 && digits.length <= 16;
+}
+
+export function phonesMatch(a?: string | null, b?: string | null): boolean {
+  const da = normalizePhoneDigits(a);
+  const db = normalizePhoneDigits(b);
+  if (!da || !db) return false;
+  if (da === db) return true;
+  if (da.length >= 9 && db.length >= 9) {
+    const suffixLen = Math.min(10, da.length, db.length);
+    if (da.slice(-suffixLen) === db.slice(-suffixLen)) return true;
+  }
+  return false;
+}
+
 export function isGenericHeadDmTitle(t?: string | null): boolean {
   const lower = normalizeCompareText(t);
   return (
@@ -299,7 +327,8 @@ export function isGenericHeadDmTitle(t?: string | null): boolean {
     lower === 'unknown' ||
     lower === 'conversation' ||
     lower === 'message' ||
-    isPrincipalOfficeLabel(lower)
+    isPrincipalOfficeLabel(lower) ||
+    isPhoneLikeLabel(t)
   );
 }
 
@@ -309,13 +338,39 @@ function extractNestedId(obj: unknown): string {
   return String(
     r.id ??
       r.user_id ??
+      r.auth_user_id ??
       r.participant_id ??
+      r.counterpart_id ??
+      r.other_id ??
+      r.teacher_id ??
+      r.out_teacher_id ??
+      r.parent_id ??
+      r.out_parent_id ??
       r.head_id ??
       r.principal_id ??
-      r.teacher_id ??
-      r.parent_id ??
       ''
   ).trim();
+}
+
+function extractNestedPhone(obj: unknown): string {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
+  const r = obj as Record<string, any>;
+  for (const key of [
+    'phone',
+    'mobile',
+    'whatsapp',
+    'whatsapp_number',
+    'phone_number',
+    'contact_phone',
+    'tel',
+    'out_phone',
+    'out_whatsapp',
+    'out_whatsapp_number',
+  ]) {
+    const val = String(r[key] ?? '').trim();
+    if (normalizePhoneDigits(val).length >= 7) return val;
+  }
+  return '';
 }
 
 function extractNestedName(obj: unknown): string {
@@ -325,20 +380,23 @@ function extractNestedName(obj: unknown): string {
     'name',
     'full_name',
     'display_name',
+    'out_name',
     'teacher_name',
     'teacher_full_name',
+    'out_teacher_name',
     'parent_name',
     'parent_full_name',
+    'out_parent_name',
     'user_name',
     'username',
   ]) {
     const val = String(r[key] ?? '').trim();
-    if (!isBlankOrUnknownName(val)) return val;
+    if (!isBlankOrUnknownName(val) && !isPhoneLikeLabel(val)) return val;
   }
   const first = String(r.first_name ?? '').trim();
   const last = String(r.last_name ?? '').trim();
   const combined = `${first} ${last}`.trim();
-  if (!isBlankOrUnknownName(combined)) return combined;
+  if (!isBlankOrUnknownName(combined) && !isPhoneLikeLabel(combined)) return combined;
   return '';
 }
 
@@ -346,6 +404,7 @@ interface ExtractedPeerInfo {
   peerId: string;
   peerRole: string;
   peerName: string;
+  peerPhone: string;
   hasDistinctPeerId: boolean;
   hasDistinctPeerName: boolean;
   hasExplicitNullTeacherAndParent: boolean;
@@ -368,6 +427,7 @@ function extractPeerInfo(
     item.other_role ?? item.peer_role ?? item.participant_role ?? item.target_role ?? ''
   );
   let peerName = '';
+  let peerPhone = '';
   let participantsOnlySelf = false;
   let pairedSelfIds = false;
   let explicitPeerMatchesSelf = false;
@@ -382,8 +442,18 @@ function extractPeerInfo(
   const isUsablePeerName = (raw: unknown): string => {
     const name = String(raw ?? '').trim();
     if (isBlankOrUnknownName(name)) return '';
-    if (viewerRole === 'head' && isPrincipalOfficeLabel(name)) return '';
+    if (viewerRole === 'head' && (isPrincipalOfficeLabel(name) || isPhoneLikeLabel(name))) {
+      return '';
+    }
     return name;
+  };
+
+  const capturePhone = (raw: unknown): void => {
+    if (peerPhone) return;
+    const val = String(raw ?? '').trim();
+    if (normalizePhoneDigits(val).length >= 7) {
+      peerPhone = val;
+    }
   };
 
   // 1) Paired endpoint IDs (equal => self; distinct where one is self => other is peerId)
@@ -443,18 +513,19 @@ function extractPeerInfo(
     const arr = item[arrKey];
     if (!Array.isArray(arr) || arr.length === 0 || isGroup) continue;
 
-    const entries: Array<{ id: string; role: string; name: string }> = [];
+    const entries: Array<{ id: string; role: string; name: string; phone: string }> = [];
     arr.forEach((el: any) => {
       if (typeof el === 'string' || typeof el === 'number') {
-        const id = String(el).trim();
-        if (id) entries.push({ id, role: '', name: '' });
+        const s = String(el).trim();
+        if (s) entries.push({ id: s, role: '', name: '', phone: isPhoneLikeLabel(s) ? s : '' });
       } else if (el && typeof el === 'object') {
         const id = extractNestedId(el);
         const r = normalizeCompareText(
           el.role ?? el.user_role ?? el.type ?? el.participant_role ?? ''
         );
         const n = extractNestedName(el);
-        if (id || r || n) entries.push({ id, role: r, name: n });
+        const ph = extractNestedPhone(el);
+        if (id || r || n || ph) entries.push({ id, role: r, name: n, phone: ph });
       }
     });
 
@@ -489,20 +560,37 @@ function extractPeerInfo(
         const usable = isUsablePeerName(firstOther.name);
         if (usable) peerName = usable;
       }
+      capturePhone(firstOther.phone);
     }
   }
 
   // 4) Generic peer ID fields (ignore school_id / principal_id / head_id since those exist on school DM rows)
   const genericPeerIdCandidates = [
     item.other_id,
+    item.out_other_id,
     item.other_user_id,
+    item.other_party_id,
+    item.other_participant_id,
     item.peer_id,
+    item.dm_peer_id,
+    item.direct_peer_id,
+    item.counterpart_id,
+    item.counterparty_id,
     item.recipient_id,
     item.target_id,
+    item.target_user_id,
+    item.to_user_id,
+    item.from_user_id,
+    item.with_user_id,
+    item.with_id,
     item.participant_id,
+    item.member_id,
     item.contact_id,
+    item.student_parent_id,
     extractNestedId(item.other_user),
     extractNestedId(item.peer),
+    extractNestedId(item.counterpart),
+    extractNestedId(item.target),
     extractNestedId(item.recipient),
     extractNestedId(item.participant),
     extractNestedId(item.other),
@@ -584,7 +672,7 @@ function extractPeerInfo(
     }
   }
 
-  // Last-message sender fallback for Principal when row carries last_sender_name / last_message object
+  // Last-message sender fallback for Principal when row carries last_sender_name / last_sender_phone / last_message object
   if (viewerRole === 'head') {
     const lastMsgObj =
       item.last_message && typeof item.last_message === 'object' && !Array.isArray(item.last_message)
@@ -598,6 +686,13 @@ function extractPeerInfo(
     ).trim();
     const lastSenderName = String(
       item.last_sender_name ?? lastMsgObj?.sender_name ?? ''
+    ).trim();
+    const lastSenderPhone = String(
+      item.last_sender_phone ??
+        item.last_sender_whatsapp ??
+        lastMsgObj?.sender_phone ??
+        lastMsgObj?.sender_whatsapp ??
+        ''
     ).trim();
     const isNonSelfSender =
       !isHeadLikeRole(lastSenderRole) &&
@@ -616,7 +711,44 @@ function extractPeerInfo(
           peerName = usable;
         }
       }
+      capturePhone(lastSenderPhone);
+      if (lastSenderName && isPhoneLikeLabel(lastSenderName)) {
+        capturePhone(lastSenderName);
+      }
     }
+  }
+
+  // 6) Extract phone number from flat/nested fields or phone-like title
+  for (const phoneCand of [
+    item.other_phone,
+    item.peer_phone,
+    item.teacher_phone,
+    item.parent_phone,
+    item.phone,
+    item.mobile,
+    item.whatsapp,
+    item.whatsapp_number,
+    item.phone_number,
+    item.contact_phone,
+    extractNestedPhone(item.teacher),
+    extractNestedPhone(item.parent),
+    extractNestedPhone(item.other_user),
+    extractNestedPhone(item.peer),
+    extractNestedPhone(item.counterpart),
+    extractNestedPhone(item.target),
+    extractNestedPhone(item.recipient),
+    extractNestedPhone(item.participant),
+    extractNestedPhone(item.other),
+    extractNestedPhone(item.contact),
+  ]) {
+    capturePhone(phoneCand);
+  }
+  if (!isGroup && viewerRole === 'head') {
+    if (isPhoneLikeLabel(item.title)) capturePhone(item.title);
+    if (isPhoneLikeLabel(item.other_name)) capturePhone(item.other_name);
+    if (isPhoneLikeLabel(item.teacher_name)) capturePhone(item.teacher_name);
+    if (isPhoneLikeLabel(item.parent_name)) capturePhone(item.parent_name);
+    if (isPhoneLikeLabel(item.peer_name)) capturePhone(item.peer_name);
   }
 
   // Check explicit teacher_id AND parent_id both null/empty (DB self-row shape)
@@ -632,6 +764,7 @@ function extractPeerInfo(
     peerId,
     peerRole,
     peerName,
+    peerPhone,
     hasDistinctPeerId: Boolean(peerId),
     hasDistinctPeerName: Boolean(peerName),
     hasExplicitNullTeacherAndParent,
@@ -849,42 +982,89 @@ interface RememberedPeerMeta {
   peerId?: string;
   peerRole?: string;
   peerName?: string;
+  peerPhone?: string;
+}
+
+interface RememberedPeerStore {
+  byConv: Record<string, RememberedPeerMeta>;
+  byPeerId: Record<string, RememberedPeerMeta>;
+  byPhone: Record<string, RememberedPeerMeta>;
 }
 
 function headPeerMetaKey(schoolId: string, headId: string): string {
   return `head_chat_peer_meta_${schoolId}_${headId}`;
 }
 
+function sanitizePeerMeta(raw: unknown): RememberedPeerMeta | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, any>;
+  const peerId = String(rec.peerId ?? '').trim();
+  const peerRole = String(rec.peerRole ?? '').trim().toLowerCase();
+  const peerName = String(rec.peerName ?? '').trim();
+  const peerPhone = normalizePhoneDigits(rec.peerPhone ?? '');
+  const validName = peerName && !isGenericHeadDmTitle(peerName) ? peerName : '';
+  if (!peerId && !peerRole && !validName && !peerPhone) return null;
+  return {
+    ...(peerId ? { peerId } : {}),
+    ...(peerRole ? { peerRole } : {}),
+    ...(validName ? { peerName: validName } : {}),
+    ...(peerPhone ? { peerPhone } : {}),
+  };
+}
+
+function readRememberedHeadPeerStore(schoolId: string, headId: string): RememberedPeerStore {
+  const empty: RememberedPeerStore = { byConv: {}, byPeerId: {}, byPhone: {} };
+  if (!schoolId || !headId) return empty;
+  try {
+    const raw = localStorage.getItem(headPeerMetaKey(schoolId, headId));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
+
+    // New indexed format { byConv, byPeerId, byPhone }
+    if (
+      (parsed.byConv && typeof parsed.byConv === 'object') ||
+      (parsed.byPeerId && typeof parsed.byPeerId === 'object') ||
+      (parsed.byPhone && typeof parsed.byPhone === 'object')
+    ) {
+      const store: RememberedPeerStore = { byConv: {}, byPeerId: {}, byPhone: {} };
+      for (const [k, v] of Object.entries(parsed.byConv || {})) {
+        const clean = sanitizePeerMeta(v);
+        if (clean) store.byConv[k] = clean;
+      }
+      for (const [k, v] of Object.entries(parsed.byPeerId || {})) {
+        const clean = sanitizePeerMeta(v);
+        if (clean) store.byPeerId[k.trim().toLowerCase()] = clean;
+      }
+      for (const [k, v] of Object.entries(parsed.byPhone || {})) {
+        const clean = sanitizePeerMeta(v);
+        if (clean) {
+          const digits = normalizePhoneDigits(k);
+          if (digits) store.byPhone[digits] = clean;
+        }
+      }
+      return store;
+    }
+
+    // Legacy flat format { [conversationId]: RememberedPeerMeta }
+    for (const [k, v] of Object.entries(parsed)) {
+      const clean = sanitizePeerMeta(v);
+      if (!clean) continue;
+      empty.byConv[k] = clean;
+      if (clean.peerId) empty.byPeerId[clean.peerId.toLowerCase()] = clean;
+      if (clean.peerPhone) empty.byPhone[clean.peerPhone] = clean;
+    }
+    return empty;
+  } catch {
+    return empty;
+  }
+}
+
 export function getRememberedHeadPeerMap(
   schoolId: string,
   headId: string
 ): Record<string, RememberedPeerMeta> {
-  if (!schoolId || !headId) return {};
-  try {
-    const raw = localStorage.getItem(headPeerMetaKey(schoolId, headId));
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, RememberedPeerMeta> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (v && typeof v === 'object' && !Array.isArray(v)) {
-        const rec = v as Record<string, any>;
-        const peerId = String(rec.peerId ?? '').trim();
-        const peerRole = String(rec.peerRole ?? '').trim().toLowerCase();
-        const peerName = String(rec.peerName ?? '').trim();
-        if (peerId || peerRole || peerName) {
-          out[k] = {
-            ...(peerId ? { peerId } : {}),
-            ...(peerRole ? { peerRole } : {}),
-            ...(peerName && !isGenericHeadDmTitle(peerName) ? { peerName } : {}),
-          };
-        }
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
+  return readRememberedHeadPeerStore(schoolId, headId).byConv;
 }
 
 export function saveRememberedHeadPeer(
@@ -897,21 +1077,89 @@ export function saveRememberedHeadPeer(
   const peerId = String(meta.peerId ?? '').trim();
   const peerRole = String(meta.peerRole ?? '').trim().toLowerCase();
   const peerName = String(meta.peerName ?? '').trim();
+  const peerPhone = normalizePhoneDigits(meta.peerPhone ?? '');
   const validPeerId = peerId && peerId !== headId ? peerId : '';
   const validPeerName = peerName && !isGenericHeadDmTitle(peerName) ? peerName : '';
-  if (!validPeerId && !peerRole && !validPeerName) return;
+  if (!validPeerId && !peerRole && !validPeerName && !peerPhone) return;
   try {
-    const map = getRememberedHeadPeerMap(schoolId, headId);
-    const prev = map[conversationId] || {};
-    map[conversationId] = {
+    const store = readRememberedHeadPeerStore(schoolId, headId);
+    const prev = store.byConv[conversationId] || {};
+    const merged: RememberedPeerMeta = {
       ...(validPeerId || prev.peerId ? { peerId: validPeerId || prev.peerId } : {}),
       ...(peerRole || prev.peerRole ? { peerRole: peerRole || prev.peerRole } : {}),
       ...(validPeerName || prev.peerName ? { peerName: validPeerName || prev.peerName } : {}),
+      ...(peerPhone || prev.peerPhone ? { peerPhone: peerPhone || prev.peerPhone } : {}),
     };
-    localStorage.setItem(headPeerMetaKey(schoolId, headId), JSON.stringify(map));
+    store.byConv[conversationId] = merged;
+    if (merged.peerId && merged.peerName) {
+      store.byPeerId[merged.peerId.toLowerCase()] = merged;
+    }
+    if (merged.peerPhone && merged.peerName) {
+      store.byPhone[merged.peerPhone] = merged;
+    }
+    localStorage.setItem(headPeerMetaKey(schoolId, headId), JSON.stringify(store));
   } catch {
     // Non-fatal storage error
   }
+}
+
+function findContactMatch(
+  contacts: ChatContactItem[],
+  peerId?: string,
+  peerPhone?: string,
+  title?: string
+): ChatContactItem | null {
+  if (!contacts.length) return null;
+  const normId = String(peerId ?? '').trim().toLowerCase();
+  if (normId) {
+    const idHit = contacts.find((c) => {
+      if (c.id && c.id.trim().toLowerCase() === normId) return true;
+      return Boolean(c.altIds?.some((aid) => aid.trim().toLowerCase() === normId));
+    });
+    if (idHit) return idHit;
+  }
+
+  const phoneCandidates: string[] = [];
+  if (peerPhone && normalizePhoneDigits(peerPhone).length >= 7) {
+    phoneCandidates.push(peerPhone);
+  }
+  if (title && isPhoneLikeLabel(title)) {
+    phoneCandidates.push(title);
+  }
+  for (const ph of phoneCandidates) {
+    const phHit = contacts.find((c) => {
+      if (c.phone && phonesMatch(ph, c.phone)) return true;
+      return Boolean(c.phones?.some((cp) => phonesMatch(ph, cp)));
+    });
+    if (phHit) return phHit;
+  }
+  return null;
+}
+
+function findRememberedMatch(
+  store: RememberedPeerStore,
+  conversationId: string,
+  peerId?: string,
+  peerPhone?: string,
+  title?: string
+): RememberedPeerMeta | null {
+  const byConv = store.byConv[conversationId];
+  if (byConv?.peerName && !isGenericHeadDmTitle(byConv.peerName)) return byConv;
+  if (peerId) {
+    const byId = store.byPeerId[peerId.trim().toLowerCase()];
+    if (byId?.peerName && !isGenericHeadDmTitle(byId.peerName)) return byId;
+  }
+  const phoneCandidates = [peerPhone, title && isPhoneLikeLabel(title) ? title : ''].filter(Boolean) as string[];
+  for (const ph of phoneCandidates) {
+    const exact = store.byPhone[normalizePhoneDigits(ph)];
+    if (exact?.peerName && !isGenericHeadDmTitle(exact.peerName)) return exact;
+    for (const [k, v] of Object.entries(store.byPhone)) {
+      if (v?.peerName && !isGenericHeadDmTitle(v.peerName) && phonesMatch(ph, k)) {
+        return v;
+      }
+    }
+  }
+  return byConv || null;
 }
 
 function parseTimestampMs(value?: string | null): number {
@@ -1077,39 +1325,45 @@ function mapChatRow(
   viewerUserId?: string
 ): ChatConversationItem | null {
   if (!item || typeof item !== 'object') return null;
-  const conversationId = String(item.conversation_id ?? item.id ?? '').trim();
+  const nested =
+    item.conversation && typeof item.conversation === 'object' && !Array.isArray(item.conversation)
+      ? (item.conversation as Record<string, any>)
+      : null;
+  const merged = nested ? { ...nested, ...item } : item;
+  const conversationId = String(merged.conversation_id ?? merged.id ?? '').trim();
   if (!conversationId) return null;
 
   const rawUnreadVal =
-    item.unread_count ??
-    item.unread ??
-    item.unread_messages ??
-    item.unread_messages_count ??
-    item.unread_msg_count ??
-    item.new_messages ??
-    item.out_unread_count ??
+    merged.unread_count ??
+    merged.unread ??
+    merged.unread_messages ??
+    merged.unread_messages_count ??
+    merged.unread_msg_count ??
+    merged.new_messages ??
+    merged.out_unread_count ??
     0;
   const rawUnread = Number(rawUnreadVal);
 
-  const kind = String(item.kind ?? '').trim().toLowerCase();
-  const peer = extractPeerInfo(item, viewerRole, viewerUserId);
+  const kind = String(merged.kind ?? '').trim().toLowerCase();
+  const peer = extractPeerInfo(merged, viewerRole, viewerUserId);
   const otherRole = peer.peerRole;
   const otherId = peer.peerId;
-  const title = resolveChatTitle(item, kind, otherRole, viewerRole, viewerUserId);
+  const otherPhone = peer.peerPhone;
+  const title = resolveChatTitle(merged, kind, otherRole, viewerRole, viewerUserId);
 
   // Extract last message from string or nested object across plausible gateway field names
   const lastMsgCandidate =
-    item.last_message ??
-    item.latest_message ??
-    item.last_msg ??
-    item.out_last_message ??
-    item.last_message_body ??
-    item.last_message_text ??
-    item.last_body ??
-    item.preview ??
-    item.snippet ??
-    item.message ??
-    item.body;
+    merged.last_message ??
+    merged.latest_message ??
+    merged.last_msg ??
+    merged.out_last_message ??
+    merged.last_message_body ??
+    merged.last_message_text ??
+    merged.last_body ??
+    merged.preview ??
+    merged.snippet ??
+    merged.message ??
+    merged.body;
 
   let lastMsgObj: Record<string, any> | null = null;
   let lastMessageText = '';
@@ -1130,24 +1384,24 @@ function mapChatRow(
   // Fallback text fields if top-level last_message was an object without text
   if (!lastMessageText) {
     const fallbackText =
-      item.last_message_body ??
-      item.last_message_text ??
-      item.last_body ??
-      item.preview ??
-      item.snippet;
+      merged.last_message_body ??
+      merged.last_message_text ??
+      merged.last_body ??
+      merged.preview ??
+      merged.snippet;
     if (typeof fallbackText === 'string') {
       lastMessageText = fallbackText.trim();
     }
   }
 
   const rawMediaTypeVal =
-    item.last_media_type ??
-    item.out_last_media_type ??
-    item.last_message_media_type ??
-    item.last_attachment_type ??
-    item.media_type ??
-    item.attachment_type ??
-    item.media_kind ??
+    merged.last_media_type ??
+    merged.out_last_media_type ??
+    merged.last_message_media_type ??
+    merged.last_attachment_type ??
+    merged.media_type ??
+    merged.attachment_type ??
+    merged.media_kind ??
     lastMsgObj?.media_type ??
     lastMsgObj?.attachment_type ??
     lastMsgObj?.media_kind;
@@ -1156,25 +1410,25 @@ function mapChatRow(
   const hasLastAttachment = Boolean(
     !lastMediaType &&
       ((typeof rawMediaTypeVal === 'string' && rawMediaTypeVal.trim().length > 0) ||
-        item.last_media_url ||
-        item.last_attachment_url ||
-        item.has_attachment === true ||
+        merged.last_media_url ||
+        merged.last_attachment_url ||
+        merged.has_attachment === true ||
         lastMsgObj?.media_url ||
         lastMsgObj?.attachment_url)
   );
 
   const rawLastAt =
-    item.last_at ??
-    item.out_last_at ??
-    item.last_message_at ??
-    item.last_msg_at ??
-    item.latest_message_at ??
+    merged.last_at ??
+    merged.out_last_at ??
+    merged.last_message_at ??
+    merged.last_msg_at ??
+    merged.latest_message_at ??
     lastMsgObj?.created_at ??
     lastMsgObj?.sent_at ??
     lastMsgObj?.timestamp ??
-    item.updated_at ??
-    item.last_updated_at ??
-    item.created_at ??
+    merged.updated_at ??
+    merged.last_updated_at ??
+    merged.created_at ??
     '';
 
   return {
@@ -1186,6 +1440,7 @@ function mapChatRow(
     unread_count: Number.isFinite(rawUnread) && rawUnread > 0 ? Math.round(rawUnread) : 0,
     ...(otherId ? { other_id: otherId } : {}),
     ...(otherRole ? { other_role: otherRole } : {}),
+    ...(otherPhone ? { other_phone: otherPhone } : {}),
     ...(lastMediaType ? { last_media_type: lastMediaType } : {}),
     ...(hasLastAttachment ? { has_last_attachment: true } : {}),
   };
@@ -1320,6 +1575,14 @@ async function fetchChatsInternal(
   headAuth?: HeadChatAuth
 ): Promise<ChatListResult> {
   try {
+    const headContactsPromise =
+      role === 'head' && headAuth?.accessToken
+        ? getChatContacts('head', userId, '', headAuth).catch(() => ({
+            success: false,
+            contacts: [] as ChatContactItem[],
+          }))
+        : null;
+
     const { data, error } =
       role === 'head'
         ? await gatewayAction('head_get_chats', {
@@ -1383,23 +1646,50 @@ async function fetchChatsInternal(
       }
     });
 
-    // Head-only bounded preview, peer-name & client-side unread hydration:
-    // If head_get_chats omits last-message previews, unread counts, or peer names, inspect up to 12
-    // conversations (concurrency 3) once per call without modifying Teacher/Parent flows.
+    // Head-only proactive contact resolution, bounded preview & client-side unread hydration.
     if (role === 'head' && headAuth?.schoolId && chats.length > 0) {
       const lastReadMap = getHeadChatLastReadMap(headAuth.schoolId, userId);
-      const rememberedMap = getRememberedHeadPeerMap(headAuth.schoolId, userId);
+      const peerStore = readRememberedHeadPeerStore(headAuth.schoolId, userId);
+      const headContactsRes = headContactsPromise ? await headContactsPromise : null;
+      const headContacts =
+        headContactsRes && headContactsRes.success ? headContactsRes.contacts : [];
 
-      // Backfill missing other_id/other_role from remembered peer metadata (never overrides server name yet)
+      const applyContactMatch = (chat: ChatConversationItem): boolean => {
+        const hit = findContactMatch(headContacts, chat.other_id, chat.other_phone, chat.title);
+        if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
+          chat.title = hit.name;
+          if (!chat.other_id && hit.id && hit.id !== userId) chat.other_id = hit.id;
+          if (!chat.other_role && (hit.role === 'teacher' || hit.role === 'parent')) {
+            chat.other_role = hit.role;
+          }
+          if (!chat.other_phone && hit.phone) chat.other_phone = hit.phone;
+          return true;
+        }
+        return false;
+      };
+
+      // Pass 1: backfill missing identifiers from remembered peer store & match against contacts immediately
       for (const chat of chats) {
         const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
         if (isGroup) continue;
-        const mem = rememberedMap[chat.conversation_id];
+        const mem = findRememberedMatch(
+          peerStore,
+          chat.conversation_id,
+          chat.other_id,
+          chat.other_phone,
+          chat.title
+        );
         if (!chat.other_id && mem?.peerId && mem.peerId !== userId) {
           chat.other_id = mem.peerId;
         }
+        if (!chat.other_phone && mem?.peerPhone) {
+          chat.other_phone = mem.peerPhone;
+        }
         if (!chat.other_role && (mem?.peerRole === 'teacher' || mem?.peerRole === 'parent')) {
           chat.other_role = mem.peerRole;
+        }
+        if (isGenericHeadDmTitle(chat.title)) {
+          applyContactMatch(chat);
         }
       }
 
@@ -1415,22 +1705,34 @@ async function fetchChatsInternal(
         }
       }
 
-      const MAX_HYDRATE = 12;
-      const CONCURRENCY = 3;
-      const toHydrate = chats
+      // Hydrate ALL unresolved generic/phone-titled DM rows (up to 25) plus up to 12 other rows for preview/unread
+      const MAX_PREVIEW_HYDRATE = 12;
+      const MAX_TITLE_HYDRATE = 25;
+      const CONCURRENCY = 4;
+
+      const unresolvedTitleChats = chats
         .filter((chat) => {
           const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
+          return !isGroup && isGenericHeadDmTitle(chat.title);
+        })
+        .slice(0, MAX_TITLE_HYDRATE);
+
+      const unresolvedSet = new Set(unresolvedTitleChats.map((c) => c.conversation_id));
+      const previewOnlyChats = chats
+        .filter((chat) => {
+          if (unresolvedSet.has(chat.conversation_id)) return false;
           const missingPreview =
             !chat.last_message && !chat.last_media_type && !chat.has_last_attachment;
-          const missingPeerName = !isGroup && isGenericHeadDmTitle(chat.title);
           const lastReadIso = lastReadMap[chat.conversation_id];
           const readMs = parseTimestampMs(lastReadIso);
           const lastAtMs = parseTimestampMs(chat.last_at);
           const alreadyReadUpToLastAt = readMs > 0 && lastAtMs > 0 && lastAtMs <= readMs;
           const needsUnreadCheck = chat.unread_count === 0 && !alreadyReadUpToLastAt;
-          return missingPreview || missingPeerName || needsUnreadCheck;
+          return missingPreview || needsUnreadCheck;
         })
-        .slice(0, MAX_HYDRATE);
+        .slice(0, MAX_PREVIEW_HYDRATE);
+
+      const toHydrate = [...unresolvedTitleChats, ...previewOnlyChats];
 
       for (let i = 0; i < toHydrate.length; i += CONCURRENCY) {
         const batch = toHydrate.slice(i, i + CONCURRENCY);
@@ -1438,21 +1740,33 @@ async function fetchChatsInternal(
           batch.map(async (chat) => {
             try {
               const msgRes = await getChatMessages('head', userId, '', chat.conversation_id, headAuth);
-              if (!msgRes.success || msgRes.messages.length === 0) return;
-
-              // Find newest message (timestamp-aware, fallback last element)
-              let newest = msgRes.messages[msgRes.messages.length - 1];
-              let newestMs = parseTimestampMs(newest.created_at);
-              for (const m of msgRes.messages) {
-                const ms = parseTimestampMs(m.created_at);
-                if (ms > newestMs) {
-                  newest = m;
-                  newestMs = ms;
-                }
-              }
+              if (!msgRes.success) return;
 
               const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
               if (!isGroup) {
+                // Apply any participants / conversation / teacher / parent metadata returned with messages
+                if (msgRes.peerHint) {
+                  if (!chat.other_id && msgRes.peerHint.peerId && msgRes.peerHint.peerId !== userId) {
+                    chat.other_id = msgRes.peerHint.peerId;
+                  }
+                  if (!chat.other_phone && msgRes.peerHint.peerPhone) {
+                    chat.other_phone = msgRes.peerHint.peerPhone;
+                  }
+                  if (
+                    !chat.other_role &&
+                    (msgRes.peerHint.peerRole === 'teacher' || msgRes.peerHint.peerRole === 'parent')
+                  ) {
+                    chat.other_role = msgRes.peerHint.peerRole;
+                  }
+                  if (
+                    isGenericHeadDmTitle(chat.title) &&
+                    msgRes.peerHint.peerName &&
+                    !isGenericHeadDmTitle(msgRes.peerHint.peerName)
+                  ) {
+                    chat.title = msgRes.peerHint.peerName.trim();
+                  }
+                }
+
                 const incomingNonHead = msgRes.messages.filter(
                   (m) =>
                     m.is_mine === false &&
@@ -1463,8 +1777,16 @@ async function fetchChatsInternal(
                   const withSenderId = incomingNonHead.find(
                     (m) => Boolean(m.sender_id && m.sender_id !== userId)
                   );
-                  if (withSenderId?.sender_id) {
-                    chat.other_id = withSenderId.sender_id;
+                  if (withSenderId?.sender_id) chat.other_id = withSenderId.sender_id;
+                }
+                if (!chat.other_phone) {
+                  const withSenderPhone = incomingNonHead.find(
+                    (m) =>
+                      (m.sender_phone && normalizePhoneDigits(m.sender_phone).length >= 7) ||
+                      isPhoneLikeLabel(m.sender_name)
+                  );
+                  if (withSenderPhone) {
+                    chat.other_phone = withSenderPhone.sender_phone || withSenderPhone.sender_name;
                   }
                 }
                 if (isGenericHeadDmTitle(chat.title)) {
@@ -1473,10 +1795,28 @@ async function fetchChatsInternal(
                   );
                   if (peerMsg) {
                     chat.title = peerMsg.sender_name.trim();
-                    if (!chat.other_role && (peerMsg.sender_role === 'teacher' || peerMsg.sender_role === 'parent')) {
+                    if (
+                      !chat.other_role &&
+                      (peerMsg.sender_role === 'teacher' || peerMsg.sender_role === 'parent')
+                    ) {
                       chat.other_role = peerMsg.sender_role;
                     }
+                  } else {
+                    applyContactMatch(chat);
                   }
+                }
+              }
+
+              if (msgRes.messages.length === 0) return;
+
+              // Find newest message (timestamp-aware, fallback last element)
+              let newest = msgRes.messages[msgRes.messages.length - 1];
+              let newestMs = parseTimestampMs(newest.created_at);
+              for (const m of msgRes.messages) {
+                const ms = parseTimestampMs(m.created_at);
+                if (ms > newestMs) {
+                  newest = m;
+                  newestMs = ms;
                 }
               }
 
@@ -1495,13 +1835,11 @@ async function fetchChatsInternal(
               const lastReadIso = lastReadMap[chat.conversation_id];
               const readMs = parseTimestampMs(lastReadIso);
               if (readMs > 0) {
-                // Count incoming messages newer than the last time Head opened this chat
                 const unread = msgRes.messages.filter(
                   (m) => m.is_mine === false && parseTimestampMs(m.created_at) > readMs
                 ).length;
                 chat.unread_count = unread;
               } else if (chat.unread_count === 0) {
-                // Never opened on this device: count incoming messages from other participants
                 const unread = msgRes.messages.filter((m) => m.is_mine === false).length;
                 chat.unread_count = unread;
               }
@@ -1512,40 +1850,21 @@ async function fetchChatsInternal(
         );
       }
 
-      // Resolve any remaining missing/generic DM titles by looking up peer ID in head_get_chat_contacts
-      const unresolvedWithPeerId = chats.filter((chat) => {
-        const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
-        return !isGroup && Boolean(chat.other_id) && isGenericHeadDmTitle(chat.title);
-      });
-      if (unresolvedWithPeerId.length > 0) {
-        try {
-          const contactsRes = await getChatContacts('head', userId, '', headAuth);
-          if (contactsRes.success && contactsRes.contacts.length > 0) {
-            const byId = new Map<string, ChatContactItem>();
-            contactsRes.contacts.forEach((c) => {
-              if (c.id) byId.set(c.id.trim().toLowerCase(), c);
-            });
-            unresolvedWithPeerId.forEach((chat) => {
-              const hit = byId.get(String(chat.other_id || '').trim().toLowerCase());
-              if (hit && hit.name && !isGenericHeadDmTitle(hit.name)) {
-                chat.title = hit.name;
-                if (!chat.other_role && (hit.role === 'teacher' || hit.role === 'parent')) {
-                  chat.other_role = hit.role;
-                }
-              }
-            });
-          }
-        } catch {
-          // Keep fallback title if contacts lookup fails
-        }
-      }
-
-      // Final fallback to remembered peer name (from New Chat / prior resolution) & persist resolved names
+      // Pass 3: match any newly discovered IDs/phones against contacts, then remembered peer store, & save resolved names
       for (const chat of chats) {
         const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
         if (isGroup) continue;
         if (isGenericHeadDmTitle(chat.title)) {
-          const mem = rememberedMap[chat.conversation_id];
+          applyContactMatch(chat);
+        }
+        if (isGenericHeadDmTitle(chat.title)) {
+          const mem = findRememberedMatch(
+            peerStore,
+            chat.conversation_id,
+            chat.other_id,
+            chat.other_phone,
+            chat.title
+          );
           if (mem?.peerName && !isGenericHeadDmTitle(mem.peerName)) {
             chat.title = mem.peerName;
             if (!chat.other_role && (mem.peerRole === 'teacher' || mem.peerRole === 'parent')) {
@@ -1558,6 +1877,7 @@ async function fetchChatsInternal(
             peerId: chat.other_id,
             peerRole: chat.other_role,
             peerName: chat.title,
+            peerPhone: chat.other_phone,
           });
         }
       }
@@ -1716,9 +2036,18 @@ export async function getChatMessages(
       }
 
       const senderId = String(item.sender_id ?? item.author_id ?? '').trim();
+      const senderPhone = String(
+        item.sender_phone ??
+          item.sender_whatsapp ??
+          item.sender_mobile ??
+          item.phone ??
+          item.whatsapp_number ??
+          ''
+      ).trim();
       messages.push({
         id,
         ...(senderId ? { sender_id: senderId } : {}),
+        ...(normalizePhoneDigits(senderPhone).length >= 7 ? { sender_phone: senderPhone } : {}),
         sender_name: senderName,
         ...(senderRole ? { sender_role: senderRole } : {}),
         body,
@@ -1728,6 +2057,28 @@ export async function getChatMessages(
         ...(mediaType ? { media_type: mediaType } : {}),
       });
     });
+
+    let peerHint: { peerId?: string; peerRole?: string; peerName?: string; peerPhone?: string } | undefined;
+    if (role === 'head' && row && typeof row === 'object') {
+      const hintSource =
+        row.conversation && typeof row.conversation === 'object' && !Array.isArray(row.conversation)
+          ? { ...row.conversation, ...row }
+          : row;
+      const extractedHint = extractPeerInfo(hintSource, 'head', userId);
+      if (
+        extractedHint.peerId ||
+        extractedHint.peerRole ||
+        extractedHint.peerName ||
+        extractedHint.peerPhone
+      ) {
+        peerHint = {
+          ...(extractedHint.peerId ? { peerId: extractedHint.peerId } : {}),
+          ...(extractedHint.peerRole ? { peerRole: extractedHint.peerRole } : {}),
+          ...(extractedHint.peerName ? { peerName: extractedHint.peerName } : {}),
+          ...(extractedHint.peerPhone ? { peerPhone: extractedHint.peerPhone } : {}),
+        };
+      }
+    }
 
     if (relativePathsToResolve.length > 0 && !readUrlActionMissing) {
       await Promise.all(
@@ -1762,7 +2113,7 @@ export async function getChatMessages(
       );
     }
 
-    return { success: true, messages };
+    return { success: true, messages, ...(peerHint ? { peerHint } : {}) };
   } catch (err) {
     return {
       success: false,
@@ -2451,6 +2802,8 @@ export async function getChatContacts(
       subjectNames: Set<string>;
       matchedSubjectNames: Set<string>;
       extraLabels: Set<string>;
+      phones: Set<string>;
+      altIds: Set<string>;
     };
 
     const mergedMap = new Map<string, MergedContact>();
@@ -2545,20 +2898,31 @@ export async function getChatContacts(
 
       const id = String(
         role === 'teacher'
-          ? item.parent_id ?? item.out_parent_id ?? item.id ?? ''
+          ? item.parent_id ?? item.out_parent_id ?? item.id ?? item.user_id ?? ''
           : role === 'parent'
             ? itemRole === 'head'
               ? item.head_id ?? item.out_head_id ?? item.id ?? '__principal__'
-              : item.teacher_id ?? item.out_teacher_id ?? item.id ?? ''
-            : item.id ?? item.teacher_id ?? item.out_teacher_id ?? item.parent_id ?? ''
+              : item.teacher_id ?? item.out_teacher_id ?? item.id ?? item.user_id ?? ''
+            : item.id ??
+                item.teacher_id ??
+                item.out_teacher_id ??
+                item.parent_id ??
+                item.out_parent_id ??
+                item.user_id ??
+                item.auth_user_id ??
+                ''
       ).trim();
       const name = String(
-        item.name ??
-          item.out_name ??
-          item.parent_name ??
-          item.teacher_name ??
-          item.out_teacher_name ??
-          item.head_name ??
+        extractNestedName(item) ||
+          item.name ||
+          item.out_name ||
+          item.full_name ||
+          item.display_name ||
+          item.parent_name ||
+          item.out_parent_name ||
+          item.teacher_name ||
+          item.out_teacher_name ||
+          item.head_name ||
           (itemRole === 'head' ? 'Principal' : '')
       ).trim();
       if (!id || !name) return;
@@ -2642,12 +3006,48 @@ export async function getChatContacts(
           subjectNames: new Set<string>(),
           matchedSubjectNames: new Set<string>(),
           extraLabels: new Set<string>(),
+          phones: new Set<string>(),
+          altIds: new Set<string>(),
         };
         mergedMap.set(key, entry);
       } else {
         if (resolvedIsHeadTeacher) entry.isHeadTeacher = true;
         if (rowHasClass) entry.hasAnyClassInfo = true;
         if (rowMatchesClass && rowHasClass) entry.matchesAllowedClass = true;
+      }
+
+      for (const alt of [
+        item.id,
+        item.teacher_id,
+        item.out_teacher_id,
+        item.parent_id,
+        item.out_parent_id,
+        item.user_id,
+        item.auth_user_id,
+        item.member_id,
+        item.contact_id,
+      ]) {
+        const s = String(alt ?? '').trim();
+        if (s) entry.altIds.add(s);
+      }
+      for (const ph of [
+        item.phone,
+        item.mobile,
+        item.whatsapp,
+        item.whatsapp_number,
+        item.phone_number,
+        item.contact_phone,
+        item.out_phone,
+        item.out_whatsapp,
+        item.out_whatsapp_number,
+        extractNestedPhone(item.user),
+        extractNestedPhone(item.teacher),
+        extractNestedPhone(item.parent),
+      ]) {
+        const rawPh = String(ph ?? '').trim();
+        if (normalizePhoneDigits(rawPh).length >= 7) {
+          entry.phones.add(rawPh);
+        }
       }
 
       classRefs.classNames.forEach((cn) => {
@@ -2757,12 +3157,16 @@ export async function getChatContacts(
         );
       });
 
+      const phoneList = Array.from(entry.phones);
+      const altIdList = Array.from(entry.altIds).filter((aid) => aid !== entry.id);
       contacts.push({
         id: entry.id,
         name: entry.name,
         ...(entry.itemRole ? { role: entry.itemRole } : {}),
         ...(entry.isHeadTeacher ? { isHeadTeacher: true } : {}),
         ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(' · ') } : {}),
+        ...(phoneList.length > 0 ? { phone: phoneList[0], phones: phoneList } : {}),
+        ...(altIdList.length > 0 ? { altIds: altIdList } : {}),
       });
     });
 

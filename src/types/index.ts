@@ -451,6 +451,7 @@ export interface ChatConversationItem {
   unread_count: number;
   other_id?: string;
   other_role?: string;
+  other_phone?: string;
   last_media_type?: ChatMediaType | null;
   has_last_attachment?: boolean;
 }
@@ -464,6 +465,7 @@ export interface ChatListResult {
 export interface ChatMessageItem {
   id: string;
   sender_id?: string;
+  sender_phone?: string;
   sender_name: string;
   sender_role?: string;
   body: string;
@@ -473,9 +475,17 @@ export interface ChatMessageItem {
   media_type?: ChatMediaType | null;
 }
 
+export interface ChatMessagesPeerHint {
+  peerId?: string;
+  peerRole?: string;
+  peerName?: string;
+  peerPhone?: string;
+}
+
 export interface ChatMessagesResult {
   success: boolean;
   messages: ChatMessageItem[];
+  peerHint?: ChatMessagesPeerHint;
   error?: string;
 }
 
@@ -494,6 +504,9 @@ export interface ChatContactItem {
   subtitle?: string;
   role?: string;
   isHeadTeacher?: boolean;
+  phone?: string;
+  phones?: string[];
+  altIds?: string[];
 }
 
 export interface ChatContactsResult {

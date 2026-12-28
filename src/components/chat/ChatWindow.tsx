@@ -26,7 +26,9 @@ import {
   getChatMessages,
   isGenericHeadDmTitle,
   isHeadChatKind,
+  isPhoneLikeLabel,
   isSafeMediaUrl,
+  phonesMatch,
   saveRememberedHeadPeer,
   sendChatMessage,
   uploadChatMedia,
@@ -115,7 +117,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   }, [conversation.conversation_id, conversation.title]);
 
   const applyResolvedPeerTitle = useCallback(
-    (name: string, peerId?: string, peerRole?: string) => {
+    (name: string, peerId?: string, peerRole?: string, peerPhone?: string) => {
       const cleanName = name.trim();
       if (!cleanName || isGenericHeadDmTitle(cleanName)) return;
       if (resolvedTitleRef.current === cleanName) return;
@@ -126,25 +128,67 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           peerId: peerId || conversation.other_id,
           peerRole: peerRole || conversation.other_role,
           peerName: cleanName,
+          peerPhone: peerPhone || conversation.other_phone,
         });
       }
       onTitleResolved?.(conversation.conversation_id, cleanName, peerRole);
     },
-    [role, schoolId, userId, conversation.conversation_id, conversation.other_id, conversation.other_role, onTitleResolved]
+    [
+      role,
+      schoolId,
+      userId,
+      conversation.conversation_id,
+      conversation.other_id,
+      conversation.other_role,
+      conversation.other_phone,
+      onTitleResolved,
+    ]
+  );
+
+  const matchContact = useCallback(
+    (contacts: Array<{ id: string; name: string; role?: string; phone?: string; phones?: string[]; altIds?: string[] }>, peerId?: string, peerPhone?: string) => {
+      const normId = String(peerId ?? '').trim().toLowerCase();
+      if (normId) {
+        const byId = contacts.find(
+          (c) =>
+            (c.id && c.id.trim().toLowerCase() === normId) ||
+            Boolean(c.altIds?.some((aid) => aid.trim().toLowerCase() === normId))
+        );
+        if (byId) return byId;
+      }
+      const phoneCands = [
+        peerPhone,
+        isPhoneLikeLabel(resolvedTitleRef.current) ? resolvedTitleRef.current : '',
+      ].filter(Boolean) as string[];
+      for (const ph of phoneCands) {
+        const byPh = contacts.find(
+          (c) =>
+            (c.phone && phonesMatch(ph, c.phone)) ||
+            Boolean(c.phones?.some((cp) => phonesMatch(ph, cp)))
+        );
+        if (byPh) return byPh;
+      }
+      return null;
+    },
+    []
   );
 
   useEffect(() => {
+    const hasLookupKey =
+      Boolean(conversation.other_id) ||
+      Boolean(conversation.other_phone) ||
+      isPhoneLikeLabel(resolvedTitleRef.current);
     if (
       role !== 'head' ||
       isGroup ||
       !headAccessToken ||
       !schoolId ||
-      !conversation.other_id ||
+      !hasLookupKey ||
       !isGenericHeadDmTitle(resolvedTitleRef.current)
     ) {
       return;
     }
-    const lookupKey = `${conversation.conversation_id}:${conversation.other_id}`;
+    const lookupKey = `${conversation.conversation_id}:${conversation.other_id || ''}:${conversation.other_phone || ''}:${resolvedTitleRef.current}`;
     if (contactsLookupTriedRef.current.has(lookupKey)) return;
     contactsLookupTriedRef.current.add(lookupKey);
 
@@ -156,13 +200,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           accessToken: headAccessToken,
         });
         if (cancelled || !mountedRef.current || !res.success) return;
-        const hit = res.contacts.find(
-          (c) =>
-            c.id &&
-            c.id.trim().toLowerCase() === conversation.other_id!.trim().toLowerCase()
-        );
+        const hit = matchContact(res.contacts, conversation.other_id, conversation.other_phone);
         if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
-          applyResolvedPeerTitle(hit.name, hit.id, hit.role);
+          applyResolvedPeerTitle(hit.name, hit.id, hit.role, hit.phone);
         }
       } catch {
         // Keep fallback title if lookup fails
@@ -180,6 +220,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     userId,
     conversation.conversation_id,
     conversation.other_id,
+    conversation.other_phone,
+    matchContact,
     applyResolvedPeerTitle,
   ]);
 
@@ -255,41 +297,64 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             !isGroup &&
             isGenericHeadDmTitle(resolvedTitleRef.current)
           ) {
-            const incomingNonHead = res.messages.filter(
-              (m) =>
-                m.is_mine === false &&
-                (!m.sender_role ||
-                  (!m.sender_role.includes('head') &&
-                    !m.sender_role.includes('principal') &&
-                    m.sender_role !== 'self')) &&
-                (!m.sender_id || m.sender_id !== userId)
-            );
-            const namedMsg = incomingNonHead.find(
-              (m) => m.sender_name && !isGenericHeadDmTitle(m.sender_name)
-            );
-            if (namedMsg) {
-              applyResolvedPeerTitle(namedMsg.sender_name, namedMsg.sender_id, namedMsg.sender_role);
-            } else if (headAuth) {
-              const candidatePeerId =
-                conversation.other_id ||
-                incomingNonHead.find((m) => Boolean(m.sender_id))?.sender_id ||
-                '';
-              const lookupKey = `${conversation.conversation_id}:${candidatePeerId}`;
-              if (candidatePeerId && !contactsLookupTriedRef.current.has(lookupKey)) {
-                contactsLookupTriedRef.current.add(lookupKey);
-                void getChatContacts('head', userId, '', headAuth)
-                  .then((contactsRes) => {
-                    if (!mountedRef.current || !contactsRes.success) return;
-                    const hit = contactsRes.contacts.find(
-                      (c) =>
-                        c.id &&
-                        c.id.trim().toLowerCase() === candidatePeerId.trim().toLowerCase()
-                    );
-                    if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
-                      applyResolvedPeerTitle(hit.name, hit.id, hit.role);
-                    }
-                  })
-                  .catch(() => undefined);
+            if (res.peerHint?.peerName && !isGenericHeadDmTitle(res.peerHint.peerName)) {
+              applyResolvedPeerTitle(
+                res.peerHint.peerName,
+                res.peerHint.peerId,
+                res.peerHint.peerRole,
+                res.peerHint.peerPhone
+              );
+            } else {
+              const incomingNonHead = res.messages.filter(
+                (m) =>
+                  m.is_mine === false &&
+                  (!m.sender_role ||
+                    (!m.sender_role.includes('head') &&
+                      !m.sender_role.includes('principal') &&
+                      m.sender_role !== 'self')) &&
+                  (!m.sender_id || m.sender_id !== userId)
+              );
+              const namedMsg = incomingNonHead.find(
+                (m) => m.sender_name && !isGenericHeadDmTitle(m.sender_name)
+              );
+              if (namedMsg) {
+                applyResolvedPeerTitle(
+                  namedMsg.sender_name,
+                  namedMsg.sender_id,
+                  namedMsg.sender_role,
+                  namedMsg.sender_phone
+                );
+              } else if (headAuth) {
+                const candidatePeerId =
+                  conversation.other_id ||
+                  res.peerHint?.peerId ||
+                  incomingNonHead.find((m) => Boolean(m.sender_id))?.sender_id ||
+                  '';
+                const candidatePeerPhone =
+                  conversation.other_phone ||
+                  res.peerHint?.peerPhone ||
+                  incomingNonHead.find(
+                    (m) => Boolean(m.sender_phone) || isPhoneLikeLabel(m.sender_name)
+                  )?.sender_phone ||
+                  incomingNonHead.find((m) => isPhoneLikeLabel(m.sender_name))?.sender_name ||
+                  '';
+                const lookupKey = `${conversation.conversation_id}:${candidatePeerId}:${candidatePeerPhone}`;
+                if ((candidatePeerId || candidatePeerPhone) && !contactsLookupTriedRef.current.has(lookupKey)) {
+                  contactsLookupTriedRef.current.add(lookupKey);
+                  void getChatContacts('head', userId, '', headAuth)
+                    .then((contactsRes) => {
+                      if (!mountedRef.current || !contactsRes.success) return;
+                      const hit = matchContact(
+                        contactsRes.contacts,
+                        candidatePeerId,
+                        candidatePeerPhone
+                      );
+                      if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
+                        applyResolvedPeerTitle(hit.name, hit.id, hit.role, hit.phone);
+                      }
+                    })
+                    .catch(() => undefined);
+                }
               }
             }
           }
@@ -327,8 +392,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       isGroup,
       conversation.conversation_id,
       conversation.other_id,
+      conversation.other_phone,
       scrollToBottom,
       onMessagesLoaded,
+      matchContact,
       applyResolvedPeerTitle,
     ]
   );
