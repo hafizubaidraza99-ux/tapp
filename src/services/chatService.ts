@@ -402,15 +402,35 @@ function extractNestedName(obj: unknown): string {
 
 interface ExtractedPeerInfo {
   peerId: string;
+  peerIds: string[];
   peerRole: string;
   peerName: string;
   peerPhone: string;
+  peerPhones: string[];
   hasDistinctPeerId: boolean;
   hasDistinctPeerName: boolean;
   hasExplicitNullTeacherAndParent: boolean;
   participantsOnlySelf: boolean;
   pairedSelfIds: boolean;
   explicitPeerMatchesSelf: boolean;
+}
+
+function addUniqueTrimmed(list: string[], raw: unknown): void {
+  const val = String(raw ?? '').trim();
+  if (!val) return;
+  const lower = val.toLowerCase();
+  if (!list.some((existing) => existing.toLowerCase() === lower)) {
+    list.push(val);
+  }
+}
+
+function addUniquePhone(list: string[], raw: unknown): void {
+  const val = String(raw ?? '').trim();
+  const digits = normalizePhoneDigits(val);
+  if (digits.length < 7) return;
+  if (!list.some((existing) => normalizePhoneDigits(existing) === digits)) {
+    list.push(val);
+  }
 }
 
 function extractPeerInfo(
@@ -423,11 +443,13 @@ function extractPeerInfo(
   const isGroup = kind.includes('group') || kind.includes('class');
 
   let peerId = '';
+  const peerIds: string[] = [];
   let peerRole = normalizeCompareText(
     item.other_role ?? item.peer_role ?? item.participant_role ?? item.target_role ?? ''
   );
   let peerName = '';
   let peerPhone = '';
+  const peerPhones: string[] = [];
   let participantsOnlySelf = false;
   let pairedSelfIds = false;
   let explicitPeerMatchesSelf = false;
@@ -437,6 +459,12 @@ function extractPeerInfo(
     if (!id) return '';
     if (normUserId && id === normUserId) return '';
     return id;
+  };
+
+  const capturePeerId = (raw: unknown): void => {
+    const id = isNonSelfId(raw);
+    if (!id) return;
+    addUniqueTrimmed(peerIds, id);
   };
 
   const isUsablePeerName = (raw: unknown): string => {
@@ -449,10 +477,10 @@ function extractPeerInfo(
   };
 
   const capturePhone = (raw: unknown): void => {
-    if (peerPhone) return;
     const val = String(raw ?? '').trim();
     if (normalizePhoneDigits(val).length >= 7) {
-      peerPhone = val;
+      if (!peerPhone) peerPhone = val;
+      addUniquePhone(peerPhones, val);
     }
   };
 
@@ -475,9 +503,14 @@ function extractPeerInfo(
         pairedSelfIds = true;
         break;
       }
-      if (!peerId && normUserId && v1 && v2 && v1 !== v2) {
-        if (v1 === normUserId) peerId = v2;
-        else if (v2 === normUserId) peerId = v1;
+      if (normUserId && v1 && v2 && v1 !== v2) {
+        if (v1 === normUserId) {
+          if (!peerId) peerId = v2;
+          capturePeerId(v2);
+        } else if (v2 === normUserId) {
+          if (!peerId) peerId = v1;
+          capturePeerId(v1);
+        }
       }
     }
   }
@@ -488,16 +521,20 @@ function extractPeerInfo(
   if (viewerRole === 'head') {
     if (teacherId) {
       peerId = teacherId;
+      capturePeerId(teacherId);
       if (!peerRole || isHeadLikeRole(peerRole)) peerRole = 'teacher';
     } else if (parentId) {
       peerId = parentId;
+      capturePeerId(parentId);
       if (!peerRole || isHeadLikeRole(peerRole)) peerRole = 'parent';
     }
   } else if (viewerRole === 'teacher' && parentId) {
     peerId = parentId;
+    capturePeerId(parentId);
     if (!peerRole) peerRole = 'parent';
   } else if (viewerRole === 'parent' && teacherId) {
     peerId = teacherId;
+    capturePeerId(teacherId);
     if (!peerRole) peerRole = 'teacher';
   }
 
@@ -553,6 +590,12 @@ function extractPeerInfo(
       if (!peerId && firstOther.id && (!normUserId || firstOther.id !== normUserId)) {
         peerId = firstOther.id;
       }
+      nonSelfEntries.forEach((e) => {
+        if (e.id && (!normUserId || e.id !== normUserId)) {
+          capturePeerId(e.id);
+        }
+        if (e.phone) capturePhone(e.phone);
+      });
       if (!peerRole && firstOther.role) {
         peerRole = firstOther.role;
       }
@@ -601,6 +644,14 @@ function extractPeerInfo(
 
   if (!isGroup && normUserId && genericPeerIdCandidates.includes(normUserId)) {
     explicitPeerMatchesSelf = true;
+  }
+
+  if (!isGroup && peerRole !== 'self') {
+    for (const candId of genericPeerIdCandidates) {
+      if (!normUserId || candId !== normUserId) {
+        capturePeerId(candId);
+      }
+    }
   }
 
   if (!peerId) {
@@ -699,8 +750,9 @@ function extractPeerInfo(
       (!normUserId || !lastSenderId || lastSenderId !== normUserId);
 
     if (isNonSelfSender) {
-      if (!peerId && lastSenderId && (!normUserId || lastSenderId !== normUserId)) {
-        peerId = lastSenderId;
+      if (lastSenderId && (!normUserId || lastSenderId !== normUserId)) {
+        capturePeerId(lastSenderId);
+        if (!peerId) peerId = lastSenderId;
       }
       if (!peerRole && (lastSenderRole === 'teacher' || lastSenderRole === 'parent')) {
         peerRole = lastSenderRole;
@@ -743,7 +795,7 @@ function extractPeerInfo(
   ]) {
     capturePhone(phoneCand);
   }
-  if (!isGroup && viewerRole === 'head') {
+  if (!isGroup && (viewerRole === 'head' || !isHeadChatKind(kind, peerRole))) {
     if (isPhoneLikeLabel(item.title)) capturePhone(item.title);
     if (isPhoneLikeLabel(item.other_name)) capturePhone(item.other_name);
     if (isPhoneLikeLabel(item.teacher_name)) capturePhone(item.teacher_name);
@@ -760,11 +812,16 @@ function extractPeerInfo(
     !teacherId &&
     !parentId;
 
+  if (peerId) addUniqueTrimmed(peerIds, peerId);
+  if (peerPhone) addUniquePhone(peerPhones, peerPhone);
+
   return {
     peerId,
+    peerIds,
     peerRole,
     peerName,
     peerPhone,
+    peerPhones,
     hasDistinctPeerId: Boolean(peerId),
     hasDistinctPeerName: Boolean(peerName),
     hasExplicitNullTeacherAndParent,
@@ -1345,10 +1402,13 @@ function mapChatRow(
   const rawUnread = Number(rawUnreadVal);
 
   const kind = String(merged.kind ?? '').trim().toLowerCase();
+  const isGroup = kind.includes('group') || kind.includes('class');
   const peer = extractPeerInfo(merged, viewerRole, viewerUserId);
   const otherRole = peer.peerRole;
   const otherId = peer.peerId;
   const otherPhone = peer.peerPhone;
+  const peerIds = isGroup ? [] : peer.peerIds;
+  const peerPhones = isGroup ? [] : peer.peerPhones;
   const title = resolveChatTitle(merged, kind, otherRole, viewerRole, viewerUserId);
 
   // Extract last message from string or nested object across plausible gateway field names
@@ -1441,6 +1501,8 @@ function mapChatRow(
     ...(otherId ? { other_id: otherId } : {}),
     ...(otherRole ? { other_role: otherRole } : {}),
     ...(otherPhone ? { other_phone: otherPhone } : {}),
+    ...(peerIds.length > 0 ? { peer_ids: peerIds } : {}),
+    ...(peerPhones.length > 0 ? { peer_phones: peerPhones } : {}),
     ...(lastMediaType ? { last_media_type: lastMediaType } : {}),
     ...(hasLastAttachment ? { has_last_attachment: true } : {}),
   };
@@ -1451,7 +1513,13 @@ function mapStartConversation(
   fallbackTitle: string,
   fallbackKind: string = 'direct',
   viewerRole?: UserRole,
-  peerMeta?: { other_id?: string; other_role?: string },
+  peerMeta?: {
+    other_id?: string;
+    other_role?: string;
+    other_phone?: string;
+    peer_ids?: string[];
+    peer_phones?: string[];
+  },
   viewerUserId?: string
 ): ChatConversationItem | null {
   const nested =
@@ -1475,6 +1543,22 @@ function mapStartConversation(
   const otherRole = String(
     peerMeta?.other_role ?? row.other_role ?? nested?.other_role ?? extracted.peerRole ?? ''
   ).trim().toLowerCase();
+  const otherPhone = String(
+    peerMeta?.other_phone ?? extracted.peerPhone ?? ''
+  ).trim();
+
+  const peerIds: string[] = [];
+  if (otherId) addUniqueTrimmed(peerIds, otherId);
+  (peerMeta?.peer_ids || []).forEach((id) => addUniqueTrimmed(peerIds, id));
+  extracted.peerIds.forEach((id) => addUniqueTrimmed(peerIds, id));
+  const filteredPeerIds = viewerUserId
+    ? peerIds.filter((id) => id !== viewerUserId.trim())
+    : peerIds;
+
+  const peerPhones: string[] = [];
+  if (otherPhone) addUniquePhone(peerPhones, otherPhone);
+  (peerMeta?.peer_phones || []).forEach((ph) => addUniquePhone(peerPhones, ph));
+  extracted.peerPhones.forEach((ph) => addUniquePhone(peerPhones, ph));
 
   let title: string;
   if (viewerRole === 'head') {
@@ -1505,6 +1589,9 @@ function mapStartConversation(
     unread_count: 0,
     ...(otherId ? { other_id: otherId } : {}),
     ...(otherRole ? { other_role: otherRole } : {}),
+    ...(otherPhone ? { other_phone: otherPhone } : {}),
+    ...(filteredPeerIds.length > 0 ? { peer_ids: filteredPeerIds } : {}),
+    ...(peerPhones.length > 0 ? { peer_phones: peerPhones } : {}),
   };
 }
 
@@ -1519,6 +1606,422 @@ function chatListCacheKey(role: UserRole, userId: string, schoolId?: string): st
   return `chat:list:${role}:${schoolId || ''}:${userId}`;
 }
 
+const lastUnfilteredNonSelfChats = new Map<string, ChatConversationItem[]>();
+
+function isGroupKind(kind?: string): boolean {
+  const k = normalizeCompareText(kind);
+  return k.includes('group') || k.includes('class');
+}
+
+function isPrincipalOfficeChat(chat: ChatConversationItem): boolean {
+  return (
+    !isGroupKind(chat.kind) &&
+    (isHeadChatKind(chat.kind, chat.other_role) || isPrincipalOfficeLabel(chat.title))
+  );
+}
+
+function hasChatPreview(chat: ChatConversationItem): boolean {
+  return Boolean(
+    (chat.last_message && chat.last_message.trim().length > 0) ||
+      chat.last_media_type ||
+      chat.has_last_attachment
+  );
+}
+
+function hasResolvedDirectTitle(chat: ChatConversationItem, viewerRole: UserRole): boolean {
+  if (viewerRole === 'head') {
+    return !isGenericHeadDmTitle(chat.title);
+  }
+  const lower = normalizeCompareText(chat.title);
+  return (
+    !isBlankOrUnknownName(chat.title) &&
+    !isPhoneLikeLabel(chat.title) &&
+    lower !== 'chat' &&
+    lower !== 'direct' &&
+    lower !== 'direct chat' &&
+    lower !== 'dm' &&
+    lower !== 'conversation' &&
+    lower !== 'message' &&
+    lower !== 'teacher' &&
+    lower !== 'parent'
+  );
+}
+
+function collectChatPeerIds(chat: ChatConversationItem, viewerUserId?: string): string[] {
+  const normSelf = String(viewerUserId ?? '').trim().toLowerCase();
+  const out: string[] = [];
+  const candidates = [chat.other_id, ...(chat.peer_ids || [])];
+  for (const raw of candidates) {
+    const id = String(raw ?? '').trim();
+    if (!id) continue;
+    const lower = id.toLowerCase();
+    if (normSelf && lower === normSelf) continue;
+    if (lower === '__principal__') continue;
+    if (!out.includes(lower)) out.push(lower);
+  }
+  return out;
+}
+
+function collectChatPeerPhones(chat: ChatConversationItem): string[] {
+  const out: string[] = [];
+  const candidates = [
+    chat.other_phone,
+    ...(chat.peer_phones || []),
+    isPhoneLikeLabel(chat.title) ? chat.title : '',
+  ];
+  for (const raw of candidates) {
+    const digits = normalizePhoneDigits(raw);
+    if (digits.length >= 7 && !out.includes(digits)) {
+      out.push(digits);
+    }
+  }
+  return out;
+}
+
+function hasConflictingStrictRole(roleA?: string, roleB?: string): boolean {
+  const a = normalizeCompareText(roleA);
+  const b = normalizeCompareText(roleB);
+  return (a === 'teacher' && b === 'parent') || (a === 'parent' && b === 'teacher');
+}
+
+export interface PeerMatchTarget {
+  id?: string;
+  altIds?: string[];
+  phone?: string;
+  phones?: string[];
+  role?: string;
+}
+
+/**
+ * Checks whether an existing conversation matches a direct peer by real identity
+ * (ID / altIds / phone suffix matching). Never matches groups, self-chats,
+ * Principal Office rows for teacher/parent contacts, or generic titles alone.
+ */
+export function doesChatMatchPeer(
+  chat: ChatConversationItem | null | undefined,
+  peer: PeerMatchTarget,
+  viewerRole: UserRole,
+  viewerUserId?: string,
+  viewerSchoolId?: string
+): boolean {
+  if (!chat) return false;
+  if (isGroupKind(chat.kind)) return false;
+  if (isSelfConversationItem(chat, viewerRole, viewerUserId, viewerSchoolId)) return false;
+
+  const targetRole = normalizeCompareText(peer.role);
+  if (viewerRole !== 'head' && targetRole !== 'head' && isPrincipalOfficeChat(chat)) {
+    return false;
+  }
+
+  if (hasConflictingStrictRole(targetRole, chat.other_role)) {
+    return false;
+  }
+
+  const normSelf = String(viewerUserId ?? '').trim().toLowerCase();
+  const targetIds = new Set<string>();
+  for (const raw of [peer.id, ...(peer.altIds || [])]) {
+    const lower = String(raw ?? '').trim().toLowerCase();
+    if (!lower || lower === '__principal__' || (normSelf && lower === normSelf)) continue;
+    targetIds.add(lower);
+  }
+
+  if (targetIds.size > 0) {
+    const chatIds = collectChatPeerIds(chat, viewerUserId);
+    if (chatIds.some((id) => targetIds.has(id))) {
+      return true;
+    }
+  }
+
+  const targetPhones: string[] = [];
+  for (const raw of [peer.phone, ...(peer.phones || [])]) {
+    const digits = normalizePhoneDigits(raw);
+    if (digits.length >= 7 && !targetPhones.includes(digits)) {
+      targetPhones.push(digits);
+    }
+  }
+
+  if (targetPhones.length > 0) {
+    const chatPhones = collectChatPeerPhones(chat);
+    for (const tp of targetPhones) {
+      if (chatPhones.some((cp) => phonesMatch(tp, cp))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function pickBetterChatRow(
+  a: ChatConversationItem,
+  b: ChatConversationItem,
+  viewerRole: UserRole
+): number {
+  const aMs = parseTimestampMs(a.last_at);
+  const bMs = parseTimestampMs(b.last_at);
+  if (aMs !== bMs) return bMs - aMs;
+
+  const aPreview = hasChatPreview(a) ? 1 : 0;
+  const bPreview = hasChatPreview(b) ? 1 : 0;
+  if (aPreview !== bPreview) return bPreview - aPreview;
+
+  const aTitle = hasResolvedDirectTitle(a, viewerRole) ? 1 : 0;
+  const bTitle = hasResolvedDirectTitle(b, viewerRole) ? 1 : 0;
+  if (aTitle !== bTitle) return bTitle - aTitle;
+
+  const aUnread = Number.isFinite(a.unread_count) ? a.unread_count : 0;
+  const bUnread = Number.isFinite(b.unread_count) ? b.unread_count : 0;
+  if (aUnread !== bUnread) return bUnread - aUnread;
+
+  return 0;
+}
+
+function mergeDirectCluster(
+  members: ChatConversationItem[],
+  viewerRole: UserRole,
+  viewerUserId?: string
+): ChatConversationItem {
+  if (members.length === 1) return members[0];
+  const sorted = [...members].sort((a, b) => pickBetterChatRow(a, b, viewerRole));
+  const winner: ChatConversationItem = { ...sorted[0] };
+  const winnerMs = parseTimestampMs(winner.last_at);
+
+  const mergedPeerIds: string[] = [];
+  const mergedPeerPhones: string[] = [];
+
+  for (const row of sorted) {
+    if (row.other_id) addUniqueTrimmed(mergedPeerIds, row.other_id);
+    (row.peer_ids || []).forEach((id) => addUniqueTrimmed(mergedPeerIds, id));
+    if (row.other_phone) addUniquePhone(mergedPeerPhones, row.other_phone);
+    (row.peer_phones || []).forEach((ph) => addUniquePhone(mergedPeerPhones, ph));
+    if (isPhoneLikeLabel(row.title)) addUniquePhone(mergedPeerPhones, row.title);
+
+    if (!winner.other_id && row.other_id) winner.other_id = row.other_id;
+    if (!winner.other_role && row.other_role) winner.other_role = row.other_role;
+    if (!winner.other_phone && row.other_phone) winner.other_phone = row.other_phone;
+    if (!hasResolvedDirectTitle(winner, viewerRole) && hasResolvedDirectTitle(row, viewerRole)) {
+      winner.title = row.title;
+    }
+    if (!hasChatPreview(winner) && hasChatPreview(row)) {
+      const rowMs = parseTimestampMs(row.last_at);
+      if (winnerMs === 0 || rowMs === winnerMs) {
+        winner.last_message = row.last_message;
+        if (row.last_media_type) winner.last_media_type = row.last_media_type;
+        if (row.has_last_attachment) winner.has_last_attachment = true;
+      }
+    }
+  }
+
+  const normSelf = String(viewerUserId ?? '').trim();
+  const cleanIds = normSelf
+    ? mergedPeerIds.filter((id) => id !== normSelf && id.toLowerCase() !== '__principal__')
+    : mergedPeerIds.filter((id) => id.toLowerCase() !== '__principal__');
+  if (cleanIds.length > 0) winner.peer_ids = cleanIds;
+  if (mergedPeerPhones.length > 0) winner.peer_phones = mergedPeerPhones;
+  return winner;
+}
+
+/**
+ * Deduplicates legacy duplicate direct (1:1) conversations for the same peer across all roles.
+ * Keeps the latest/best row per peer. Never merges group chats or distinct unknown-peer DMs.
+ */
+export function dedupeDirectConversations(
+  chats: ChatConversationItem[],
+  viewerRole: UserRole,
+  viewerUserId?: string,
+  viewerSchoolId?: string
+): ChatConversationItem[] {
+  if (chats.length <= 1) return chats;
+
+  // Dedupe exact duplicate conversation_ids first while preserving best metadata
+  const byConvId = new Map<string, ChatConversationItem>();
+  const uniqueRows: ChatConversationItem[] = [];
+  for (const chat of chats) {
+    if (!chat) continue;
+    const cid = chat.conversation_id;
+    const existing = byConvId.get(cid);
+    if (!existing) {
+      byConvId.set(cid, chat);
+      uniqueRows.push(chat);
+    } else {
+      const merged = isGroupKind(chat.kind)
+        ? pickBetterChatRow(existing, chat, viewerRole) <= 0
+          ? existing
+          : chat
+        : mergeDirectCluster([existing, chat], viewerRole, viewerUserId);
+      const idx = uniqueRows.indexOf(existing);
+      if (idx >= 0) uniqueRows[idx] = merged;
+      byConvId.set(cid, merged);
+    }
+  }
+
+  if (uniqueRows.length <= 1) return uniqueRows;
+
+  // Union-find over direct chat indices
+  const parent = uniqueRows.map((_, i) => i);
+  const find = (x: number): number => {
+    let cur = x;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  // Precompute identity metadata per direct row
+  const meta = uniqueRows.map((chat) => {
+    const isGroup = isGroupKind(chat.kind);
+    const isSelf = isSelfConversationItem(chat, viewerRole, viewerUserId, viewerSchoolId);
+    const isHeadDm = viewerRole !== 'head' && !isGroup && isPrincipalOfficeChat(chat);
+    const peerIds = isGroup || isSelf || isHeadDm ? [] : collectChatPeerIds(chat, viewerUserId);
+    const peerPhones = isGroup || isSelf || isHeadDm ? [] : collectChatPeerPhones(chat);
+    return { isGroup, isSelf, isHeadDm, peerIds, peerPhones, role: normalizeCompareText(chat.other_role) };
+  });
+
+  const canMergePair = (i: number, j: number): boolean => {
+    if (meta[i].isGroup || meta[j].isGroup) return false;
+    if (meta[i].isSelf || meta[j].isSelf) return false;
+    if (meta[i].isHeadDm || meta[j].isHeadDm) {
+      return meta[i].isHeadDm && meta[j].isHeadDm;
+    }
+    if (hasConflictingStrictRole(meta[i].role, meta[j].role)) return false;
+    return true;
+  };
+
+  // Union all Principal Office DM rows for teacher/parent
+  let firstHeadDmIdx = -1;
+  for (let i = 0; i < uniqueRows.length; i++) {
+    if (meta[i].isHeadDm) {
+      if (firstHeadDmIdx === -1) firstHeadDmIdx = i;
+      else union(firstHeadDmIdx, i);
+    }
+  }
+
+  // Index by peer ID
+  const idToIndices = new Map<string, number[]>();
+  for (let i = 0; i < uniqueRows.length; i++) {
+    for (const id of meta[i].peerIds) {
+      const list = idToIndices.get(id);
+      if (list) list.push(i);
+      else idToIndices.set(id, [i]);
+    }
+  }
+  for (const indices of idToIndices.values()) {
+    for (let a = 0; a < indices.length; a++) {
+      for (let b = a + 1; b < indices.length; b++) {
+        if (canMergePair(indices[a], indices[b])) {
+          union(indices[a], indices[b]);
+        }
+      }
+    }
+  }
+
+  // Pairwise phone suffix check only across direct rows with phones
+  const phoneRowIndices: number[] = [];
+  for (let i = 0; i < uniqueRows.length; i++) {
+    if (meta[i].peerPhones.length > 0) phoneRowIndices.push(i);
+  }
+  for (let a = 0; a < phoneRowIndices.length; a++) {
+    const i = phoneRowIndices[a];
+    for (let b = a + 1; b < phoneRowIndices.length; b++) {
+      const j = phoneRowIndices[b];
+      if (!canMergePair(i, j)) continue;
+      if (find(i) === find(j)) continue;
+      const phoneOverlap = meta[i].peerPhones.some((pi) =>
+        meta[j].peerPhones.some((pj) => phonesMatch(pi, pj))
+      );
+      if (phoneOverlap) {
+        union(i, j);
+      }
+    }
+  }
+
+  // Collect clusters in original appearance order
+  const clusters = new Map<number, ChatConversationItem[]>();
+  const clusterOrder: number[] = [];
+  for (let i = 0; i < uniqueRows.length; i++) {
+    const root = find(i);
+    const list = clusters.get(root);
+    if (list) list.push(uniqueRows[i]);
+    else {
+      clusters.set(root, [uniqueRows[i]]);
+      clusterOrder.push(root);
+    }
+  }
+
+  const result = clusterOrder.map((root) => {
+    const group = clusters.get(root)!;
+    if (group.length === 1 || isGroupKind(group[0].kind)) return group[0];
+    return mergeDirectCluster(group, viewerRole, viewerUserId);
+  });
+
+  // Sort by latest activity descending (stable for rows without timestamps)
+  result.sort((a, b) => parseTimestampMs(b.last_at) - parseTimestampMs(a.last_at));
+  return result;
+}
+
+/**
+ * Upserts a newly opened or created conversation into the local chat list
+ * without ever leaving duplicate rows for the same peer or conversation_id.
+ */
+export function upsertChatInList(
+  list: ChatConversationItem[],
+  incoming: ChatConversationItem,
+  viewerRole: UserRole,
+  viewerUserId?: string,
+  viewerSchoolId?: string
+): ChatConversationItem[] {
+  if (!incoming || isSelfConversationItem(incoming, viewerRole, viewerUserId, viewerSchoolId)) {
+    return list;
+  }
+
+  const existingIdx = list.findIndex((c) => c.conversation_id === incoming.conversation_id);
+  let next: ChatConversationItem[];
+  if (existingIdx >= 0) {
+    const existing = list[existingIdx];
+    const merged: ChatConversationItem = {
+      ...existing,
+      ...incoming,
+      title: hasResolvedDirectTitle(incoming, viewerRole)
+        ? incoming.title
+        : hasResolvedDirectTitle(existing, viewerRole)
+          ? existing.title
+          : incoming.title || existing.title,
+      last_message: incoming.last_message || existing.last_message,
+      last_at:
+        parseTimestampMs(incoming.last_at) >= parseTimestampMs(existing.last_at)
+          ? incoming.last_at || existing.last_at
+          : existing.last_at,
+      unread_count: existing.unread_count,
+      ...(existing.last_media_type && !incoming.last_media_type
+        ? { last_media_type: existing.last_media_type }
+        : {}),
+      ...(existing.has_last_attachment && !incoming.has_last_attachment
+        ? { has_last_attachment: true }
+        : {}),
+    };
+    next = list.map((c, idx) => (idx === existingIdx ? merged : c));
+  } else {
+    next = [incoming, ...list];
+  }
+
+  const deduped = dedupeDirectConversations(next, viewerRole, viewerUserId, viewerSchoolId);
+  // Keep a brand-new empty chat (no last_at) pinned at the top if it was just inserted
+  if (existingIdx === -1 && !incoming.last_at) {
+    const matchIdx = deduped.findIndex((c) => c.conversation_id === incoming.conversation_id);
+    if (matchIdx > 0) {
+      const [item] = deduped.splice(matchIdx, 1);
+      deduped.unshift(item);
+    }
+  }
+  return deduped;
+}
+
 export function peekChatsCache(
   role: UserRole,
   userId: string,
@@ -1530,12 +2033,15 @@ export function peekChatsCache(
   const nonSelf = hit.value.chats.filter(
     (c) => !isSelfConversationItem(c, role, userId, schoolId)
   );
-  return filterHiddenDeletedChats(nonSelf, role, userId, schoolId);
+  const visible = filterHiddenDeletedChats(nonSelf, role, userId, schoolId);
+  return dedupeDirectConversations(visible, role, userId, schoolId);
 }
 
 export function invalidateChatsCache(role: UserRole, userId: string, schoolId?: string): void {
   if (!userId) return;
-  invalidateCachePrefix(chatListCacheKey(role, userId, schoolId));
+  const prefix = chatListCacheKey(role, userId, schoolId);
+  invalidateCachePrefix(prefix);
+  lastUnfilteredNonSelfChats.delete(prefix);
 }
 
 /**
@@ -1885,8 +2391,14 @@ async function fetchChatsInternal(
       chats.sort((a, b) => parseTimestampMs(b.last_at) - parseTimestampMs(a.last_at));
     }
 
+    if (role !== 'head') {
+      chats.sort((a, b) => parseTimestampMs(b.last_at) - parseTimestampMs(a.last_at));
+    }
+
+    lastUnfilteredNonSelfChats.set(chatListCacheKey(role, userId, headAuth?.schoolId), chats);
     const visibleChats = filterHiddenDeletedChats(chats, role, userId, headAuth?.schoolId);
-    return { success: true, chats: visibleChats };
+    const dedupedChats = dedupeDirectConversations(visibleChats, role, userId, headAuth?.schoolId);
+    return { success: true, chats: dedupedChats };
   } catch (err) {
     return {
       success: false,
@@ -3196,15 +3708,96 @@ export async function getChatContacts(
   }
 }
 
+export interface StartDirectChatPeerHints {
+  altIds?: string[];
+  phone?: string;
+  phones?: string[];
+}
+
+const inFlightStartChats = new Map<string, Promise<StartChatResult>>();
+
+function runStartChatGuarded(
+  flightKey: string,
+  work: () => Promise<StartChatResult>
+): Promise<StartChatResult> {
+  const existing = inFlightStartChats.get(flightKey);
+  if (existing) return existing;
+
+  const promise = work().finally(() => {
+    inFlightStartChats.delete(flightKey);
+  });
+  inFlightStartChats.set(flightKey, promise);
+  return promise;
+}
+
+async function findExistingDirectChatFresh(params: {
+  role: UserRole;
+  userId: string;
+  pin: string;
+  headAuth?: HeadChatAuth;
+  peer?: PeerMatchTarget;
+  matchPrincipalOffice?: boolean;
+}): Promise<{ ok: boolean; match?: ChatConversationItem; wasHidden?: boolean; error?: string }> {
+  const { role, userId, pin, headAuth, peer, matchPrincipalOffice } = params;
+  const chatsRes = await getChats(role, userId, pin, headAuth, { force: true });
+  if (!chatsRes.success) {
+    // Fallback check against in-memory cache before failing — never create blind on refresh error
+    const cached = peekChatsCache(role, userId, headAuth?.schoolId);
+    if (cached && cached.length > 0) {
+      const cachedMatch = matchPrincipalOffice
+        ? cached.find((c) => isPrincipalOfficeChat(c))
+        : peer
+          ? cached.find((c) => doesChatMatchPeer(c, peer, role, userId, headAuth?.schoolId))
+          : undefined;
+      if (cachedMatch) return { ok: true, match: cachedMatch };
+    }
+    return {
+      ok: false,
+      error: chatsRes.error || 'Could not verify existing chats. Please try again.',
+    };
+  }
+
+  const visibleMatch = matchPrincipalOffice
+    ? chatsRes.chats.find((c) => isPrincipalOfficeChat(c))
+    : peer
+      ? chatsRes.chats.find((c) => doesChatMatchPeer(c, peer, role, userId, headAuth?.schoolId))
+      : undefined;
+  if (visibleMatch) {
+    return { ok: true, match: visibleMatch };
+  }
+
+  // Also check unfiltered non-self list (e.g., if user previously deleted/hid the DM locally)
+  const rawList = lastUnfilteredNonSelfChats.get(chatListCacheKey(role, userId, headAuth?.schoolId));
+  if (rawList && rawList.length > 0) {
+    const rawMatches = rawList.filter((c) =>
+      matchPrincipalOffice
+        ? isPrincipalOfficeChat(c)
+        : peer
+          ? doesChatMatchPeer(c, peer, role, userId, headAuth?.schoolId)
+          : false
+    );
+    if (rawMatches.length > 0) {
+      const dedupedRaw = dedupeDirectConversations(rawMatches, role, userId, headAuth?.schoolId);
+      if (dedupedRaw[0]) {
+        return { ok: true, match: dedupedRaw[0], wasHidden: true };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
 /**
  * Head / Principal: start or open direct chat with a teacher or parent.
+ * Always re-checks the fresh chat list first and opens an existing DM without calling create.
  */
 export async function startHeadDirectChat(
   headId: string,
   headAuth: HeadChatAuth,
   targetRole: 'teacher' | 'parent',
   targetId: string,
-  targetName: string
+  targetName: string,
+  peerHints?: StartDirectChatPeerHints
 ): Promise<StartChatResult> {
   if (!headId || !headAuth?.accessToken || !targetId) {
     return { success: false, error: 'Could not open this chat. Please try again.' };
@@ -3218,104 +3811,173 @@ export async function startHeadDirectChat(
     return { success: false, error: 'You cannot start a chat with yourself.' };
   }
 
-  try {
-    const { data, error } = await gatewayAction('head_start_chat', {
-      access_token: headAuth.accessToken,
-      head_id: headId,
-      school_id: headAuth.schoolId,
-      target_role: targetRole,
-      target_id: targetId,
-      participant_type: targetRole,
-      participant_id: targetId,
-      created_by_type: 'head',
-      created_by_id: headId,
-    });
-
-    if (error) {
-      if (isUnknownActionError(error)) {
-        return { success: false, error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+  const flightKey = `head:${headAuth.schoolId || ''}:${headId}:${targetRole}:${targetId.trim().toLowerCase()}`;
+  return runStartChatGuarded(flightKey, async () => {
+    try {
+      const existingCheck = await findExistingDirectChatFresh({
+        role: 'head',
+        userId: headId,
+        pin: '',
+        headAuth,
+        peer: {
+          id: targetId,
+          altIds: peerHints?.altIds,
+          phone: peerHints?.phone,
+          phones: peerHints?.phones,
+          role: targetRole,
+        },
+      });
+      if (!existingCheck.ok) {
+        return { success: false, error: existingCheck.error };
       }
-      const serverMsg =
-        (typeof error === 'string' && error.trim()) ||
-        (typeof error.message === 'string' && error.message.trim()) ||
-        (typeof error.error === 'string' && error.error.trim()) ||
-        (typeof error.details === 'string' && error.details.trim()) ||
-        (typeof error.detail === 'string' && error.detail.trim()) ||
-        (typeof error.hint === 'string' && error.hint.trim()) ||
-        (typeof error.reason === 'string' && error.reason.trim()) ||
-        (typeof error.msg === 'string' && error.msg.trim()) ||
-        '';
-      return {
-        success: false,
-        error:
-          serverMsg && serverMsg !== CONNECTION_ERROR_MESSAGE
-            ? serverMsg
-            : isConnectionError(error)
-              ? CONNECTION_ERROR_MESSAGE
-              : 'Could not open this chat. Please try again.',
-      };
-    }
+      if (existingCheck.match) {
+        const existing = existingCheck.match;
+        const resolvedTitle =
+          !isGenericHeadDmTitle(existing.title)
+            ? existing.title
+            : targetName && !isGenericHeadDmTitle(targetName)
+              ? targetName.trim()
+              : existing.title;
+        const mergedIds: string[] = [];
+        if (existing.other_id) addUniqueTrimmed(mergedIds, existing.other_id);
+        (existing.peer_ids || []).forEach((id) => addUniqueTrimmed(mergedIds, id));
+        addUniqueTrimmed(mergedIds, targetId);
+        (peerHints?.altIds || []).forEach((id) => addUniqueTrimmed(mergedIds, id));
+        const mergedPhones: string[] = [];
+        if (existing.other_phone) addUniquePhone(mergedPhones, existing.other_phone);
+        (existing.peer_phones || []).forEach((ph) => addUniquePhone(mergedPhones, ph));
+        if (peerHints?.phone) addUniquePhone(mergedPhones, peerHints.phone);
+        (peerHints?.phones || []).forEach((ph) => addUniquePhone(mergedPhones, ph));
 
-    const row = extractFirstRow(data);
-    if (!row || row.success === false || row.ok === false) {
-      const serverMsg =
-        (row && typeof row.message === 'string' && row.message.trim()) ||
-        (row && typeof row.error === 'string' && row.error.trim()) ||
-        (row && typeof row.details === 'string' && row.details.trim()) ||
-        (row && typeof row.detail === 'string' && row.detail.trim()) ||
-        (row && typeof row.hint === 'string' && row.hint.trim()) ||
-        (row && typeof row.reason === 'string' && row.reason.trim()) ||
-        '';
-      return {
-        success: false,
-        error: serverMsg || 'Could not open this chat. Please try again.',
-      };
-    }
+        const conversation: ChatConversationItem = {
+          ...existing,
+          title: resolvedTitle,
+          other_id: existing.other_id || targetId,
+          other_role: existing.other_role || targetRole,
+          ...(existing.other_phone || peerHints?.phone
+            ? { other_phone: existing.other_phone || peerHints?.phone }
+            : {}),
+          ...(mergedIds.length > 0 ? { peer_ids: mergedIds } : {}),
+          ...(mergedPhones.length > 0 ? { peer_phones: mergedPhones } : {}),
+        };
 
-    const conversation = mapStartConversation(
-      row,
-      targetName || (targetRole === 'teacher' ? 'Teacher' : 'Parent'),
-      'direct',
-      'head',
-      { other_id: targetId, other_role: targetRole },
-      headId
-    );
-    if (!conversation) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
-    }
-
-    if (isGenericHeadDmTitle(conversation.title)) {
-      try {
-        const contactsRes = await getChatContacts('head', headId, '', headAuth);
-        if (contactsRes.success && contactsRes.contacts.length > 0) {
-          const hit = contactsRes.contacts.find(
-            (c) => c.id && c.id.trim().toLowerCase() === targetId.trim().toLowerCase()
-          );
-          if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
-            conversation.title = hit.name;
-          }
+        saveRememberedHeadPeer(headAuth.schoolId, headId, conversation.conversation_id, {
+          peerId: conversation.other_id || targetId,
+          peerRole: conversation.other_role || targetRole,
+          peerName: !isGenericHeadDmTitle(conversation.title) ? conversation.title : undefined,
+          peerPhone: conversation.other_phone || peerHints?.phone,
+        });
+        if (existingCheck.wasHidden) {
+          unhideDeletedChat('head', headId, conversation.conversation_id, headAuth.schoolId);
         }
-      } catch {
-        // Keep best available title if lookup fails
+        return { success: true, conversation };
       }
-    }
 
-    saveRememberedHeadPeer(headAuth.schoolId, headId, conversation.conversation_id, {
-      peerId: targetId,
-      peerRole: targetRole,
-      peerName: !isGenericHeadDmTitle(conversation.title) ? conversation.title : undefined,
-    });
-    unhideDeletedChat('head', headId, conversation.conversation_id, headAuth.schoolId);
-    invalidateChatsCache('head', headId, headAuth.schoolId);
-    return { success: true, conversation };
-  } catch (err) {
-    return {
-      success: false,
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not open this chat. Please try again.',
-    };
-  }
+      const { data, error } = await gatewayAction('head_start_chat', {
+        access_token: headAuth.accessToken,
+        head_id: headId,
+        school_id: headAuth.schoolId,
+        target_role: targetRole,
+        target_id: targetId,
+        participant_type: targetRole,
+        participant_id: targetId,
+        created_by_type: 'head',
+        created_by_id: headId,
+      });
+
+      if (error) {
+        if (isUnknownActionError(error)) {
+          return { success: false, error: HEAD_CHAT_NOT_DEPLOYED_ERROR };
+        }
+        const serverMsg =
+          (typeof error === 'string' && error.trim()) ||
+          (typeof error.message === 'string' && error.message.trim()) ||
+          (typeof error.error === 'string' && error.error.trim()) ||
+          (typeof error.details === 'string' && error.details.trim()) ||
+          (typeof error.detail === 'string' && error.detail.trim()) ||
+          (typeof error.hint === 'string' && error.hint.trim()) ||
+          (typeof error.reason === 'string' && error.reason.trim()) ||
+          (typeof error.msg === 'string' && error.msg.trim()) ||
+          '';
+        return {
+          success: false,
+          error:
+            serverMsg && serverMsg !== CONNECTION_ERROR_MESSAGE
+              ? serverMsg
+              : isConnectionError(error)
+                ? CONNECTION_ERROR_MESSAGE
+                : 'Could not open this chat. Please try again.',
+        };
+      }
+
+      const row = extractFirstRow(data);
+      if (!row || row.success === false || row.ok === false) {
+        const serverMsg =
+          (row && typeof row.message === 'string' && row.message.trim()) ||
+          (row && typeof row.error === 'string' && row.error.trim()) ||
+          (row && typeof row.details === 'string' && row.details.trim()) ||
+          (row && typeof row.detail === 'string' && row.detail.trim()) ||
+          (row && typeof row.hint === 'string' && row.hint.trim()) ||
+          (row && typeof row.reason === 'string' && row.reason.trim()) ||
+          '';
+        return {
+          success: false,
+          error: serverMsg || 'Could not open this chat. Please try again.',
+        };
+      }
+
+      const conversation = mapStartConversation(
+        row,
+        targetName || (targetRole === 'teacher' ? 'Teacher' : 'Parent'),
+        'direct',
+        'head',
+        {
+          other_id: targetId,
+          other_role: targetRole,
+          other_phone: peerHints?.phone,
+          peer_ids: peerHints?.altIds,
+          peer_phones: peerHints?.phones,
+        },
+        headId
+      );
+      if (!conversation) {
+        return { success: false, error: 'Could not open this chat. Please try again.' };
+      }
+
+      if (isGenericHeadDmTitle(conversation.title)) {
+        try {
+          const contactsRes = await getChatContacts('head', headId, '', headAuth);
+          if (contactsRes.success && contactsRes.contacts.length > 0) {
+            const hit = contactsRes.contacts.find(
+              (c) => c.id && c.id.trim().toLowerCase() === targetId.trim().toLowerCase()
+            );
+            if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
+              conversation.title = hit.name;
+            }
+          }
+        } catch {
+          // Keep best available title if lookup fails
+        }
+      }
+
+      saveRememberedHeadPeer(headAuth.schoolId, headId, conversation.conversation_id, {
+        peerId: targetId,
+        peerRole: targetRole,
+        peerName: !isGenericHeadDmTitle(conversation.title) ? conversation.title : undefined,
+        peerPhone: conversation.other_phone || peerHints?.phone,
+      });
+      unhideDeletedChat('head', headId, conversation.conversation_id, headAuth.schoolId);
+      invalidateChatsCache('head', headId, headAuth.schoolId);
+      return { success: true, conversation };
+    } catch (err) {
+      return {
+        success: false,
+        error: isConnectionError(err)
+          ? CONNECTION_ERROR_MESSAGE
+          : 'Could not open this chat. Please try again.',
+      };
+    }
+  });
 }
 
 /**
@@ -3329,44 +3991,71 @@ export async function startTeacherHeadChat(
     return { success: false, error: 'Please sign in again to start a chat.' };
   }
 
-  try {
-    const { data, error } = await gatewayRpc('start_teacher_head_chat', {
-      p_teacher_id: teacherId,
-      p_pin: pin,
-    });
+  const flightKey = `teacher::${teacherId}:__principal_office__`;
+  return runStartChatGuarded(flightKey, async () => {
+    try {
+      const existingCheck = await findExistingDirectChatFresh({
+        role: 'teacher',
+        userId: teacherId,
+        pin,
+        matchPrincipalOffice: true,
+      });
+      if (!existingCheck.ok) {
+        return { success: false, error: existingCheck.error };
+      }
+      if (existingCheck.match) {
+        if (existingCheck.wasHidden) {
+          unhideDeletedChat('teacher', teacherId, existingCheck.match.conversation_id);
+        }
+        return {
+          success: true,
+          conversation: {
+            ...existingCheck.match,
+            title: isBlankOrUnknownName(existingCheck.match.title)
+              ? 'Principal Office'
+              : existingCheck.match.title,
+          },
+        };
+      }
 
-    if (error) {
-      const msg = extractChatErrorMessage(error);
+      const { data, error } = await gatewayRpc('start_teacher_head_chat', {
+        p_teacher_id: teacherId,
+        p_pin: pin,
+      });
+
+      if (error) {
+        const msg = extractChatErrorMessage(error);
+        return {
+          success: false,
+          error: isConnectionError(error)
+            ? CONNECTION_ERROR_MESSAGE
+            : msg || 'Could not open this chat. Please try again.',
+        };
+      }
+
+      const row = extractFirstRow(data);
+      if (!isRpcSuccess(row)) {
+        const msg = extractChatErrorMessage(row);
+        return { success: false, error: msg || 'Could not open this chat. Please try again.' };
+      }
+
+      const conversation = mapStartConversation(row!, 'Principal Office', 'head', 'teacher');
+      if (!conversation) {
+        return { success: false, error: 'Could not open this chat. Please try again.' };
+      }
+
+      unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
+      invalidateChatsCache('teacher', teacherId);
+      return { success: true, conversation };
+    } catch (err) {
       return {
         success: false,
-        error: isConnectionError(error)
+        error: isConnectionError(err)
           ? CONNECTION_ERROR_MESSAGE
-          : msg || 'Could not open this chat. Please try again.',
+          : 'Could not open this chat. Please try again.',
       };
     }
-
-    const row = extractFirstRow(data);
-    if (!isRpcSuccess(row)) {
-      const msg = extractChatErrorMessage(row);
-      return { success: false, error: msg || 'Could not open this chat. Please try again.' };
-    }
-
-    const conversation = mapStartConversation(row!, 'Principal Office', 'head', 'teacher');
-    if (!conversation) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
-    }
-
-    unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
-    invalidateChatsCache('teacher', teacherId);
-    return { success: true, conversation };
-  } catch (err) {
-    return {
-      success: false,
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not open this chat. Please try again.',
-    };
-  }
+  });
 }
 
 /**
@@ -3376,7 +4065,8 @@ export async function startTeacherParentChat(
   teacherId: string,
   pin: string,
   parentId: string,
-  parentName: string
+  parentName: string,
+  peerHints?: StartDirectChatPeerHints
 ): Promise<StartChatResult> {
   if (!teacherId || !pin || !parentId) {
     return { success: false, error: 'Could not open this chat. Please try again.' };
@@ -3385,45 +4075,94 @@ export async function startTeacherParentChat(
     return { success: false, error: 'You cannot start a chat with yourself.' };
   }
 
-  try {
-    const { data, error } = await gatewayRpc('start_teacher_parent_chat', {
-      p_teacher_id: teacherId,
-      p_pin: pin,
-      p_parent_id: parentId,
-    });
+  const flightKey = `teacher::${teacherId}:parent:${parentId.trim().toLowerCase()}`;
+  return runStartChatGuarded(flightKey, async () => {
+    try {
+      const existingCheck = await findExistingDirectChatFresh({
+        role: 'teacher',
+        userId: teacherId,
+        pin,
+        peer: {
+          id: parentId,
+          altIds: peerHints?.altIds,
+          phone: peerHints?.phone,
+          phones: peerHints?.phones,
+          role: 'parent',
+        },
+      });
+      if (!existingCheck.ok) {
+        return { success: false, error: existingCheck.error };
+      }
+      if (existingCheck.match) {
+        const existing = existingCheck.match;
+        if (existingCheck.wasHidden) {
+          unhideDeletedChat('teacher', teacherId, existing.conversation_id);
+        }
+        return {
+          success: true,
+          conversation: {
+            ...existing,
+            title: hasResolvedDirectTitle(existing, 'teacher')
+              ? existing.title
+              : parentName || existing.title || 'Parent',
+            other_id: existing.other_id || parentId,
+            other_role: existing.other_role || 'parent',
+          },
+        };
+      }
 
-    if (error) {
-      const msg = extractChatErrorMessage(error);
+      const { data, error } = await gatewayRpc('start_teacher_parent_chat', {
+        p_teacher_id: teacherId,
+        p_pin: pin,
+        p_parent_id: parentId,
+      });
+
+      if (error) {
+        const msg = extractChatErrorMessage(error);
+        return {
+          success: false,
+          error: isConnectionError(error)
+            ? CONNECTION_ERROR_MESSAGE
+            : msg || 'Could not open this chat. Please try again.',
+        };
+      }
+
+      const row = extractFirstRow(data);
+      if (!isRpcSuccess(row)) {
+        const msg = extractChatErrorMessage(row);
+        return { success: false, error: msg || 'Could not open this chat. Please try again.' };
+      }
+
+      const conversation = mapStartConversation(
+        row!,
+        parentName || 'Parent',
+        'direct',
+        'teacher',
+        {
+          other_id: parentId,
+          other_role: 'parent',
+          other_phone: peerHints?.phone,
+          peer_ids: peerHints?.altIds,
+          peer_phones: peerHints?.phones,
+        },
+        teacherId
+      );
+      if (!conversation) {
+        return { success: false, error: 'Could not open this chat. Please try again.' };
+      }
+
+      unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
+      invalidateChatsCache('teacher', teacherId);
+      return { success: true, conversation };
+    } catch (err) {
       return {
         success: false,
-        error: isConnectionError(error)
+        error: isConnectionError(err)
           ? CONNECTION_ERROR_MESSAGE
-          : msg || 'Could not open this chat. Please try again.',
+          : 'Could not open this chat. Please try again.',
       };
     }
-
-    const row = extractFirstRow(data);
-    if (!isRpcSuccess(row)) {
-      const msg = extractChatErrorMessage(row);
-      return { success: false, error: msg || 'Could not open this chat. Please try again.' };
-    }
-
-    const conversation = mapStartConversation(row!, parentName || 'Parent', 'direct', 'teacher');
-    if (!conversation) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
-    }
-
-    unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
-    invalidateChatsCache('teacher', teacherId);
-    return { success: true, conversation };
-  } catch (err) {
-    return {
-      success: false,
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not open this chat. Please try again.',
-    };
-  }
+  });
 }
 
 /**
@@ -3433,7 +4172,8 @@ export async function startParentTeacherChat(
   parentId: string,
   pin: string,
   teacherId: string,
-  teacherName: string
+  teacherName: string,
+  peerHints?: StartDirectChatPeerHints
 ): Promise<StartChatResult> {
   if (!parentId || !pin || !teacherId) {
     return { success: false, error: 'Could not open this chat. Please try again.' };
@@ -3442,45 +4182,94 @@ export async function startParentTeacherChat(
     return { success: false, error: 'You cannot start a chat with yourself.' };
   }
 
-  try {
-    const { data, error } = await gatewayRpc('start_parent_teacher_chat', {
-      p_parent_id: parentId,
-      p_pin: pin,
-      p_teacher_id: teacherId,
-    });
+  const flightKey = `parent::${parentId}:teacher:${teacherId.trim().toLowerCase()}`;
+  return runStartChatGuarded(flightKey, async () => {
+    try {
+      const existingCheck = await findExistingDirectChatFresh({
+        role: 'parent',
+        userId: parentId,
+        pin,
+        peer: {
+          id: teacherId,
+          altIds: peerHints?.altIds,
+          phone: peerHints?.phone,
+          phones: peerHints?.phones,
+          role: 'teacher',
+        },
+      });
+      if (!existingCheck.ok) {
+        return { success: false, error: existingCheck.error };
+      }
+      if (existingCheck.match) {
+        const existing = existingCheck.match;
+        if (existingCheck.wasHidden) {
+          unhideDeletedChat('parent', parentId, existing.conversation_id);
+        }
+        return {
+          success: true,
+          conversation: {
+            ...existing,
+            title: hasResolvedDirectTitle(existing, 'parent')
+              ? existing.title
+              : teacherName || existing.title || 'Teacher',
+            other_id: existing.other_id || teacherId,
+            other_role: existing.other_role || 'teacher',
+          },
+        };
+      }
 
-    if (error) {
-      const msg = extractChatErrorMessage(error);
+      const { data, error } = await gatewayRpc('start_parent_teacher_chat', {
+        p_parent_id: parentId,
+        p_pin: pin,
+        p_teacher_id: teacherId,
+      });
+
+      if (error) {
+        const msg = extractChatErrorMessage(error);
+        return {
+          success: false,
+          error: isConnectionError(error)
+            ? CONNECTION_ERROR_MESSAGE
+            : msg || 'Could not open this chat. Please try again.',
+        };
+      }
+
+      const row = extractFirstRow(data);
+      if (!isRpcSuccess(row)) {
+        const msg = extractChatErrorMessage(row);
+        return { success: false, error: msg || 'Could not open this chat. Please try again.' };
+      }
+
+      const conversation = mapStartConversation(
+        row!,
+        teacherName || 'Teacher',
+        'direct',
+        'parent',
+        {
+          other_id: teacherId,
+          other_role: 'teacher',
+          other_phone: peerHints?.phone,
+          peer_ids: peerHints?.altIds,
+          peer_phones: peerHints?.phones,
+        },
+        parentId
+      );
+      if (!conversation) {
+        return { success: false, error: 'Could not open this chat. Please try again.' };
+      }
+
+      unhideDeletedChat('parent', parentId, conversation.conversation_id);
+      invalidateChatsCache('parent', parentId);
+      return { success: true, conversation };
+    } catch (err) {
       return {
         success: false,
-        error: isConnectionError(error)
+        error: isConnectionError(err)
           ? CONNECTION_ERROR_MESSAGE
-          : msg || 'Could not open this chat. Please try again.',
+          : 'Could not open this chat. Please try again.',
       };
     }
-
-    const row = extractFirstRow(data);
-    if (!isRpcSuccess(row)) {
-      const msg = extractChatErrorMessage(row);
-      return { success: false, error: msg || 'Could not open this chat. Please try again.' };
-    }
-
-    const conversation = mapStartConversation(row!, teacherName || 'Teacher', 'direct', 'parent');
-    if (!conversation) {
-      return { success: false, error: 'Could not open this chat. Please try again.' };
-    }
-
-    unhideDeletedChat('parent', parentId, conversation.conversation_id);
-    invalidateChatsCache('parent', parentId);
-    return { success: true, conversation };
-  } catch (err) {
-    return {
-      success: false,
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not open this chat. Please try again.',
-    };
-  }
+  });
 }
 
 /**
@@ -3495,47 +4284,74 @@ export async function startParentHeadChat(
     return { success: false, error: 'Please sign in again to start a chat.' };
   }
 
-  try {
-    const { data, error } = await gatewayRpc('start_parent_head_chat', {
-      p_parent_id: parentId,
-      p_pin: pin,
-    });
+  const flightKey = `parent::${parentId}:__principal_office__`;
+  return runStartChatGuarded(flightKey, async () => {
+    try {
+      const existingCheck = await findExistingDirectChatFresh({
+        role: 'parent',
+        userId: parentId,
+        pin,
+        matchPrincipalOffice: true,
+      });
+      if (!existingCheck.ok) {
+        return { success: false, error: existingCheck.error };
+      }
+      if (existingCheck.match) {
+        if (existingCheck.wasHidden) {
+          unhideDeletedChat('parent', parentId, existingCheck.match.conversation_id);
+        }
+        return {
+          success: true,
+          conversation: {
+            ...existingCheck.match,
+            title: isBlankOrUnknownName(existingCheck.match.title)
+              ? headName || 'Principal'
+              : existingCheck.match.title,
+          },
+        };
+      }
 
-    if (error) {
-      const msg = extractChatErrorMessage(error);
+      const { data, error } = await gatewayRpc('start_parent_head_chat', {
+        p_parent_id: parentId,
+        p_pin: pin,
+      });
+
+      if (error) {
+        const msg = extractChatErrorMessage(error);
+        return {
+          success: false,
+          error: isConnectionError(error)
+            ? CONNECTION_ERROR_MESSAGE
+            : msg || 'Could not open Principal chat (start_parent_head_chat not available on server).',
+        };
+      }
+
+      const row = extractFirstRow(data);
+      if (!isRpcSuccess(row)) {
+        const msg = extractChatErrorMessage(row);
+        return {
+          success: false,
+          error: msg || 'Could not open Principal chat. Please try again.',
+        };
+      }
+
+      const conversation = mapStartConversation(row!, headName || 'Principal', 'head', 'parent');
+      if (!conversation) {
+        return { success: false, error: 'Could not open Principal chat. Please try again.' };
+      }
+
+      unhideDeletedChat('parent', parentId, conversation.conversation_id);
+      invalidateChatsCache('parent', parentId);
+      return { success: true, conversation };
+    } catch (err) {
       return {
         success: false,
-        error: isConnectionError(error)
+        error: isConnectionError(err)
           ? CONNECTION_ERROR_MESSAGE
-          : msg || 'Could not open Principal chat (start_parent_head_chat not available on server).',
+          : 'Could not open Principal chat. Please try again.',
       };
     }
-
-    const row = extractFirstRow(data);
-    if (!isRpcSuccess(row)) {
-      const msg = extractChatErrorMessage(row);
-      return {
-        success: false,
-        error: msg || 'Could not open Principal chat. Please try again.',
-      };
-    }
-
-    const conversation = mapStartConversation(row!, headName || 'Principal', 'head', 'parent');
-    if (!conversation) {
-      return { success: false, error: 'Could not open Principal chat. Please try again.' };
-    }
-
-    unhideDeletedChat('parent', parentId, conversation.conversation_id);
-    invalidateChatsCache('parent', parentId);
-    return { success: true, conversation };
-  } catch (err) {
-    return {
-      success: false,
-      error: isConnectionError(err)
-        ? CONNECTION_ERROR_MESSAGE
-        : 'Could not open Principal chat. Please try again.',
-    };
-  }
+  });
 }
 
 function extractChatErrorMessage(source: any, rpcName?: string): string {

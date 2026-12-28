@@ -37,6 +37,7 @@ import {
   startParentTeacherChat,
   startParentHeadChat,
   startHeadDirectChat,
+  upsertChatInList,
   getTeacherTeachingClasses,
   createClassGroup,
 } from '../../services/chatService';
@@ -91,6 +92,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const [loadingContacts, setLoadingContacts] = useState<boolean>(false);
   const [contactsError, setContactsError] = useState<string | null>(null);
   const [startingContactId, setStartingContactId] = useState<string | null>(null);
+  const startingPeerRef = useRef<string | null>(null);
   const [startChatError, setStartChatError] = useState<string | null>(null);
   const [contactSearch, setContactSearch] = useState<string>('');
 
@@ -227,12 +229,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   };
 
   const handleStartPrincipalChat = async () => {
-    if (role !== 'teacher' || startingContactId) return;
+    if (role !== 'teacher' || startingContactId || startingPeerRef.current) return;
+    startingPeerRef.current = '__principal_office__';
     setStartingContactId('__principal_office__');
     setStartChatError(null);
     try {
       const res = await startTeacherHeadChat(userId, pin);
       if (res.success && res.conversation) {
+        setChats((prev) => upsertChatInList(prev, res.conversation!, role, userId, schoolId));
         setShowContacts(false);
         setActiveConversation(res.conversation);
       } else {
@@ -241,12 +245,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     } catch {
       setStartChatError('Could not open this chat. Please try again.');
     } finally {
+      startingPeerRef.current = null;
       setStartingContactId(null);
     }
   };
 
   const handleStartContactChat = async (contact: ChatContactItem) => {
-    if (startingContactId) return;
+    if (startingContactId || startingPeerRef.current) return;
     // Never open or create a self-chat
     if (
       (role === 'head' &&
@@ -255,8 +260,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     ) {
       return;
     }
+    startingPeerRef.current = contact.id;
     setStartingContactId(contact.id);
     setStartChatError(null);
+    const peerHints = {
+      altIds: contact.altIds,
+      phone: contact.phone,
+      phones: contact.phones,
+    };
     try {
       const res =
         role === 'head' && headAccessToken && schoolId
@@ -265,37 +276,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               { schoolId, accessToken: headAccessToken },
               contact.role === 'teacher' ? 'teacher' : 'parent',
               contact.id,
-              contact.name
+              contact.name,
+              peerHints
             )
           : role === 'teacher'
-            ? await startTeacherParentChat(userId, pin, contact.id, contact.name)
+            ? await startTeacherParentChat(userId, pin, contact.id, contact.name, peerHints)
             : contact.role === 'head'
               ? await startParentHeadChat(userId, pin, contact.name)
-              : await startParentTeacherChat(userId, pin, contact.id, contact.name);
+              : await startParentTeacherChat(userId, pin, contact.id, contact.name, peerHints);
 
       if (res.success && res.conversation) {
         if (isSelfConversationItem(res.conversation, role, userId, schoolId)) {
           setStartChatError('You cannot start a chat with yourself.');
           return;
         }
-        if (role === 'head') {
-          setChats((prev) => {
-            const exists = prev.some((c) => c.conversation_id === res.conversation!.conversation_id);
-            if (exists) {
-              return prev.map((c) =>
-                c.conversation_id === res.conversation!.conversation_id
-                  ? {
-                      ...c,
-                      title: res.conversation!.title,
-                      ...(res.conversation!.other_id ? { other_id: res.conversation!.other_id } : {}),
-                      ...(res.conversation!.other_role ? { other_role: res.conversation!.other_role } : {}),
-                    }
-                  : c
-              );
-            }
-            return [res.conversation!, ...prev];
-          });
-        }
+        setChats((prev) => upsertChatInList(prev, res.conversation!, role, userId, schoolId));
         setShowContacts(false);
         setActiveConversation(res.conversation);
       } else {
@@ -304,6 +299,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     } catch {
       setStartChatError('Could not open this chat. Please try again.');
     } finally {
+      startingPeerRef.current = null;
       setStartingContactId(null);
     }
   };

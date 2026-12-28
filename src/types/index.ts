@@ -452,6 +452,8 @@ export interface ChatConversationItem {
   other_id?: string;
   other_role?: string;
   other_phone?: string;
+  peer_ids?: string[];
+  peer_phones?: string[];
   last_media_type?: ChatMediaType | null;
   has_last_attachment?: boolean;
 }
