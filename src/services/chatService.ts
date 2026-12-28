@@ -251,32 +251,320 @@ function isUnknownActionError(err: any): boolean {
   return status === 404 || msg.includes('unknown_action') || msg.includes('unknown action');
 }
 
-function resolveChatTitle(item: Record<string, any>, kind: string, otherRole: string): string {
+function normalizeCompareText(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function isPrincipalOfficeLabel(value: unknown): boolean {
+  const norm = normalizeCompareText(value);
+  return (
+    norm === 'principal office' ||
+    norm === "principal's office" ||
+    norm === 'principals office' ||
+    norm === 'principal' ||
+    norm === 'school principal' ||
+    norm === 'school head' ||
+    norm === 'head office' ||
+    norm === 'my office'
+  );
+}
+
+function isHeadLikeRole(value: unknown): boolean {
+  const norm = normalizeCompareText(value);
+  return (
+    norm === 'head' ||
+    norm === 'principal' ||
+    norm === 'school_head' ||
+    norm === 'principal_office' ||
+    norm === 'office' ||
+    norm === 'admin' ||
+    norm === 'director' ||
+    norm === 'self'
+  );
+}
+
+function extractNestedId(obj: unknown): string {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
+  const r = obj as Record<string, any>;
+  return String(
+    r.id ??
+      r.user_id ??
+      r.participant_id ??
+      r.head_id ??
+      r.principal_id ??
+      r.teacher_id ??
+      r.parent_id ??
+      ''
+  ).trim();
+}
+
+/**
+ * Detects whether a raw chat list row represents a self-conversation (or Principal Office duplicate shown to a Principal).
+ * Never filters out Teachers/Parents messaging Principal Office unless their own ID is duplicated as the peer.
+ */
+export function isSelfConversationRow(
+  item: Record<string, any>,
+  viewerRole?: UserRole,
+  viewerUserId?: string,
+  viewerSchoolId?: string
+): boolean {
+  if (!item || typeof item !== 'object') return false;
+
+  const normUserId = String(viewerUserId ?? '').trim();
+  const normSchoolId = String(viewerSchoolId ?? '').trim();
+  const kind = normalizeCompareText(item.kind);
+  const otherRole = normalizeCompareText(
+    item.other_role ?? item.peer_role ?? item.participant_role ?? item.target_role ?? ''
+  );
+  const isGroup = kind.includes('group') || kind.includes('class');
+
+  if (
+    item.is_self === true ||
+    item.is_self === 'true' ||
+    item.is_self === 1 ||
+    item.is_self_chat === true ||
+    item.is_self_chat === 'true' ||
+    item.self_chat === true ||
+    item.self_chat === 'true' ||
+    item.isSelf === true
+  ) {
+    return true;
+  }
+
+  // Check participant/member arrays if returned by backend
+  for (const arrKey of ['participants', 'members', 'users']) {
+    const arr = item[arrKey];
+    if (!Array.isArray(arr) || arr.length === 0) continue;
+
+    const entries: Array<{ id: string; role: string }> = [];
+    arr.forEach((el: any) => {
+      if (typeof el === 'string' || typeof el === 'number') {
+        const id = String(el).trim();
+        if (id) entries.push({ id, role: '' });
+      } else if (el && typeof el === 'object') {
+        const id = extractNestedId(el);
+        const r = normalizeCompareText(
+          el.role ?? el.user_role ?? el.type ?? el.participant_role ?? ''
+        );
+        if (id || r) entries.push({ id, role: r });
+      }
+    });
+
+    if (entries.length > 0 && !isGroup) {
+      const ids = entries.map((e) => e.id).filter(Boolean);
+      if (ids.length > 0) {
+        if (normUserId && ids.every((id) => id === normUserId)) {
+          return true;
+        }
+        if (
+          ids.length >= 2 &&
+          new Set(ids).size === 1 &&
+          (!normUserId || ids[0] === normUserId || (viewerRole === 'head' && ids[0] === normSchoolId))
+        ) {
+          return true;
+        }
+      }
+      if (
+        viewerRole === 'head' &&
+        entries.every((e) => isHeadLikeRole(e.role)) &&
+        !entries.some((e) => e.id && e.id !== normUserId && e.id !== normSchoolId)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  // Check paired endpoint IDs
+  const pairedFields: Array<[string, string]> = [
+    ['participant_a_id', 'participant_b_id'],
+    ['participant_1_id', 'participant_2_id'],
+    ['user_a_id', 'user_b_id'],
+    ['user_1_id', 'user_2_id'],
+    ['sender_id', 'recipient_id'],
+    ['from_id', 'to_id'],
+    ['created_by_id', 'target_id'],
+    ['initiator_id', 'peer_id'],
+  ];
+  for (const [k1, k2] of pairedFields) {
+    const v1 = String(item[k1] ?? '').trim();
+    const v2 = String(item[k2] ?? '').trim();
+    if (v1 && v2 && v1 === v2 && !isGroup) {
+      return true;
+    }
+  }
+
+  // Explicit peer IDs returned by gateway/RPC
+  const explicitPeerIds = [
+    item.other_id,
+    item.other_user_id,
+    item.peer_id,
+    item.recipient_id,
+    item.target_id,
+    item.participant_id,
+    item.contact_id,
+    extractNestedId(item.other_user),
+    extractNestedId(item.peer),
+    extractNestedId(item.recipient),
+    extractNestedId(item.participant),
+    extractNestedId(item.other),
+    extractNestedId(item.contact),
+  ]
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+
+  if (!isGroup && normUserId && explicitPeerIds.includes(normUserId)) {
+    return true;
+  }
+
+  // Role-specific checks for teacher / parent
+  if (!isGroup && (viewerRole === 'teacher' || viewerRole === 'parent')) {
+    if (otherRole === viewerRole) {
+      const ownPeerCandidates = [
+        ...explicitPeerIds,
+        viewerRole === 'teacher' ? item.teacher_id : item.parent_id,
+      ]
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean);
+      if (
+        normUserId &&
+        (ownPeerCandidates.length === 0 || ownPeerCandidates.every((id) => id === normUserId))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Principal / Head checks: Principal must NEVER see self or 'Principal Office' conversations
+  if (viewerRole === 'head' && !isGroup) {
+    if (isHeadLikeRole(otherRole)) {
+      return true;
+    }
+
+    const peerPrincipalIds = [item.other_head_id, item.principal_id]
+      .map((v) => String(v ?? '').trim())
+      .filter(Boolean);
+    if (
+      normUserId &&
+      peerPrincipalIds.includes(normUserId) &&
+      otherRole !== 'teacher' &&
+      otherRole !== 'parent'
+    ) {
+      return true;
+    }
+
+    const nonHeadPeerIds = [item.teacher_id, item.out_teacher_id, item.parent_id, item.out_parent_id]
+      .map((v) => String(v ?? '').trim())
+      .filter((id) => id && id !== normUserId && id !== normSchoolId);
+
+    const hasDistinctNonSelfPeer =
+      ((otherRole === 'teacher' || otherRole === 'parent') &&
+        explicitPeerIds.some((id) => id !== normUserId && id !== normSchoolId)) ||
+      nonHeadPeerIds.length > 0;
+
+    if (!hasDistinctNonSelfPeer) {
+      const itemHeadId = String(item.head_id ?? item.out_head_id ?? '').trim();
+      const itemUserId = String(item.user_id ?? '').trim();
+      if (
+        (normUserId && (itemHeadId === normUserId || itemUserId === normUserId)) ||
+        (normSchoolId && explicitPeerIds.includes(normSchoolId)) ||
+        kind === 'head' ||
+        kind === 'principal' ||
+        kind === 'principal_office' ||
+        kind === 'office' ||
+        kind === 'self'
+      ) {
+        return true;
+      }
+    }
+
+    // Even if IDs are missing/mismatched, never display a conversation titled 'Principal Office' to the Principal
+    const rawTitle = String(item.title ?? '').trim();
+    const resolvedTitle = resolveChatTitle(item, kind, otherRole, 'head');
+    if (isPrincipalOfficeLabel(rawTitle) || isPrincipalOfficeLabel(resolvedTitle)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function isSelfConversationItem(
+  chat: ChatConversationItem | null | undefined,
+  viewerRole?: UserRole,
+  viewerUserId?: string,
+  viewerSchoolId?: string
+): boolean {
+  if (!chat) return false;
+  if (viewerRole !== 'head') return false;
+  const kind = normalizeCompareText(chat.kind);
+  if (kind.includes('group') || kind.includes('class')) return false;
+  if (isHeadLikeRole(chat.other_role)) return true;
+  if (
+    (kind === 'head' || kind === 'principal' || kind === 'principal_office' || kind === 'office' || kind === 'self') &&
+    chat.other_role !== 'teacher' &&
+    chat.other_role !== 'parent'
+  ) {
+    return true;
+  }
+  return isPrincipalOfficeLabel(chat.title);
+}
+
+function resolveChatTitle(
+  item: Record<string, any>,
+  kind: string,
+  otherRole: string,
+  viewerRole?: UserRole
+): string {
   const rawTitle = String(item.title ?? '').trim();
-  if (!isBlankOrUnknownName(rawTitle) && rawTitle.toLowerCase() !== 'chat') {
+  const skipPrincipalRawTitle =
+    viewerRole === 'head' &&
+    isPrincipalOfficeLabel(rawTitle) &&
+    (otherRole === 'teacher' ||
+      otherRole === 'parent' ||
+      Boolean(item.teacher_name || item.parent_name || item.other_name || item.peer_name));
+
+  if (!skipPrincipalRawTitle && !isBlankOrUnknownName(rawTitle) && rawTitle.toLowerCase() !== 'chat') {
     return rawTitle;
   }
 
-  const candidateFields = [
-    item.head_name,
-    item.school_head_name,
-    item.principal_name,
+  const peerCandidateFields = [
     item.other_name,
     item.peer_name,
     item.other_user_name,
     item.recipient_name,
     item.participant_name,
+    item.contact_name,
     item.teacher_name,
     item.parent_name,
   ];
-  for (const candidate of candidateFields) {
+
+  const headCandidateFields = [
+    item.head_name,
+    item.school_head_name,
+    item.principal_name,
+  ];
+
+  const orderedCandidates =
+    viewerRole === 'head'
+      ? peerCandidateFields
+      : [...headCandidateFields, ...peerCandidateFields];
+
+  for (const candidate of orderedCandidates) {
     const clean = String(candidate ?? '').trim();
     if (!isBlankOrUnknownName(clean)) {
       return clean;
     }
   }
 
-  if (isHeadChatKind(kind, otherRole)) {
+  if (viewerRole === 'head' && isPrincipalOfficeLabel(rawTitle)) {
+    return rawTitle;
+  }
+
+  if (viewerRole !== 'head' && isHeadChatKind(kind, otherRole)) {
     return 'Principal';
   }
 
@@ -359,7 +647,158 @@ function parseTimestampMs(value?: string | null): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-function mapChatRow(item: any): ChatConversationItem | null {
+interface DeletedChatRecord {
+  deletedAt: string;
+  lastAtAtDelete: string;
+  lastMessageAtDelete: string;
+}
+
+function deletedChatsStorageKey(role: UserRole, userId: string, schoolId?: string): string {
+  const scope =
+    role === 'head' && schoolId ? `${role}:${schoolId}:${userId}` : `${role}:${userId}`;
+  return `chat_deleted_conversations:${scope}`;
+}
+
+function getDeletedChatsMap(
+  role: UserRole,
+  userId: string,
+  schoolId?: string
+): Record<string, DeletedChatRecord> {
+  if (!userId) return {};
+  try {
+    const raw = localStorage.getItem(deletedChatsStorageKey(role, userId, schoolId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, DeletedChatRecord> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const rec = v as Record<string, any>;
+        out[k] = {
+          deletedAt: String(rec.deletedAt ?? ''),
+          lastAtAtDelete: String(rec.lastAtAtDelete ?? ''),
+          lastMessageAtDelete: String(rec.lastMessageAtDelete ?? ''),
+        };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveDeletedChatsMap(
+  role: UserRole,
+  userId: string,
+  map: Record<string, DeletedChatRecord>,
+  schoolId?: string
+): boolean {
+  if (!userId) return false;
+  try {
+    localStorage.setItem(deletedChatsStorageKey(role, userId, schoolId), JSON.stringify(map));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function unhideDeletedChat(
+  role: UserRole,
+  userId: string,
+  conversationId: string,
+  schoolId?: string
+): void {
+  if (!userId || !conversationId) return;
+  const map = getDeletedChatsMap(role, userId, schoolId);
+  if (!(conversationId in map)) return;
+  delete map[conversationId];
+  saveDeletedChatsMap(role, userId, map, schoolId);
+}
+
+function filterHiddenDeletedChats(
+  chats: ChatConversationItem[],
+  role: UserRole,
+  userId: string,
+  schoolId?: string
+): ChatConversationItem[] {
+  const map = getDeletedChatsMap(role, userId, schoolId);
+  const keys = Object.keys(map);
+  if (keys.length === 0) return chats;
+
+  let mapMutated = false;
+  const visible = chats.filter((chat) => {
+    const rec = map[chat.conversation_id];
+    if (!rec) return true;
+
+    const chatLastMs = parseTimestampMs(chat.last_at);
+    const deleteLastMs = parseTimestampMs(rec.lastAtAtDelete);
+    const deletedAtMs = parseTimestampMs(rec.deletedAt);
+
+    const hasNewerTimestamp =
+      deleteLastMs > 0
+        ? chatLastMs > deleteLastMs
+        : chatLastMs > deletedAtMs;
+    const becameNonEmptyWithUnread =
+      !rec.lastAtAtDelete &&
+      !rec.lastMessageAtDelete &&
+      Boolean(chat.last_message) &&
+      chat.unread_count > 0;
+
+    if (hasNewerTimestamp || becameNonEmptyWithUnread) {
+      delete map[chat.conversation_id];
+      mapMutated = true;
+      return true;
+    }
+
+    return false;
+  });
+
+  if (mapMutated) {
+    saveDeletedChatsMap(role, userId, map, schoolId);
+  }
+  return visible;
+}
+
+/**
+ * Deletes/hides a conversation FOR THE CURRENT USER ONLY (never deletes the other participant's copy).
+ * Persists per-user deleted state locally keyed by user role & ID; reappears only if a newer message arrives later.
+ */
+export async function deleteChatForUser(params: {
+  role: UserRole;
+  userId: string;
+  conversation: ChatConversationItem;
+  schoolId?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  const { role, userId, conversation, schoolId } = params;
+  if (!userId || !conversation?.conversation_id) {
+    return { success: false, error: 'Could not delete this chat. Please try again.' };
+  }
+
+  const deletedAt = new Date().toISOString();
+  const map = getDeletedChatsMap(role, userId, schoolId);
+  map[conversation.conversation_id] = {
+    deletedAt,
+    lastAtAtDelete: conversation.last_at || '',
+    lastMessageAtDelete: conversation.last_message || '',
+  };
+
+  const saved = saveDeletedChatsMap(role, userId, map, schoolId);
+  if (!saved) {
+    return {
+      success: false,
+      error: 'Could not save deletion on this device. Please try again.',
+    };
+  }
+
+  if (role === 'head' && schoolId) {
+    markHeadChatRead(schoolId, userId, conversation.conversation_id, conversation.last_at || deletedAt);
+  }
+
+  invalidateChatsCache(role, userId, schoolId);
+  return { success: true };
+}
+
+function mapChatRow(item: any, viewerRole?: UserRole): ChatConversationItem | null {
   if (!item || typeof item !== 'object') return null;
   const conversationId = String(item.conversation_id ?? item.id ?? '').trim();
   if (!conversationId) return null;
@@ -381,7 +820,7 @@ function mapChatRow(item: any): ChatConversationItem | null {
   )
     .trim()
     .toLowerCase();
-  const title = resolveChatTitle(item, kind, otherRole);
+  const title = resolveChatTitle(item, kind, otherRole, viewerRole);
 
   // Extract last message from string or nested object across plausible gateway field names
   const lastMsgCandidate =
@@ -479,7 +918,8 @@ function mapChatRow(item: any): ChatConversationItem | null {
 function mapStartConversation(
   row: Record<string, any>,
   fallbackTitle: string,
-  fallbackKind: string = 'direct'
+  fallbackKind: string = 'direct',
+  viewerRole?: UserRole
 ): ChatConversationItem | null {
   const nested =
     row.conversation && typeof row.conversation === 'object'
@@ -489,9 +929,11 @@ function mapStartConversation(
     row.conversation_id ?? nested?.conversation_id ?? nested?.id ?? row.id ?? ''
   ).trim();
   if (!conversationId) return null;
-  const title = String(
-    row.title ?? nested?.title ?? fallbackTitle
-  ).trim() || fallbackTitle || 'Chat';
+  const rawTitle = String(row.title ?? nested?.title ?? '').trim();
+  const title =
+    (viewerRole === 'head' && isPrincipalOfficeLabel(rawTitle) ? fallbackTitle : rawTitle) ||
+    fallbackTitle ||
+    'Chat';
   const kind = String(
     row.kind ?? nested?.kind ?? fallbackKind
   ).trim().toLowerCase();
@@ -523,7 +965,11 @@ export function peekChatsCache(
 ): ChatConversationItem[] | null {
   if (!userId) return null;
   const hit = getCached<ChatListResult>(chatListCacheKey(role, userId, schoolId));
-  return hit && hit.value.success ? hit.value.chats : null;
+  if (!hit || !hit.value.success) return null;
+  const nonSelf = hit.value.chats.filter(
+    (c) => !isSelfConversationItem(c, role, userId, schoolId)
+  );
+  return filterHiddenDeletedChats(nonSelf, role, userId, schoolId);
 }
 
 export function invalidateChatsCache(role: UserRole, userId: string, schoolId?: string): void {
@@ -624,8 +1070,11 @@ async function fetchChatsInternal(
 
     const chats: ChatConversationItem[] = [];
     rawList.forEach((item: any) => {
-      const mapped = mapChatRow(item);
-      if (mapped) chats.push(mapped);
+      if (isSelfConversationRow(item, role, userId, headAuth?.schoolId)) return;
+      const mapped = mapChatRow(item, role);
+      if (mapped && !isSelfConversationItem(mapped, role, userId, headAuth?.schoolId)) {
+        chats.push(mapped);
+      }
     });
 
     // Head-only bounded preview & client-side unread hydration:
@@ -715,7 +1164,8 @@ async function fetchChatsInternal(
       chats.sort((a, b) => parseTimestampMs(b.last_at) - parseTimestampMs(a.last_at));
     }
 
-    return { success: true, chats };
+    const visibleChats = filterHiddenDeletedChats(chats, role, userId, headAuth?.schoolId);
+    return { success: true, chats: visibleChats };
   } catch (err) {
     return {
       success: false,
@@ -1710,6 +2160,22 @@ export async function getChatContacts(
       ).trim();
       if (!id || !name) return;
 
+      // Never allow self-contacts or Principal Office in Principal's New Chat picker
+      if (
+        role === 'head' &&
+        (itemRole === 'head' ||
+          id === userId ||
+          id === '__principal__' ||
+          isTruthyContactFlag(item.is_principal) ||
+          isTruthyContactFlag(item.is_self) ||
+          isPrincipalOfficeLabel(name))
+      ) {
+        return;
+      }
+      if ((role === 'teacher' || role === 'parent') && id === userId && (!itemRole || itemRole === role)) {
+        return;
+      }
+
       const nestedHeadId =
         item.head_teacher_id ??
         item.out_head_teacher_id ??
@@ -1936,6 +2402,14 @@ export async function startHeadDirectChat(
   if (!headId || !headAuth?.accessToken || !targetId) {
     return { success: false, error: 'Could not open this chat. Please try again.' };
   }
+  if (
+    targetId === headId ||
+    targetId === '__principal__' ||
+    (targetRole as string) === 'head' ||
+    isPrincipalOfficeLabel(targetName)
+  ) {
+    return { success: false, error: 'You cannot start a chat with yourself.' };
+  }
 
   try {
     const { data, error } = await gatewayAction('head_start_chat', {
@@ -1994,12 +2468,14 @@ export async function startHeadDirectChat(
     const conversation = mapStartConversation(
       row,
       targetName || (targetRole === 'teacher' ? 'Teacher' : 'Parent'),
-      'direct'
+      'direct',
+      'head'
     );
     if (!conversation) {
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    unhideDeletedChat('head', headId, conversation.conversation_id, headAuth.schoolId);
     invalidateChatsCache('head', headId, headAuth.schoolId);
     return { success: true, conversation };
   } catch (err) {
@@ -2045,11 +2521,12 @@ export async function startTeacherHeadChat(
       return { success: false, error: msg || 'Could not open this chat. Please try again.' };
     }
 
-    const conversation = mapStartConversation(row!, 'Principal Office', 'head');
+    const conversation = mapStartConversation(row!, 'Principal Office', 'head', 'teacher');
     if (!conversation) {
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
     invalidateChatsCache('teacher', teacherId);
     return { success: true, conversation };
   } catch (err) {
@@ -2073,6 +2550,9 @@ export async function startTeacherParentChat(
 ): Promise<StartChatResult> {
   if (!teacherId || !pin || !parentId) {
     return { success: false, error: 'Could not open this chat. Please try again.' };
+  }
+  if (parentId === teacherId) {
+    return { success: false, error: 'You cannot start a chat with yourself.' };
   }
 
   try {
@@ -2098,11 +2578,12 @@ export async function startTeacherParentChat(
       return { success: false, error: msg || 'Could not open this chat. Please try again.' };
     }
 
-    const conversation = mapStartConversation(row!, parentName || 'Parent', 'direct');
+    const conversation = mapStartConversation(row!, parentName || 'Parent', 'direct', 'teacher');
     if (!conversation) {
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
     invalidateChatsCache('teacher', teacherId);
     return { success: true, conversation };
   } catch (err) {
@@ -2126,6 +2607,9 @@ export async function startParentTeacherChat(
 ): Promise<StartChatResult> {
   if (!parentId || !pin || !teacherId) {
     return { success: false, error: 'Could not open this chat. Please try again.' };
+  }
+  if (teacherId === parentId) {
+    return { success: false, error: 'You cannot start a chat with yourself.' };
   }
 
   try {
@@ -2151,11 +2635,12 @@ export async function startParentTeacherChat(
       return { success: false, error: msg || 'Could not open this chat. Please try again.' };
     }
 
-    const conversation = mapStartConversation(row!, teacherName || 'Teacher', 'direct');
+    const conversation = mapStartConversation(row!, teacherName || 'Teacher', 'direct', 'parent');
     if (!conversation) {
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    unhideDeletedChat('parent', parentId, conversation.conversation_id);
     invalidateChatsCache('parent', parentId);
     return { success: true, conversation };
   } catch (err) {
@@ -2205,11 +2690,12 @@ export async function startParentHeadChat(
       };
     }
 
-    const conversation = mapStartConversation(row!, headName || 'Principal', 'head');
+    const conversation = mapStartConversation(row!, headName || 'Principal', 'head', 'parent');
     if (!conversation) {
       return { success: false, error: 'Could not open Principal chat. Please try again.' };
     }
 
+    unhideDeletedChat('parent', parentId, conversation.conversation_id);
     invalidateChatsCache('parent', parentId);
     return { success: true, conversation };
   } catch (err) {
@@ -2402,7 +2888,7 @@ export async function createClassGroup(
       };
     }
 
-    const conversation = mapStartConversation(row!, cleanTitle, 'class_group');
+    const conversation = mapStartConversation(row!, cleanTitle, 'class_group', 'teacher');
     if (!conversation) {
       return {
         success: false,
@@ -2410,6 +2896,7 @@ export async function createClassGroup(
       };
     }
 
+    unhideDeletedChat('teacher', teacherId, conversation.conversation_id);
     invalidateChatsCache('teacher', teacherId);
     return { success: true, conversation };
   } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ArrowLeft,
   MessageSquare,
@@ -14,6 +14,7 @@ import {
   Video as VideoIcon,
   Paperclip,
   Search,
+  Trash2,
 } from 'lucide-react';
 import {
   ChatContactItem,
@@ -23,10 +24,12 @@ import {
   UserRole,
 } from '../../types';
 import {
+  deleteChatForUser,
   getChats,
   getChatContacts,
   getTotalUnreadCount,
   isHeadChatKind,
+  isSelfConversationItem,
   markHeadChatRead,
   peekChatsCache,
   startTeacherHeadChat,
@@ -40,6 +43,7 @@ import {
 import { getClassStudents } from '../../services/attendanceService';
 import { getTeacherClassTimetable } from '../../services/timetableService';
 import { formatChatTimestamp } from '../../utils/dateUtils';
+import { HeadToastBanner, ToastMessage } from '../head/HeadUI';
 import { ChatWindow, isGroupChatKind } from './ChatWindow';
 
 interface ChatScreenProps {
@@ -99,6 +103,33 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const [groupTitle, setGroupTitle] = useState<string>('');
   const [creatingGroup, setCreatingGroup] = useState<boolean>(false);
   const [createGroupError, setCreateGroupError] = useState<string | null>(null);
+
+  // Delete chat confirmation & toast
+  const [pendingDeleteChat, setPendingDeleteChat] = useState<ChatConversationItem | null>(null);
+  const [deletingChat, setDeletingChat] = useState<boolean>(false);
+  const [deleteChatError, setDeleteChatError] = useState<string | null>(null);
+  const [chatToast, setChatToast] = useState<ToastMessage | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+
+  const showChatToast = useCallback((type: ToastMessage['type'], text: string) => {
+    setChatToast({ id: Date.now(), type, text });
+  }, []);
+
+  useEffect(() => {
+    if (!chatToast) return;
+    const ms = chatToast.type === 'error' ? 5000 : 3000;
+    const timer = setTimeout(() => setChatToast(null), ms);
+    return () => clearTimeout(timer);
+  }, [chatToast]);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadChats = useCallback(
     async (isManualRefresh = false) => {
@@ -216,6 +247,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   const handleStartContactChat = async (contact: ChatContactItem) => {
     if (startingContactId) return;
+    // Never open or create a self-chat
+    if (
+      (role === 'head' &&
+        (contact.role === 'head' || contact.id === userId || contact.id === '__principal__')) ||
+      (role !== 'head' && contact.id === userId && (!contact.role || contact.role === role))
+    ) {
+      return;
+    }
     setStartingContactId(contact.id);
     setStartChatError(null);
     try {
@@ -235,6 +274,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               : await startParentTeacherChat(userId, pin, contact.id, contact.name);
 
       if (res.success && res.conversation) {
+        if (isSelfConversationItem(res.conversation, role, userId, schoolId)) {
+          setStartChatError('You cannot start a chat with yourself.');
+          return;
+        }
         setShowContacts(false);
         setActiveConversation(res.conversation);
       } else {
@@ -371,6 +414,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   const handleOpenConversation = useCallback(
     (chat: ChatConversationItem) => {
+      if (isSelfConversationItem(chat, role, userId, schoolId)) {
+        return;
+      }
       if (role === 'head' && schoolId) {
         markHeadChatRead(schoolId, userId, chat.conversation_id, chat.last_at || undefined);
         setChats((prev) => {
@@ -385,6 +431,51 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     },
     [role, schoolId, userId, onUnreadChange]
   );
+
+  const openDeleteConfirm = useCallback((chat: ChatConversationItem) => {
+    setDeleteChatError(null);
+    setPendingDeleteChat(chat);
+  }, []);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  const handleConfirmDeleteChat = async () => {
+    if (!pendingDeleteChat || deletingChat) return;
+    const target = pendingDeleteChat;
+    setDeletingChat(true);
+    setDeleteChatError(null);
+    try {
+      const res = await deleteChatForUser({
+        role,
+        userId,
+        conversation: target,
+        schoolId,
+      });
+      if (!res.success) {
+        setDeleteChatError(res.error || 'Could not delete this chat. Please try again.');
+        return;
+      }
+      setChats((prev) => {
+        const next = prev.filter((c) => c.conversation_id !== target.conversation_id);
+        onUnreadChange?.(getTotalUnreadCount(next));
+        return next;
+      });
+      if (activeConversation?.conversation_id === target.conversation_id) {
+        setActiveConversation(null);
+      }
+      setPendingDeleteChat(null);
+      showChatToast('success', 'Chat deleted');
+    } catch {
+      setDeleteChatError('Could not delete this chat. Please try again.');
+    } finally {
+      setDeletingChat(false);
+    }
+  };
 
   const handleActiveMessagesLoaded = useCallback(
     (messages: ChatMessageItem[]) => {
@@ -410,6 +501,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   const content = (
     <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#0A0A0A]">
+      <HeadToastBanner toast={chatToast} onDismiss={() => setChatToast(null)} />
       {/* Modal Header (only for Parent full-screen modal mode) */}
       {mode === 'modal' && (
         <div className="shrink-0 px-4 py-3 bg-[#1D0410] dark:bg-[#111111] text-white border-b border-neutral-800/60 flex items-center justify-between gap-3">
@@ -530,73 +622,111 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 !chat.title.toLowerCase().includes('principal') &&
                 !chat.title.toLowerCase().includes('head');
               return (
-                <button
+                <div
                   key={chat.conversation_id}
-                  type="button"
-                  onClick={() => handleOpenConversation(chat)}
-                  className="w-full min-h-[68px] p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center gap-3 text-left transition-all active:scale-[0.98]"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openDeleteConfirm(chat);
+                  }}
+                  onTouchStart={() => {
+                    longPressTriggeredRef.current = false;
+                    clearLongPressTimer();
+                    longPressTimerRef.current = setTimeout(() => {
+                      longPressTriggeredRef.current = true;
+                      openDeleteConfirm(chat);
+                    }, 550);
+                  }}
+                  onTouchEnd={clearLongPressTimer}
+                  onTouchMove={clearLongPressTimer}
+                  onTouchCancel={clearLongPressTimer}
+                  className="w-full min-h-[68px] rounded-2xl bg-white dark:bg-[#1A1A1A] hover:bg-neutral-50 dark:hover:bg-[#262626] border border-[#FFFFFF] shadow-sm flex items-center gap-1 pr-2.5 transition-colors"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-white/10 text-[#C9A227] flex items-center justify-center shrink-0">
-                    {isGroup ? (
-                      <Users className="w-5 h-5" />
-                    ) : isHead ? (
-                      <Building2 className="w-5 h-5" />
-                    ) : (
-                      <MessageSquare className="w-5 h-5" />
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
-                        {chat.title}
-                      </h4>
-                      {timeLabel && (
-                        <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
-                          {timeLabel}
-                        </span>
-                      )}
-                    </div>
-
-                    {showPrincipalSubtitle && (
-                      <p className="text-[10px] font-semibold text-[#C9A227] leading-tight mt-0.5">
-                        Principal Office
-                      </p>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 mt-0.5">
-                      {showMediaPreview ? (
-                        <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate flex items-center gap-1">
-                          {chat.last_media_type === 'video' ? (
-                            <>
-                              <VideoIcon className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
-                              <span>Video</span>
-                            </>
-                          ) : chat.last_media_type === 'image' ? (
-                            <>
-                              <ImageIcon className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
-                              <span>Photo</span>
-                            </>
-                          ) : (
-                            <>
-                              <Paperclip className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
-                              <span>Attachment</span>
-                            </>
-                          )}
-                        </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (longPressTriggeredRef.current) {
+                        longPressTriggeredRef.current = false;
+                        return;
+                      }
+                      handleOpenConversation(chat);
+                    }}
+                    className="flex-1 min-w-0 p-3.5 pr-1 flex items-center gap-3 text-left transition-transform active:scale-[0.99]"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-[#1D0410] dark:bg-white/10 text-[#C9A227] flex items-center justify-center shrink-0">
+                      {isGroup ? (
+                        <Users className="w-5 h-5" />
+                      ) : isHead ? (
+                        <Building2 className="w-5 h-5" />
                       ) : (
-                        <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate">
-                          {chat.last_message || 'No messages yet'}
-                        </p>
-                      )}
-                      {chat.unread_count > 0 && (
-                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
-                          {chat.unread_count > 99 ? '99+' : chat.unread_count}
-                        </span>
+                        <MessageSquare className="w-5 h-5" />
                       )}
                     </div>
-                  </div>
-                </button>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
+                          {chat.title}
+                        </h4>
+                        {timeLabel && (
+                          <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                            {timeLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {showPrincipalSubtitle && (
+                        <p className="text-[10px] font-semibold text-[#C9A227] leading-tight mt-0.5">
+                          Principal Office
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        {showMediaPreview ? (
+                          <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate flex items-center gap-1">
+                            {chat.last_media_type === 'video' ? (
+                              <>
+                                <VideoIcon className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
+                                <span>Video</span>
+                              </>
+                            ) : chat.last_media_type === 'image' ? (
+                              <>
+                                <ImageIcon className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
+                                <span>Photo</span>
+                              </>
+                            ) : (
+                              <>
+                                <Paperclip className="w-3.5 h-3.5 shrink-0 text-[#C9A227]" />
+                                <span>Attachment</span>
+                              </>
+                            )}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-neutral-600 dark:text-neutral-300 truncate">
+                            {chat.last_message || 'No messages yet'}
+                          </p>
+                        )}
+                        {chat.unread_count > 0 && (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                            {chat.unread_count > 99 ? '99+' : chat.unread_count}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openDeleteConfirm(chat);
+                    }}
+                    aria-label="Delete chat"
+                    title="Delete chat"
+                    className="w-9 h-9 rounded-xl text-neutral-400 hover:text-rose-600 dark:text-neutral-500 dark:hover:text-rose-400 hover:bg-neutral-100 dark:hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -958,7 +1088,66 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           conversation={activeConversation}
           onBack={handleCloseConversation}
           onMessagesLoaded={role === 'head' ? handleActiveMessagesLoaded : undefined}
+          onRequestDelete={() => openDeleteConfirm(activeConversation)}
         />
+      )}
+
+      {/* Delete Chat Confirmation Dialog */}
+      {pendingDeleteChat && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-chat-title"
+          className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-md bg-white dark:bg-[#1A1A1A] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[#FFFFFF] space-y-4">
+            <div className="w-12 h-1 bg-neutral-300 dark:bg-neutral-700 rounded-full mx-auto sm:hidden" />
+            <div className="space-y-1.5">
+              <h3
+                id="delete-chat-title"
+                className="text-base font-bold text-[#1D0410] dark:text-white"
+              >
+                Delete chat?
+              </h3>
+              <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                This removes &ldquo;{pendingDeleteChat.title}&rdquo; from your chats list. Other
+                participants keep their messages.
+              </p>
+            </div>
+
+            {deleteChatError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{deleteChatError}</span>
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={deletingChat}
+                onClick={() => {
+                  setPendingDeleteChat(null);
+                  setDeleteChatError(null);
+                }}
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-neutral-100 dark:bg-[#0A0A0A] text-neutral-700 dark:text-neutral-300 text-xs font-semibold disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingChat}
+                onClick={() => void handleConfirmDeleteChat()}
+                className="flex-1 min-h-[44px] h-11 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {deletingChat ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

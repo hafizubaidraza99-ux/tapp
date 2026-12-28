@@ -11,6 +11,7 @@ import {
   X,
   Image as ImageIcon,
   Video as VideoIcon,
+  Trash2,
 } from 'lucide-react';
 import {
   ChatConversationItem,
@@ -40,6 +41,7 @@ interface ChatWindowProps {
   conversation: ChatConversationItem;
   onBack: () => void;
   onMessagesLoaded?: (messages: ChatMessageItem[]) => void;
+  onRequestDelete?: () => void;
 }
 
 interface PendingAttachment {
@@ -69,6 +71,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   conversation,
   onBack,
   onMessagesLoaded,
+  onRequestDelete,
 }) => {
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -375,15 +378,28 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void fetchMessages({ manual: true })}
-            disabled={loading || refreshing}
-            aria-label="Refresh messages"
-            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onRequestDelete && (
+              <button
+                type="button"
+                onClick={onRequestDelete}
+                aria-label="Delete chat"
+                title="Delete chat"
+                className="w-10 h-10 rounded-xl bg-white/10 hover:bg-rose-600/80 text-white flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void fetchMessages({ manual: true })}
+              disabled={loading || refreshing}
+              aria-label="Refresh messages"
+              className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         {/* Messages List */}
