@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AlertCircle, Check, Users } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, Users } from 'lucide-react';
 import { ClassStudentGroup, StudentAttendanceStatus } from '../../types';
 import {
   markClassAttendance,
@@ -18,6 +18,14 @@ interface StudentAttendanceSectionProps {
   loading: boolean;
   error: string | null;
   onReloadStudents: () => Promise<void>;
+  onSelectStudent?: (student: {
+    studentId: string;
+    studentName: string;
+    rollNo: string | null;
+    classId: string;
+    className: string;
+    status: StudentAttendanceStatus | null;
+  }) => void;
 }
 
 export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> = ({
@@ -31,6 +39,7 @@ export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> =
   loading,
   error,
   onReloadStudents,
+  onSelectStudent,
 }) => {
   const [selectedStudentClassId, setSelectedStudentClassId] = useState<string>('');
   const [studentSelectionsByClass, setStudentSelectionsByClass] = useState<
@@ -234,16 +243,44 @@ export const StudentAttendanceSection: React.FC<StudentAttendanceSectionProps> =
                   key={student.studentId}
                   className="px-3.5 py-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="min-w-0 flex items-baseline gap-2">
-                    {student.rollNo && (
-                      <span className="text-xs font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
-                        {student.rollNo}
+                  {onSelectStudent ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelectStudent({
+                          studentId: student.studentId,
+                          studentName: student.studentName,
+                          rollNo: student.rollNo ?? null,
+                          classId: activeStudentGroup.classId,
+                          className: activeStudentGroup.className,
+                          status: selectedStatus,
+                        })
+                      }
+                      aria-label={`Open details for ${student.studentName}`}
+                      className="min-w-0 flex items-center gap-1.5 text-left rounded-lg py-1 -mx-1 px-1 hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors"
+                    >
+                      {student.rollNo && (
+                        <span className="text-xs font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
+                          {student.rollNo}
+                        </span>
+                      )}
+                      <span className="text-sm font-semibold text-[#1D0410] dark:text-white truncate">
+                        {student.studentName}
                       </span>
-                    )}
-                    <span className="text-sm font-semibold text-[#1D0410] dark:text-white truncate">
-                      {student.studentName}
-                    </span>
-                  </div>
+                      <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                    </button>
+                  ) : (
+                    <div className="min-w-0 flex items-baseline gap-2">
+                      {student.rollNo && (
+                        <span className="text-xs font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
+                          {student.rollNo}
+                        </span>
+                      )}
+                      <span className="text-sm font-semibold text-[#1D0410] dark:text-white truncate">
+                        {student.studentName}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-4 gap-1.5 shrink-0">
                     {(

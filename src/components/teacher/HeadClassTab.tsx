@@ -2,7 +2,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronRight,
   ClipboardEdit,
+  ClipboardList,
   GraduationCap,
   RefreshCw,
   Users,
@@ -22,6 +24,12 @@ import {
   getTodayDateString,
 } from '../../utils/dateUtils';
 import { StudentAttendanceSection } from '../timetable/StudentAttendanceSection';
+import { ReportCardPanel } from '../reportCard/ReportCardPanel';
+import {
+  StudentDetailInfo,
+  StudentDetailModal,
+  StudentDetailTab,
+} from '../reportCard/StudentDetailModal';
 
 interface HeadClassTabProps {
   session: TeacherSession;
@@ -29,7 +37,7 @@ interface HeadClassTabProps {
   detectedClassName?: string;
 }
 
-type HeadTabView = 'attendance' | 'remarks';
+type HeadTabView = 'attendance' | 'remarks' | 'report_card';
 
 export const HeadClassTab: React.FC<HeadClassTabProps> = ({
   session,
@@ -61,6 +69,20 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
   const [errorMap, setErrorMap] = useState<Record<string, string>>({});
+
+  // Report Card state (class-level tab)
+  const [selectedReportStudent, setSelectedReportStudent] = useState<{
+    studentId: string;
+    studentName: string;
+    className: string;
+    rollNo: string | null;
+  } | null>(null);
+
+  // Student Detail Modal state (opened from Attendance / Remarks student tap)
+  const [detailModal, setDetailModal] = useState<{
+    student: StudentDetailInfo;
+    initialTab: StudentDetailTab;
+  } | null>(null);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -275,11 +297,14 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
       </div>
 
       {/* View Switcher */}
-      <div className="flex items-center p-1 bg-neutral-100 dark:bg-[#1A1A1A] rounded-xl border border-neutral-200 dark:border-neutral-800">
+      <div className="flex items-center p-1 bg-neutral-100 dark:bg-[#1A1A1A] rounded-xl border border-neutral-200 dark:border-neutral-800 gap-1">
         <button
           type="button"
-          onClick={() => setView('attendance')}
-          className={`flex-1 min-h-[40px] text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+          onClick={() => {
+            setView('attendance');
+            setSelectedReportStudent(null);
+          }}
+          className={`flex-1 min-h-[40px] px-1.5 text-[11px] font-semibold rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap ${
             view === 'attendance'
               ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
               : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
@@ -290,15 +315,30 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setView('remarks')}
-          className={`flex-1 min-h-[40px] text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+          onClick={() => {
+            setView('remarks');
+            setSelectedReportStudent(null);
+          }}
+          className={`flex-1 min-h-[40px] px-1.5 text-[11px] font-semibold rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap ${
             view === 'remarks'
               ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
               : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
           }`}
         >
           <ClipboardEdit className="w-3.5 h-3.5 shrink-0" />
-          <span>Monthly Remarks</span>
+          <span>Remarks</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setView('report_card')}
+          className={`flex-1 min-h-[40px] px-1.5 text-[11px] font-semibold rounded-lg transition-all flex items-center justify-center gap-1 whitespace-nowrap ${
+            view === 'report_card'
+              ? 'bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] border border-[#FFFFFF] shadow-sm'
+              : 'text-neutral-500 hover:text-[#1D0410] dark:text-neutral-400 dark:hover:text-white'
+          }`}
+        >
+          <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+          <span>Report Card</span>
         </button>
       </div>
 
@@ -322,6 +362,23 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
             error={studentsError}
             onReloadStudents={async () => {
               await loadStudents();
+            }}
+            onSelectStudent={(st) => {
+              const remarkMatch = remarksStudents.find((r) => r.student_id === st.studentId);
+              const remarkText = remarkMatch
+                ? remarksDrafts[st.studentId] ?? remarkMatch.remark ?? ''
+                : undefined;
+              setDetailModal({
+                student: {
+                  id: st.studentId,
+                  name: st.studentName,
+                  rollNo: st.rollNo,
+                  className: st.className,
+                  attendanceStatus: st.status,
+                  remark: remarkText,
+                },
+                initialTab: 'details',
+              });
             }}
           />
         </div>
@@ -410,7 +467,34 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
                     className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-[#FFFFFF] shadow-sm space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex items-baseline gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          let foundStatus = null as StudentDetailInfo['attendanceStatus'];
+                          let foundClass = remarksClassName || detectedClassName || '';
+                          for (const grp of studentGroups) {
+                            const match = grp.students.find((g) => g.studentId === st.student_id);
+                            if (match) {
+                              foundStatus = match.status;
+                              foundClass = grp.className || foundClass;
+                              break;
+                            }
+                          }
+                          setDetailModal({
+                            student: {
+                              id: st.student_id,
+                              name: st.student_name,
+                              rollNo: st.roll_no ?? null,
+                              className: foundClass,
+                              attendanceStatus: foundStatus,
+                              remark: draft,
+                            },
+                            initialTab: 'details',
+                          });
+                        }}
+                        aria-label={`Open details for ${st.student_name}`}
+                        className="min-w-0 flex items-center gap-1.5 text-left rounded-lg py-0.5 -mx-1 px-1 hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors"
+                      >
                         {st.roll_no && (
                           <span className="text-xs font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
                             {st.roll_no}
@@ -419,7 +503,8 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
                         <span className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
                           {st.student_name}
                         </span>
-                      </div>
+                        <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                      </button>
                       {isSaved && (
                         <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 shrink-0">
                           <Check className="w-3.5 h-3.5" />
@@ -475,6 +560,124 @@ export const HeadClassTab: React.FC<HeadClassTabProps> = ({
           )}
         </div>
       )}
+
+      {/* Report Card View (separate from Attendance & Remarks) */}
+      {view === 'report_card' && (
+        selectedReportStudent ? (
+          <ReportCardPanel
+            key={`${session.teacherId}:${selectedReportStudent.studentId}`}
+            mode="teacher"
+            studentId={selectedReportStudent.studentId}
+            studentName={selectedReportStudent.studentName}
+            className={selectedReportStudent.className}
+            rollNo={selectedReportStudent.rollNo}
+            schoolTimezone={session.schoolTimezone}
+            teacherId={session.teacherId}
+            teacherPin={pin}
+            onBack={() => setSelectedReportStudent(null)}
+          />
+        ) : (
+          <div className="space-y-3">
+            <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 space-y-1">
+              <p className="text-xs font-bold text-[#1D0410] dark:text-white">
+                Student Report Cards
+              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                Select a student to set their monthly overall performance percentage and remarks, then save or send to their parent.
+              </p>
+            </div>
+
+            {loadingStudents ? (
+              <div className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                <span>Loading students...</span>
+              </div>
+            ) : studentsError ? (
+              <div className="p-3.5 rounded-xl bg-white dark:bg-[#1A1A1A] border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <span>{studentsError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadStudents()}
+                  className="shrink-0 min-h-[32px] px-2.5 rounded-lg bg-[#1D0410] dark:bg-white text-white dark:text-[#0A0A0A] text-[11px] font-semibold"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : studentGroups.length === 0 ||
+              studentGroups.every((g) => g.students.length === 0) ? (
+              <div className="text-center py-6 px-4 bg-white dark:bg-[#1A1A1A] rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                <Users className="w-7 h-7 text-neutral-400 mx-auto mb-2 stroke-[1.5]" />
+                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                  No students found in your class yet.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {studentGroups.map((grp) => (
+                  <div key={grp.classId} className="space-y-2">
+                    {studentGroups.length > 1 && (
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+                        {grp.className}
+                      </p>
+                    )}
+                    <div className="rounded-2xl bg-white dark:bg-[#1A1A1A] border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden shadow-sm">
+                      {grp.students.map((st) => (
+                        <button
+                          key={st.studentId}
+                          type="button"
+                          onClick={() =>
+                            setSelectedReportStudent({
+                              studentId: st.studentId,
+                              studentName: st.studentName,
+                              className: grp.className,
+                              rollNo: st.rollNo,
+                            })
+                          }
+                          className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-[#1D0410] dark:bg-[#111111] text-[#C9A227] flex items-center justify-center shrink-0">
+                              <ClipboardList className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
+                                {st.studentName}
+                                {st.rollNo ? (
+                                  <span className="text-xs font-mono font-medium text-neutral-500 ml-1.5">
+                                    #{st.rollNo}
+                                  </span>
+                                ) : null}
+                              </p>
+                              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                                Open Report Card
+                              </p>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      )}
+
+      <StudentDetailModal
+        open={Boolean(detailModal)}
+        mode="teacher"
+        student={detailModal?.student || null}
+        schoolTimezone={session.schoolTimezone}
+        teacherId={session.teacherId}
+        teacherPin={pin}
+        initialTab={detailModal?.initialTab || 'details'}
+        onClose={() => setDetailModal(null)}
+      />
     </div>
   );
 };

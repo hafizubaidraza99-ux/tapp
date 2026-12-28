@@ -5,6 +5,7 @@ import type {
   IncomingTransferRequest,
   OutgoingTransferRequest,
   ParentLeaveApplication,
+  StudentReportCard,
 } from '../types';
 
 /**
@@ -296,6 +297,41 @@ export function buildParentFeeNotificationItems(
       title: 'Fee paid',
       body,
       created_at: eventDate,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Builds in-app notification items for sent student report cards.
+ * Contains percentage + remarks text ONLY (no marks, grades, or subjects).
+ */
+export function buildParentReportCardNotificationItems(
+  reportCards: StudentReportCard[]
+): AnnouncementItem[] {
+  const items: AnnouncementItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (const card of reportCards) {
+    if (!card || card.status !== 'sent' || !card.sent_at) continue;
+    const key = String(card.id || `${card.student_id}-${card.period_key}`).trim();
+    if (seenIds.has(key)) continue;
+    seenIds.add(key);
+
+    const studentLabel = String(card.student_name || 'your child').trim();
+    const monthLabel = formatMonthYearLabel(card.period_key);
+    const pct = Math.max(0, Math.min(100, Math.round(Number(card.performance_percent) || 0)));
+    const remarksText = String(card.remarks ?? '').trim();
+    const body = remarksText
+      ? `${studentLabel} — ${monthLabel}: ${pct}/100\n${remarksText}`
+      : `${studentLabel} — ${monthLabel}: ${pct}/100`;
+
+    items.push({
+      id: `report-card-${key}-${card.sent_at}`,
+      title: 'Report Card',
+      body,
+      created_at: card.sent_at,
     });
   }
 

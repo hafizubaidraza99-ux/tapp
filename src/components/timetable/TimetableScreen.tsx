@@ -28,6 +28,10 @@ import { getClassStudents } from '../../services/attendanceService';
 import { CONNECTION_ERROR_MESSAGE } from '../../lib/supabase';
 import { getTodayDateString } from '../../utils/dateUtils';
 import { StudentAttendanceSection } from './StudentAttendanceSection';
+import {
+  StudentDetailInfo,
+  StudentDetailModal,
+} from '../reportCard/StudentDetailModal';
 
 interface TimetableScreenProps {
   session: TeacherSession;
@@ -63,6 +67,7 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
   const [classArrangementDate, setClassArrangementDate] = useState<string>(() =>
     getTodayDateString(session.schoolTimezone)
   );
+  const [detailStudent, setDetailStudent] = useState<StudentDetailInfo | null>(null);
   const [classArrangementsLoading, setClassArrangementsLoading] = useState(false);
   const [classArrangementsError, setClassArrangementsError] = useState<string | null>(null);
   const classArrangementDateRef = useRef<string>(classArrangementDate);
@@ -589,6 +594,15 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
               loading={studentsLoading}
               error={studentsError}
               onReloadStudents={loadClassStudents}
+              onSelectStudent={(st) =>
+                setDetailStudent({
+                  id: st.studentId,
+                  name: st.studentName,
+                  rollNo: st.rollNo,
+                  className: st.className,
+                  attendanceStatus: st.status,
+                })
+              }
             />
           )}
         </div>
@@ -824,10 +838,30 @@ export const TimetableScreen: React.FC<TimetableScreenProps> = ({
               loading={studentsLoading}
               error={studentsError}
               onReloadStudents={loadClassStudents}
+              onSelectStudent={(st) =>
+                setDetailStudent({
+                  id: st.studentId,
+                  name: st.studentName,
+                  rollNo: st.rollNo,
+                  className: st.className,
+                  attendanceStatus: st.status,
+                })
+              }
             />
           )}
         </div>
       )}
+
+      <StudentDetailModal
+        open={Boolean(detailStudent)}
+        mode="teacher"
+        student={detailStudent}
+        schoolTimezone={session.schoolTimezone}
+        teacherId={session.teacherId}
+        teacherPin={session.pin}
+        initialTab="details"
+        onClose={() => setDetailStudent(null)}
+      />
     </div>
   );
 };

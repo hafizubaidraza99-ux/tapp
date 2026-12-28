@@ -29,6 +29,7 @@ import {
   ParentTabKey,
   SchoolFunctions,
   StudentAttendanceStatus,
+  StudentReportCard,
 } from '../../types';
 import {
   getMyChildren,
@@ -75,8 +76,15 @@ import {
   mergeNotificationsNewestFirst,
   buildParentLeaveNotificationItems,
   buildParentFeeNotificationItems,
+  buildParentReportCardNotificationItems,
   normalizeMonthKey,
 } from '../../utils/dateUtils';
+import {
+  formatPercentScore,
+  getParentReportCards,
+  mergeReportCardsIntoMonthlyReport,
+} from '../../services/reportCardService';
+import { ReportCardPanel } from '../reportCard/ReportCardPanel';
 
 interface ParentHomeScreenProps {
   session: ParentSession;
@@ -290,6 +298,9 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     month: '',
     children: [],
   });
+  const [reportCards, setReportCards] = useState<StudentReportCard[]>([]);
+  const [loadingReportCards, setLoadingReportCards] = useState<boolean>(false);
+  const [reportCardsError, setReportCardsError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ParentTabKey>('home');
   const [chatUnreadCount, setChatUnreadCount] = useState<number>(0);
 
@@ -352,6 +363,8 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     setLeaveNotifItems([]);
     setAllChildFeeChallans([]);
     setFeeChallans([]);
+    setReportCards([]);
+    setReportCardsError(null);
     setShowNotifications(false);
     try {
       setLastSeenIso(localStorage.getItem(`parent_app_notif_last_seen_${session.parent_id}`));
@@ -660,6 +673,25 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     }
   }, [session.parent_id, session.pin, schoolFunctions.monthly_report]);
 
+  const loadReportCards = useCallback(async (force = false) => {
+    setLoadingReportCards(true);
+    setReportCardsError(null);
+    try {
+      const res = await getParentReportCards(session.parent_id, session.pin, undefined, undefined, {
+        force,
+      });
+      if (!res.ok) {
+        setReportCardsError(res.error || 'Could not load report cards.');
+      } else {
+        setReportCards(res.report_cards);
+      }
+    } catch {
+      setReportCardsError('Could not load report cards.');
+    } finally {
+      setLoadingReportCards(false);
+    }
+  }, [session.parent_id, session.pin]);
+
   const loadChatUnread = useCallback(async () => {
     try {
       const res = await getChats('parent', session.parent_id, session.pin);
@@ -677,15 +709,17 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       void loadAnnouncements();
       void loadLeaveNotifications();
       void loadMonthlyReport(false);
+      void loadReportCards(false);
       void loadChatUnread();
     }, 150);
     return () => clearTimeout(timer);
-  }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport, loadChatUnread]);
+  }, [loadChildren, loadAnnouncements, loadLeaveNotifications, loadMonthlyReport, loadReportCards, loadChatUnread]);
 
   useEffect(() => {
     const handleReturnRefresh = () => {
       if (document.visibilityState === 'visible') {
         void loadMonthlyReport(true);
+        void loadReportCards(true);
       }
     };
     window.addEventListener('focus', handleReturnRefresh);
@@ -694,7 +728,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       window.removeEventListener('focus', handleReturnRefresh);
       document.removeEventListener('visibilitychange', handleReturnRefresh);
     };
-  }, [loadMonthlyReport]);
+  }, [loadMonthlyReport, loadReportCards]);
 
   useEffect(() => {
     setFeesError(null);
@@ -788,7 +822,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
   const normalizedReportMonth = normalizeMonthKey(monthlyReport.month);
 
   // Default Monthly Report to current month (e.g. December 2026) even if backend RPC returns previous month
-  const effectiveMonthlyReport: ParentMonthlyReport = (() => {
+  const baseEffectiveMonthlyReport: ParentMonthlyReport = (() => {
     const childRemarkLookup = new Map<string, string>();
     children.forEach((c) => {
       if (c.remark && c.remark.trim()) childRemarkLookup.set(c.student_id, c.remark.trim());
@@ -887,17 +921,27 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
       ...(monthlyReport.error ? { error: monthlyReport.error } : {}),
     };
   })();
+  const effectiveMonthlyReport = mergeReportCardsIntoMonthlyReport(
+    baseEffectiveMonthlyReport,
+    reportCards,
+    baseEffectiveMonthlyReport.month || currentMonthStr
+  );
   const previousMonthReport =
     normalizedReportMonth &&
     normalizedReportMonth !== currentMonthStr &&
     monthlyReport.children.length > 0
-      ? { ...monthlyReport, month: normalizedReportMonth }
+      ? mergeReportCardsIntoMonthlyReport(
+          { ...monthlyReport, month: normalizedReportMonth },
+          reportCards,
+          normalizedReportMonth
+        )
       : null;
 
   const handleRefresh = () => {
     void loadAnnouncements();
     void loadLeaveNotifications();
     void loadMonthlyReport(true);
+    void loadReportCards(true);
     void loadChatUnread();
     if (selectedStudentId && children.length > 0) {
       loadAttendance(selectedStudentId);
@@ -950,10 +994,12 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
         selectedChild?.student_name
       )
     : [];
+  const reportCardNotifItems = buildParentReportCardNotificationItems(reportCards);
   const mergedNotifications = mergeNotificationsNewestFirst(
     announcements,
     leaveNotifItems,
-    feeNotifItems
+    feeNotifItems,
+    reportCardNotifItems
   );
   const hasUnreadToday = hasUnseenTodayAnnouncement(mergedNotifications, lastSeenIso);
 
@@ -966,6 +1012,7 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
     } catch {}
     void loadAnnouncements();
     void loadLeaveNotifications();
+    void loadReportCards(true);
     void loadFeeNotifications(childrenRef.current);
   };
 
@@ -1832,6 +1879,25 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                                 Teacher&apos;s remark: {child.remark}
                               </p>
                             )}
+
+                            {child.report_card && (
+                              <div className="mt-2 p-3 rounded-xl bg-neutral-50 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                                    Report Card
+                                  </span>
+                                  <span className="text-sm font-bold font-mono tabular-nums text-[#1D0410] dark:text-[#C9A227]">
+                                    {formatPercentScore(child.report_card.performance_percent)}
+                                  </span>
+                                </div>
+                                {child.report_card.remarks &&
+                                  child.report_card.remarks.trim().length > 0 && (
+                                    <p className="text-xs text-neutral-700 dark:text-neutral-200 leading-relaxed whitespace-pre-line">
+                                      {child.report_card.remarks}
+                                    </p>
+                                  )}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -1846,12 +1912,29 @@ export const ParentHomeScreen: React.FC<ParentHomeScreenProps> = ({
                           <p key={`prev-${prevChild.student_id}`} className="text-[11px] text-neutral-600 dark:text-neutral-300">
                             <span className="font-semibold">{prevChild.student_name}:</span> P {prevChild.present_days} · A {prevChild.absent_days} · L {prevChild.late_days}
                             {prevChild.remark ? ` — “${prevChild.remark}”` : ''}
+                            {prevChild.report_card
+                              ? ` · Report Card ${formatPercentScore(prevChild.report_card.performance_percent)}${prevChild.report_card.remarks ? `: ${prevChild.report_card.remarks}` : ''}`
+                              : ''}
                           </p>
                         ))}
                       </div>
                     )}
                   </div>
                 )}
+
+                {/* Report Card Section (sent reports only: percentage + remarks) */}
+                <ReportCardPanel
+                  mode="parent"
+                  studentId={selectedChild.student_id}
+                  studentName={selectedChild.student_name}
+                  className={selectedChild.class_name}
+                  preloadedCards={reportCards.filter(
+                    (c) => c.student_id === selectedChild.student_id
+                  )}
+                  preloadedLoading={loadingReportCards}
+                  preloadedError={reportCardsError}
+                  onRetryPreloaded={() => void loadReportCards(true)}
+                />
 
                 {/* Announcements Section (below the fee slip area, today only) */}
                 {schoolFunctions.announcements && todayAnnouncements.length > 0 && (

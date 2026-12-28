@@ -1645,7 +1645,7 @@ export default function App() {
       case 'timetable':
         return 'Class Periods & Covers';
       case 'head':
-        return detectedHeadClassName || 'Student Attendance & Remarks';
+        return detectedHeadClassName || 'Attendance, Remarks & Report Cards';
       case 'chat':
         return 'Messages & Class Groups';
       case 'history':

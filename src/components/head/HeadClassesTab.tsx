@@ -19,6 +19,7 @@ import {
   CalendarCheck,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   ShieldOff,
   AlertCircle,
 } from 'lucide-react';
@@ -56,6 +57,10 @@ import {
   HeadLoadingState,
   ToastMessage,
 } from './HeadUI';
+import {
+  StudentDetailModal,
+  StudentDetailTab,
+} from '../reportCard/StudentDetailModal';
 
 interface HeadClassesTabProps {
   session: HeadSession;
@@ -118,6 +123,9 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
   const [selectedClass, setSelectedClass] = useState<HeadClassItem | null>(null);
   const [students, setStudents] = useState<HeadStudentItem[]>([]);
   const [loadingStudents, setLoadingStudents] = useState<boolean>(false);
+  const [reportCardStudent, setReportCardStudent] = useState<HeadStudentItem | null>(null);
+  const [studentDetailInitialTab, setStudentDetailInitialTab] =
+    useState<StudentDetailTab>('details');
   const [studentsError, setStudentsError] = useState<string | null>(null);
   const [studentsNotDeployed, setStudentsNotDeployed] = useState<boolean>(false);
   const [studentSearch, setStudentSearch] = useState<string>('');
@@ -810,7 +818,15 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
       >
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setStudentDetailInitialTab('details');
+                setReportCardStudent(st);
+              }}
+              aria-label={`Open details for ${st.name}`}
+              className="flex items-center gap-1.5 flex-wrap text-left rounded-lg -mx-1 px-1 py-0.5 hover:bg-neutral-50 dark:hover:bg-[#262626] transition-colors max-w-full"
+            >
               <p className="text-sm font-bold text-[#1D0410] dark:text-white truncate">
                 {st.name}
                 {st.roll_no ? (
@@ -824,7 +840,8 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
                   {clsName}
                 </span>
               )}
-            </div>
+              <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+            </button>
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pBadge.className}`}>
                 {pBadge.label}
@@ -885,6 +902,17 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
         </div>
 
         <div className="flex flex-wrap gap-1.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+          <button
+            type="button"
+            onClick={() => {
+              setStudentDetailInitialTab('report_card');
+              setReportCardStudent(st);
+            }}
+            className="min-h-[32px] px-2.5 rounded-lg bg-neutral-100 dark:bg-[#0A0A0A] border border-neutral-300 dark:border-neutral-700 text-[#1D0410] dark:text-white text-[11px] font-bold inline-flex items-center gap-1"
+          >
+            <ClipboardList className="w-3 h-3 text-[#C9A227]" />
+            <span>Report Card</span>
+          </button>
           {st.parent_status === 'no_code' ? (
             <button
               type="button"
@@ -1291,6 +1319,32 @@ export const HeadClassesTab: React.FC<HeadClassesTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {reportCardStudent && (
+        <StudentDetailModal
+          open={Boolean(reportCardStudent)}
+          mode="head"
+          student={{
+            id: reportCardStudent.id,
+            name: reportCardStudent.name,
+            rollNo: reportCardStudent.roll_no ?? null,
+            className:
+              reportCardStudent.class_name ||
+              classNameMap[reportCardStudent.class_id] ||
+              selectedClass?.name ||
+              '',
+            parentName: reportCardStudent.parent_name,
+            parentPhone: reportCardStudent.parent_phone,
+            parentStatusLabel: parentStatusBadge(getEffectiveStudent(reportCardStudent)).label,
+            feeStatus: reportCardStudent.fee_status ?? null,
+            isActive: reportCardStudent.is_active,
+          }}
+          schoolTimezone={session.schoolTimezone}
+          headSession={session}
+          initialTab={studentDetailInitialTab}
+          onClose={() => setReportCardStudent(null)}
+        />
       )}
     </>
   );

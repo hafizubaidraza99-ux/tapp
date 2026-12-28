@@ -277,6 +277,54 @@ export interface AnnouncementItem {
 
 export type ParentMonthlyReportFeeStatus = 'paid' | 'pending' | 'parent_done' | null;
 
+export type ReportCardStatus = 'draft' | 'sent';
+
+export interface StudentReportCard {
+  id: string;
+  student_id: string;
+  class_id: string;
+  teacher_id: string;
+  student_name?: string;
+  class_name?: string;
+  teacher_name?: string;
+  month: number; // 1..12
+  year: number; // e.g. 2026
+  period_key: string; // YYYY-MM
+  performance_percent: number; // integer 0..100
+  remarks: string;
+  status: ReportCardStatus;
+  sent_at: string | null;
+  sent_snapshot_percent?: number | null;
+  sent_snapshot_remarks?: string | null;
+  has_unsent_changes?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface StudentReportCardsResult {
+  ok: boolean;
+  report_cards: StudentReportCard[];
+  error?: string;
+  notDeployed?: boolean;
+  unauthorized?: boolean;
+}
+
+export interface SaveReportCardResult {
+  ok: boolean;
+  report_card?: StudentReportCard;
+  error?: string;
+  notDeployed?: boolean;
+}
+
+export interface SendReportCardResult {
+  ok: boolean;
+  report_card?: StudentReportCard;
+  alreadySent?: boolean;
+  pushDispatched?: boolean;
+  error?: string;
+  notDeployed?: boolean;
+}
+
 export interface ParentMonthlyReportChild {
   student_id: string;
   student_name: string;
@@ -288,6 +336,7 @@ export interface ParentMonthlyReportChild {
   fee_status: ParentMonthlyReportFeeStatus;
   fee_amount: string | number | null;
   remark: string | null;
+  report_card?: StudentReportCard | null;
 }
 
 export interface ParentMonthlyReport {
