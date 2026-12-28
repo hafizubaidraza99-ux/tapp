@@ -22,9 +22,12 @@ import {
 import {
   CHAT_MEDIA_ACCEPT,
   formatMediaSize,
+  getChatContacts,
   getChatMessages,
+  isGenericHeadDmTitle,
   isHeadChatKind,
   isSafeMediaUrl,
+  saveRememberedHeadPeer,
   sendChatMessage,
   uploadChatMedia,
   validateChatMediaFile,
@@ -41,6 +44,7 @@ interface ChatWindowProps {
   conversation: ChatConversationItem;
   onBack: () => void;
   onMessagesLoaded?: (messages: ChatMessageItem[]) => void;
+  onTitleResolved?: (conversationId: string, title: string, peerRole?: string) => void;
   onRequestDelete?: () => void;
 }
 
@@ -71,12 +75,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   conversation,
   onBack,
   onMessagesLoaded,
+  onTitleResolved,
   onRequestDelete,
 }) => {
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [resolvedTitle, setResolvedTitle] = useState<string>(conversation.title);
 
   const [draft, setDraft] = useState<string>('');
   const [pendingMedia, setPendingMedia] = useState<PendingAttachment | null>(null);
@@ -93,9 +99,89 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const didInitialScrollRef = useRef<boolean>(false);
   const mountedRef = useRef<boolean>(true);
   const previewUrlRef = useRef<string | null>(null);
+  const resolvedTitleRef = useRef<string>(conversation.title);
+  const contactsLookupTriedRef = useRef<Set<string>>(new Set());
 
   const isGroup = isGroupChatKind(conversation.kind);
   const isHead = isHeadChatKind(conversation.kind, conversation.other_role);
+
+  useEffect(() => {
+    resolvedTitleRef.current = resolvedTitle;
+  }, [resolvedTitle]);
+
+  useEffect(() => {
+    setResolvedTitle(conversation.title);
+    resolvedTitleRef.current = conversation.title;
+  }, [conversation.conversation_id, conversation.title]);
+
+  const applyResolvedPeerTitle = useCallback(
+    (name: string, peerId?: string, peerRole?: string) => {
+      const cleanName = name.trim();
+      if (!cleanName || isGenericHeadDmTitle(cleanName)) return;
+      if (resolvedTitleRef.current === cleanName) return;
+      resolvedTitleRef.current = cleanName;
+      setResolvedTitle(cleanName);
+      if (role === 'head' && schoolId) {
+        saveRememberedHeadPeer(schoolId, userId, conversation.conversation_id, {
+          peerId: peerId || conversation.other_id,
+          peerRole: peerRole || conversation.other_role,
+          peerName: cleanName,
+        });
+      }
+      onTitleResolved?.(conversation.conversation_id, cleanName, peerRole);
+    },
+    [role, schoolId, userId, conversation.conversation_id, conversation.other_id, conversation.other_role, onTitleResolved]
+  );
+
+  useEffect(() => {
+    if (
+      role !== 'head' ||
+      isGroup ||
+      !headAccessToken ||
+      !schoolId ||
+      !conversation.other_id ||
+      !isGenericHeadDmTitle(resolvedTitleRef.current)
+    ) {
+      return;
+    }
+    const lookupKey = `${conversation.conversation_id}:${conversation.other_id}`;
+    if (contactsLookupTriedRef.current.has(lookupKey)) return;
+    contactsLookupTriedRef.current.add(lookupKey);
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await getChatContacts('head', userId, '', {
+          schoolId,
+          accessToken: headAccessToken,
+        });
+        if (cancelled || !mountedRef.current || !res.success) return;
+        const hit = res.contacts.find(
+          (c) =>
+            c.id &&
+            c.id.trim().toLowerCase() === conversation.other_id!.trim().toLowerCase()
+        );
+        if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
+          applyResolvedPeerTitle(hit.name, hit.id, hit.role);
+        }
+      } catch {
+        // Keep fallback title if lookup fails
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    role,
+    isGroup,
+    headAccessToken,
+    schoolId,
+    userId,
+    conversation.conversation_id,
+    conversation.other_id,
+    applyResolvedPeerTitle,
+  ]);
 
   useEffect(() => {
     previewUrlRef.current = pendingMedia?.previewUrl ?? null;
@@ -164,6 +250,49 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           setMessages(res.messages);
           setLoadError(null);
           onMessagesLoaded?.(res.messages);
+          if (
+            role === 'head' &&
+            !isGroup &&
+            isGenericHeadDmTitle(resolvedTitleRef.current)
+          ) {
+            const incomingNonHead = res.messages.filter(
+              (m) =>
+                m.is_mine === false &&
+                (!m.sender_role ||
+                  (!m.sender_role.includes('head') &&
+                    !m.sender_role.includes('principal') &&
+                    m.sender_role !== 'self')) &&
+                (!m.sender_id || m.sender_id !== userId)
+            );
+            const namedMsg = incomingNonHead.find(
+              (m) => m.sender_name && !isGenericHeadDmTitle(m.sender_name)
+            );
+            if (namedMsg) {
+              applyResolvedPeerTitle(namedMsg.sender_name, namedMsg.sender_id, namedMsg.sender_role);
+            } else if (headAuth) {
+              const candidatePeerId =
+                conversation.other_id ||
+                incomingNonHead.find((m) => Boolean(m.sender_id))?.sender_id ||
+                '';
+              const lookupKey = `${conversation.conversation_id}:${candidatePeerId}`;
+              if (candidatePeerId && !contactsLookupTriedRef.current.has(lookupKey)) {
+                contactsLookupTriedRef.current.add(lookupKey);
+                void getChatContacts('head', userId, '', headAuth)
+                  .then((contactsRes) => {
+                    if (!mountedRef.current || !contactsRes.success) return;
+                    const hit = contactsRes.contacts.find(
+                      (c) =>
+                        c.id &&
+                        c.id.trim().toLowerCase() === candidatePeerId.trim().toLowerCase()
+                    );
+                    if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
+                      applyResolvedPeerTitle(hit.name, hit.id, hit.role);
+                    }
+                  })
+                  .catch(() => undefined);
+              }
+            }
+          }
           const lastMsg = res.messages[res.messages.length - 1];
           const signature = `${res.messages.length}:${lastMsg?.id || ''}:${lastMsg?.created_at || ''}:${lastMsg?.media_url || ''}`;
           if (!didInitialScrollRef.current) {
@@ -195,9 +324,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       pin,
       schoolId,
       headAccessToken,
+      isGroup,
       conversation.conversation_id,
+      conversation.other_id,
       scrollToBottom,
       onMessagesLoaded,
+      applyResolvedPeerTitle,
     ]
   );
 
@@ -362,7 +494,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             </button>
             <div className="min-w-0">
               <h2 className="text-base font-bold leading-tight truncate">
-                {conversation.title}
+                {resolvedTitle}
               </h2>
               {isGroup ? (
                 <p className="text-[11px] text-[#C9A227] font-medium flex items-center gap-1 mt-0.5">

@@ -278,6 +278,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           setStartChatError('You cannot start a chat with yourself.');
           return;
         }
+        if (role === 'head') {
+          setChats((prev) => {
+            const exists = prev.some((c) => c.conversation_id === res.conversation!.conversation_id);
+            if (exists) {
+              return prev.map((c) =>
+                c.conversation_id === res.conversation!.conversation_id
+                  ? {
+                      ...c,
+                      title: res.conversation!.title,
+                      ...(res.conversation!.other_id ? { other_id: res.conversation!.other_id } : {}),
+                      ...(res.conversation!.other_role ? { other_role: res.conversation!.other_role } : {}),
+                    }
+                  : c
+              );
+            }
+            return [res.conversation!, ...prev];
+          });
+        }
         setShowContacts(false);
         setActiveConversation(res.conversation);
       } else {
@@ -492,6 +510,36 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       markHeadChatRead(schoolId, userId, activeConversation.conversation_id, latestIso);
     },
     [role, schoolId, userId, activeConversation]
+  );
+
+  const handleTitleResolved = useCallback(
+    (conversationId: string, title: string, peerRole?: string) => {
+      setChats((prev) =>
+        prev.map((c) =>
+          c.conversation_id === conversationId
+            ? {
+                ...c,
+                title,
+                ...(!c.other_role && (peerRole === 'teacher' || peerRole === 'parent')
+                  ? { other_role: peerRole }
+                  : {}),
+              }
+            : c
+        )
+      );
+      setActiveConversation((prev) =>
+        prev && prev.conversation_id === conversationId
+          ? {
+              ...prev,
+              title,
+              ...(!prev.other_role && (peerRole === 'teacher' || peerRole === 'parent')
+                ? { other_role: peerRole }
+                : {}),
+            }
+          : prev
+      );
+    },
+    []
   );
 
   const handleCloseConversation = () => {
@@ -1089,6 +1137,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           conversation={activeConversation}
           onBack={handleCloseConversation}
           onMessagesLoaded={role === 'head' ? handleActiveMessagesLoaded : undefined}
+          onTitleResolved={role === 'head' ? handleTitleResolved : undefined}
           onRequestDelete={() => openDeleteConfirm(activeConversation)}
         />
       )}

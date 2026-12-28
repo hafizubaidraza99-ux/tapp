@@ -463,6 +463,7 @@ export interface ChatListResult {
 
 export interface ChatMessageItem {
   id: string;
+  sender_id?: string;
   sender_name: string;
   sender_role?: string;
   body: string;

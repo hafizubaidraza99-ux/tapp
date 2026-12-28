@@ -286,6 +286,23 @@ function isHeadLikeRole(value: unknown): boolean {
   );
 }
 
+export function isGenericHeadDmTitle(t?: string | null): boolean {
+  const lower = normalizeCompareText(t);
+  return (
+    !lower ||
+    lower === 'chat' ||
+    lower === 'direct' ||
+    lower === 'direct chat' ||
+    lower === 'dm' ||
+    lower === 'teacher' ||
+    lower === 'parent' ||
+    lower === 'unknown' ||
+    lower === 'conversation' ||
+    lower === 'message' ||
+    isPrincipalOfficeLabel(lower)
+  );
+}
+
 function extractNestedId(obj: unknown): string {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
   const r = obj as Record<string, any>;
@@ -304,10 +321,24 @@ function extractNestedId(obj: unknown): string {
 function extractNestedName(obj: unknown): string {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
   const r = obj as Record<string, any>;
-  for (const key of ['name', 'full_name', 'display_name', 'teacher_name', 'parent_name', 'user_name', 'username']) {
+  for (const key of [
+    'name',
+    'full_name',
+    'display_name',
+    'teacher_name',
+    'teacher_full_name',
+    'parent_name',
+    'parent_full_name',
+    'user_name',
+    'username',
+  ]) {
     const val = String(r[key] ?? '').trim();
     if (!isBlankOrUnknownName(val)) return val;
   }
+  const first = String(r.first_name ?? '').trim();
+  const last = String(r.last_name ?? '').trim();
+  const combined = `${first} ${last}`.trim();
+  if (!isBlankOrUnknownName(combined)) return combined;
   return '';
 }
 
@@ -355,7 +386,7 @@ function extractPeerInfo(
     return name;
   };
 
-  // 1) Paired endpoint IDs (only indicates self when both exist and are equal)
+  // 1) Paired endpoint IDs (equal => self; distinct where one is self => other is peerId)
   if (!isGroup) {
     const pairedFields: Array<[string, string]> = [
       ['participant_a_id', 'participant_b_id'],
@@ -373,6 +404,10 @@ function extractPeerInfo(
       if (v1 && v2 && v1 === v2) {
         pairedSelfIds = true;
         break;
+      }
+      if (!peerId && normUserId && v1 && v2 && v1 !== v2) {
+        if (v1 === normUserId) peerId = v2;
+        else if (v2 === normUserId) peerId = v1;
       }
     }
   }
@@ -396,8 +431,15 @@ function extractPeerInfo(
     if (!peerRole) peerRole = 'teacher';
   }
 
-  // 3) Participants / members / users arrays
-  for (const arrKey of ['participants', 'members', 'users']) {
+  // 3) Participants / members / users / *_ids arrays
+  for (const arrKey of [
+    'participants',
+    'members',
+    'users',
+    'participant_ids',
+    'member_ids',
+    'user_ids',
+  ]) {
     const arr = item[arrKey];
     if (!Array.isArray(arr) || arr.length === 0 || isGroup) continue;
 
@@ -488,18 +530,26 @@ function extractPeerInfo(
       ? [
           item.teacher_name,
           item.out_teacher_name,
+          item.teacher_full_name,
           item.parent_name,
           item.out_parent_name,
+          item.parent_full_name,
           item.other_name,
+          item.other_full_name,
           item.peer_name,
+          item.peer_full_name,
           item.other_user_name,
+          item.target_name,
+          item.target_user_name,
           item.recipient_name,
+          item.recipient_full_name,
           item.participant_name,
           item.contact_name,
           extractNestedName(item.teacher),
           extractNestedName(item.parent),
           extractNestedName(item.other_user),
           extractNestedName(item.peer),
+          extractNestedName(item.target),
           extractNestedName(item.recipient),
           extractNestedName(item.participant),
           extractNestedName(item.other),
@@ -535,7 +585,7 @@ function extractPeerInfo(
   }
 
   // Last-message sender fallback for Principal when row carries last_sender_name / last_message object
-  if (viewerRole === 'head' && !peerName) {
+  if (viewerRole === 'head') {
     const lastMsgObj =
       item.last_message && typeof item.last_message === 'object' && !Array.isArray(item.last_message)
         ? (item.last_message as Record<string, any>)
@@ -549,19 +599,21 @@ function extractPeerInfo(
     const lastSenderName = String(
       item.last_sender_name ?? lastMsgObj?.sender_name ?? ''
     ).trim();
-    if (
-      lastSenderName &&
+    const isNonSelfSender =
       !isHeadLikeRole(lastSenderRole) &&
-      (!normUserId || !lastSenderId || lastSenderId !== normUserId)
-    ) {
-      const usable = isUsablePeerName(lastSenderName);
-      if (usable) {
-        peerName = usable;
-        if (!peerId && lastSenderId && (!normUserId || lastSenderId !== normUserId)) {
-          peerId = lastSenderId;
-        }
-        if (!peerRole && (lastSenderRole === 'teacher' || lastSenderRole === 'parent')) {
-          peerRole = lastSenderRole;
+      (!normUserId || !lastSenderId || lastSenderId !== normUserId);
+
+    if (isNonSelfSender) {
+      if (!peerId && lastSenderId && (!normUserId || lastSenderId !== normUserId)) {
+        peerId = lastSenderId;
+      }
+      if (!peerRole && (lastSenderRole === 'teacher' || lastSenderRole === 'parent')) {
+        peerRole = lastSenderRole;
+      }
+      if (!peerName && lastSenderName) {
+        const usable = isUsablePeerName(lastSenderName);
+        if (usable && !isGenericHeadDmTitle(usable)) {
+          peerName = usable;
         }
       }
     }
@@ -695,11 +747,11 @@ function resolveChatTitle(
     return rawTitle;
   }
 
-  // For Principal DMs, prefer peer name over 'Principal Office' / 'Principal' row title
+  // For Principal DMs, prefer peer name over generic / 'Principal Office' row titles
   if (viewerRole === 'head') {
     const peer = extractPeerInfo(item, 'head', viewerUserId);
-    if (peer.peerName) return peer.peerName;
-    if (!isBlankOrUnknownName(rawTitle) && rawTitle.toLowerCase() !== 'chat' && !isPrincipalOfficeLabel(rawTitle)) {
+    if (peer.peerName && !isGenericHeadDmTitle(peer.peerName)) return peer.peerName;
+    if (!isGenericHeadDmTitle(rawTitle)) {
       return rawTitle;
     }
     if (peer.peerRole === 'teacher') return 'Teacher';
@@ -788,6 +840,75 @@ export function markHeadChatRead(
       map[conversationId] = candidateIso;
       localStorage.setItem(headChatReadKey(schoolId, headId), JSON.stringify(map));
     }
+  } catch {
+    // Non-fatal storage error
+  }
+}
+
+interface RememberedPeerMeta {
+  peerId?: string;
+  peerRole?: string;
+  peerName?: string;
+}
+
+function headPeerMetaKey(schoolId: string, headId: string): string {
+  return `head_chat_peer_meta_${schoolId}_${headId}`;
+}
+
+export function getRememberedHeadPeerMap(
+  schoolId: string,
+  headId: string
+): Record<string, RememberedPeerMeta> {
+  if (!schoolId || !headId) return {};
+  try {
+    const raw = localStorage.getItem(headPeerMetaKey(schoolId, headId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, RememberedPeerMeta> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const rec = v as Record<string, any>;
+        const peerId = String(rec.peerId ?? '').trim();
+        const peerRole = String(rec.peerRole ?? '').trim().toLowerCase();
+        const peerName = String(rec.peerName ?? '').trim();
+        if (peerId || peerRole || peerName) {
+          out[k] = {
+            ...(peerId ? { peerId } : {}),
+            ...(peerRole ? { peerRole } : {}),
+            ...(peerName && !isGenericHeadDmTitle(peerName) ? { peerName } : {}),
+          };
+        }
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRememberedHeadPeer(
+  schoolId: string,
+  headId: string,
+  conversationId: string,
+  meta: RememberedPeerMeta
+): void {
+  if (!schoolId || !headId || !conversationId) return;
+  const peerId = String(meta.peerId ?? '').trim();
+  const peerRole = String(meta.peerRole ?? '').trim().toLowerCase();
+  const peerName = String(meta.peerName ?? '').trim();
+  const validPeerId = peerId && peerId !== headId ? peerId : '';
+  const validPeerName = peerName && !isGenericHeadDmTitle(peerName) ? peerName : '';
+  if (!validPeerId && !peerRole && !validPeerName) return;
+  try {
+    const map = getRememberedHeadPeerMap(schoolId, headId);
+    const prev = map[conversationId] || {};
+    map[conversationId] = {
+      ...(validPeerId || prev.peerId ? { peerId: validPeerId || prev.peerId } : {}),
+      ...(peerRole || prev.peerRole ? { peerRole: peerRole || prev.peerRole } : {}),
+      ...(validPeerName || prev.peerName ? { peerName: validPeerName || prev.peerName } : {}),
+    };
+    localStorage.setItem(headPeerMetaKey(schoolId, headId), JSON.stringify(map));
   } catch {
     // Non-fatal storage error
   }
@@ -1075,30 +1196,51 @@ function mapStartConversation(
   fallbackTitle: string,
   fallbackKind: string = 'direct',
   viewerRole?: UserRole,
-  peerMeta?: { other_id?: string; other_role?: string }
+  peerMeta?: { other_id?: string; other_role?: string },
+  viewerUserId?: string
 ): ChatConversationItem | null {
   const nested =
     row.conversation && typeof row.conversation === 'object'
       ? (row.conversation as Record<string, any>)
       : null;
+  const merged = nested ? { ...nested, ...row } : row;
   const conversationId = String(
     row.conversation_id ?? nested?.conversation_id ?? nested?.id ?? row.id ?? ''
   ).trim();
   if (!conversationId) return null;
+
   const rawTitle = String(row.title ?? nested?.title ?? '').trim();
-  const title =
-    (viewerRole === 'head' && isPrincipalOfficeLabel(rawTitle) ? fallbackTitle : rawTitle) ||
-    fallbackTitle ||
-    'Chat';
   const kind = String(
     row.kind ?? nested?.kind ?? fallbackKind
   ).trim().toLowerCase();
+  const extracted = extractPeerInfo(merged, viewerRole, viewerUserId);
   const otherId = String(
-    peerMeta?.other_id ?? row.other_id ?? nested?.other_id ?? ''
+    peerMeta?.other_id ?? row.other_id ?? nested?.other_id ?? extracted.peerId ?? ''
   ).trim();
   const otherRole = String(
-    peerMeta?.other_role ?? row.other_role ?? nested?.other_role ?? ''
+    peerMeta?.other_role ?? row.other_role ?? nested?.other_role ?? extracted.peerRole ?? ''
   ).trim().toLowerCase();
+
+  let title: string;
+  if (viewerRole === 'head') {
+    const cleanFallback = String(fallbackTitle ?? '').trim();
+    if (cleanFallback && !isGenericHeadDmTitle(cleanFallback)) {
+      title = cleanFallback;
+    } else if (extracted.peerName && !isGenericHeadDmTitle(extracted.peerName)) {
+      title = extracted.peerName;
+    } else if (rawTitle && !isGenericHeadDmTitle(rawTitle)) {
+      title = rawTitle;
+    } else if (otherRole === 'teacher') {
+      title = 'Teacher';
+    } else if (otherRole === 'parent') {
+      title = 'Parent';
+    } else {
+      title = 'Direct Chat';
+    }
+  } else {
+    title = rawTitle || fallbackTitle || 'Chat';
+  }
+
   return {
     conversation_id: conversationId,
     kind,
@@ -1232,18 +1374,6 @@ async function fetchChatsInternal(
       };
     }
 
-    const isGenericHeadDmTitle = (t: string): boolean => {
-      const lower = normalizeCompareText(t);
-      return (
-        !lower ||
-        lower === 'chat' ||
-        lower === 'direct chat' ||
-        lower === 'teacher' ||
-        lower === 'parent' ||
-        isPrincipalOfficeLabel(lower)
-      );
-    };
-
     const chats: ChatConversationItem[] = [];
     rawList.forEach((item: any) => {
       if (isSelfConversationRow(item, role, userId, headAuth?.schoolId)) return;
@@ -1258,6 +1388,20 @@ async function fetchChatsInternal(
     // conversations (concurrency 3) once per call without modifying Teacher/Parent flows.
     if (role === 'head' && headAuth?.schoolId && chats.length > 0) {
       const lastReadMap = getHeadChatLastReadMap(headAuth.schoolId, userId);
+      const rememberedMap = getRememberedHeadPeerMap(headAuth.schoolId, userId);
+
+      // Backfill missing other_id/other_role from remembered peer metadata (never overrides server name yet)
+      for (const chat of chats) {
+        const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
+        if (isGroup) continue;
+        const mem = rememberedMap[chat.conversation_id];
+        if (!chat.other_id && mem?.peerId && mem.peerId !== userId) {
+          chat.other_id = mem.peerId;
+        }
+        if (!chat.other_role && (mem?.peerRole === 'teacher' || mem?.peerRole === 'parent')) {
+          chat.other_role = mem.peerRole;
+        }
+      }
 
       // Reconcile server-supplied unread_count against local last-read timestamp first
       for (const chat of chats) {
@@ -1308,18 +1452,30 @@ async function fetchChatsInternal(
               }
 
               const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
-              if (!isGroup && isGenericHeadDmTitle(chat.title)) {
-                const peerMsg = msgRes.messages.find(
+              if (!isGroup) {
+                const incomingNonHead = msgRes.messages.filter(
                   (m) =>
                     m.is_mine === false &&
-                    m.sender_name &&
                     !isHeadLikeRole(m.sender_role) &&
-                    !isPrincipalOfficeLabel(m.sender_name)
+                    (!m.sender_id || m.sender_id !== userId)
                 );
-                if (peerMsg) {
-                  chat.title = peerMsg.sender_name.trim();
-                  if (!chat.other_role && (peerMsg.sender_role === 'teacher' || peerMsg.sender_role === 'parent')) {
-                    chat.other_role = peerMsg.sender_role;
+                if (!chat.other_id) {
+                  const withSenderId = incomingNonHead.find(
+                    (m) => Boolean(m.sender_id && m.sender_id !== userId)
+                  );
+                  if (withSenderId?.sender_id) {
+                    chat.other_id = withSenderId.sender_id;
+                  }
+                }
+                if (isGenericHeadDmTitle(chat.title)) {
+                  const peerMsg = incomingNonHead.find(
+                    (m) => m.sender_name && !isGenericHeadDmTitle(m.sender_name)
+                  );
+                  if (peerMsg) {
+                    chat.title = peerMsg.sender_name.trim();
+                    if (!chat.other_role && (peerMsg.sender_role === 'teacher' || peerMsg.sender_role === 'parent')) {
+                      chat.other_role = peerMsg.sender_role;
+                    }
                   }
                 }
               }
@@ -1371,7 +1527,7 @@ async function fetchChatsInternal(
             });
             unresolvedWithPeerId.forEach((chat) => {
               const hit = byId.get(String(chat.other_id || '').trim().toLowerCase());
-              if (hit && hit.name && !isPrincipalOfficeLabel(hit.name)) {
+              if (hit && hit.name && !isGenericHeadDmTitle(hit.name)) {
                 chat.title = hit.name;
                 if (!chat.other_role && (hit.role === 'teacher' || hit.role === 'parent')) {
                   chat.other_role = hit.role;
@@ -1381,6 +1537,28 @@ async function fetchChatsInternal(
           }
         } catch {
           // Keep fallback title if contacts lookup fails
+        }
+      }
+
+      // Final fallback to remembered peer name (from New Chat / prior resolution) & persist resolved names
+      for (const chat of chats) {
+        const isGroup = chat.kind.includes('group') || chat.kind.includes('class');
+        if (isGroup) continue;
+        if (isGenericHeadDmTitle(chat.title)) {
+          const mem = rememberedMap[chat.conversation_id];
+          if (mem?.peerName && !isGenericHeadDmTitle(mem.peerName)) {
+            chat.title = mem.peerName;
+            if (!chat.other_role && (mem.peerRole === 'teacher' || mem.peerRole === 'parent')) {
+              chat.other_role = mem.peerRole;
+            }
+          }
+        }
+        if (!isGenericHeadDmTitle(chat.title)) {
+          saveRememberedHeadPeer(headAuth.schoolId, userId, chat.conversation_id, {
+            peerId: chat.other_id,
+            peerRole: chat.other_role,
+            peerName: chat.title,
+          });
         }
       }
 
@@ -1537,8 +1715,10 @@ export async function getChatMessages(
         isMine = false;
       }
 
+      const senderId = String(item.sender_id ?? item.author_id ?? '').trim();
       messages.push({
         id,
+        ...(senderId ? { sender_id: senderId } : {}),
         sender_name: senderName,
         ...(senderRole ? { sender_role: senderRole } : {}),
         body,
@@ -2693,12 +2873,34 @@ export async function startHeadDirectChat(
       targetName || (targetRole === 'teacher' ? 'Teacher' : 'Parent'),
       'direct',
       'head',
-      { other_id: targetId, other_role: targetRole }
+      { other_id: targetId, other_role: targetRole },
+      headId
     );
     if (!conversation) {
       return { success: false, error: 'Could not open this chat. Please try again.' };
     }
 
+    if (isGenericHeadDmTitle(conversation.title)) {
+      try {
+        const contactsRes = await getChatContacts('head', headId, '', headAuth);
+        if (contactsRes.success && contactsRes.contacts.length > 0) {
+          const hit = contactsRes.contacts.find(
+            (c) => c.id && c.id.trim().toLowerCase() === targetId.trim().toLowerCase()
+          );
+          if (hit?.name && !isGenericHeadDmTitle(hit.name)) {
+            conversation.title = hit.name;
+          }
+        }
+      } catch {
+        // Keep best available title if lookup fails
+      }
+    }
+
+    saveRememberedHeadPeer(headAuth.schoolId, headId, conversation.conversation_id, {
+      peerId: targetId,
+      peerRole: targetRole,
+      peerName: !isGenericHeadDmTitle(conversation.title) ? conversation.title : undefined,
+    });
     unhideDeletedChat('head', headId, conversation.conversation_id, headAuth.schoolId);
     invalidateChatsCache('head', headId, headAuth.schoolId);
     return { success: true, conversation };
