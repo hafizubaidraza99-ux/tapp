@@ -369,7 +369,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   <Users className="w-3 h-3 shrink-0" />
                   <span>Group chat</span>
                 </p>
-              ) : isHead ? (
+              ) : isHead && role !== 'head' ? (
                 <p className="text-[11px] text-[#C9A227] font-medium flex items-center gap-1 mt-0.5">
                   <Building2 className="w-3 h-3 shrink-0" />
                   <span>Principal Office</span>

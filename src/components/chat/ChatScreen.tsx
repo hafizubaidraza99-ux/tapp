@@ -618,6 +618,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   chat.last_media_type === 'video' ||
                   Boolean(chat.has_last_attachment));
               const showPrincipalSubtitle =
+                role !== 'head' &&
                 isHead &&
                 !chat.title.toLowerCase().includes('principal') &&
                 !chat.title.toLowerCase().includes('head');

@@ -449,6 +449,7 @@ export interface ChatConversationItem {
   last_message: string;
   last_at: string;
   unread_count: number;
+  other_id?: string;
   other_role?: string;
   last_media_type?: ChatMediaType | null;
   has_last_attachment?: boolean;
